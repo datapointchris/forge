@@ -730,7 +730,8 @@ var runInFullByStackJob = map[string][]string{"go": {"go-test-repo-mod"}}
 var answersFromTheBox = []string{"refcheck"}
 
 // HooksToRun lists every hook a standard block put in the config, by id, at the
-// pre-commit stage. The hooks job runs these less runInFullByStackJob's.
+// pre-commit stage. Generate drops from it each hook runInFullByStackJob names
+// for a stack job it emits.
 //
 // A hook in a custom section is the repo's own and stays out. Some need a
 // workstation, such as one that drives an editor or a local stack, and a repo

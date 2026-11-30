@@ -192,11 +192,11 @@ func (m maintenance) reason() string {
 // does not track, holding whatever it last generated, with every verb reporting
 // converged because nothing looked.
 //
-// An undeclared repo is generated as if it declared no components, which is the
-// existing spelling a declaration of no components already has. That is not the
-// same as "the generic blocks only": Generate adds the git block whenever the
-// target is a git repo, whatever components it declares. A stack the registry stopped naming
-// is not guessed at from what happens to be on disk.
+// An undeclared repo is generated as if it declared no components. That is not
+// the same as "the generic blocks only": Generate adds the commit-message blocks
+// whenever the target is a git repo, whatever components it declares, and
+// youtube-door unless the registry entry sets youtube_door. A stack the registry
+// stopped naming is not guessed at from what happens to be on disk.
 //
 // First deployment is untouched. Without a stamp there is no file, so a repo
 // forge has never written to stays untouched however it is reached — which is

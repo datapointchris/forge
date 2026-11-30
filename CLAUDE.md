@@ -97,9 +97,8 @@ own git — check-json5 builds with poetry — and trips on the inherited variab
 **`AssessAll` measures one repo per CPU at once, and rows print in registry order as they land.** The
 dies spend most of a walk waiting on `gh`, pre-commit and uv, so a serial walk leaves the machine
 idle. A repo's own dies still run in turn. A repo's rows print once it and every repo above it are
-measured. Where stderr is a terminal, a status line under
-the rows counts the measured repos and names the ones still running. `apply` performs serially,
-after the whole plan has printed.
+measured. Where stderr is a terminal, a status line under the rows counts the measured repos and
+names the ones still running. `apply` performs serially, after the whole plan has printed.
 
 `repos exec` requires a `.git/` and skips anything without one. The reconcile verbs do not:
 `Target.Versioned()` reads the filesystem, and the dies needing a remote report themselves not-applicable.
@@ -186,8 +185,8 @@ the declared jq, yq and rg wherever `tests/*.bats` exists, and a repo without on
 them. Each download is checked against the `sha256` its `binaries` entry records, and each clone
 against its `commit`, because a version names a release and not its bytes. A block line
 `<name>_sha256="{{pin}}"` or `<name>_commit="{{pin}}"` is filled like a `_version` line, and an entry
-without that field leaves the placeholder for `Unpinned` to refuse. The hook runs `bats --jobs` at the online core
-count where GNU parallel is on PATH, and serially where it is not.
+without that field leaves the placeholder for `Unpinned` to refuse. The hook runs `bats --jobs` at
+the online core count where GNU parallel is on PATH, and serially where it is not.
 
 **Blocks name no version.** Each writes `{{pin}}` where one belongs, generation fills it from the
 declaration, and a pin the declaration cannot fill is a refusal rather than a placeholder shipped to
@@ -332,14 +331,13 @@ line. So the hooks job exports `auto` before running anything.
 precommit die would write. CI runs the committed file, and the two differ wherever that die is
 blocked or not yet applied. A list taken from the owed config would name hooks the file lacks.
 `apply` measures the ci die again on a repo where the precommit die wrote, so one apply lands a new
-block's hook and the step that runs it. A
-repo declaring no components gets a workflow holding this job alone, wherever forge maintains its
-pre-commit config. The job runs hooks by id, so a custom alias sharing an id runs with it. It drops a
-hook off the `pre-commit` stage, and every hook in a custom section: several need a workstation, such
-as a running dev stack or a local editor install. It also drops refcheck, which runs only at commit.
-refcheck tests a `~` path against the box. A desk installs other repos under `~` and a runner does
-not, so CI fails a line that the commit hook passed. The hook runs on every commit, so CI's copy
-adds no check of its own.
+block's hook and the step that runs it. A repo declaring no components gets a workflow holding this
+job alone, wherever forge maintains its pre-commit config. The job runs hooks by id, so a custom
+alias sharing an id runs with it. It drops a hook off the `pre-commit` stage, and every hook in a
+custom section: several need a workstation, such as a running dev stack or a local editor install.
+It also drops refcheck, which runs only at commit. refcheck tests a `~` path against the box. A desk
+installs other repos under `~` and a runner does not, so CI fails a line that the commit hook
+passed. The hook runs on every commit, so CI's copy adds no check of its own.
 
 **Each hook is its own step, `pre-commit run <id>`.** The listing then names the hook that failed and
 how long each took, and so do the jobs API and the log archive. `applyHooks` repeats the block's step

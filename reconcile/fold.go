@@ -148,10 +148,7 @@ func Fold(repo, die string, changes []Change, summary string, lens Lens) Result 
 func rowIsItsChange(kept []Change) bool { return len(kept) == 1 && kept[0].Detail != "" }
 
 // Plural renders a count with its noun, so a summary never reads "1 lines".
-//
-// Both forms are named by the caller, because English inflection is not
-// derivable from the singular: appending "s" mangles "directory", and every
-// rule that fixes that case breaks another.
+// The caller names both forms, because appending "s" mangles "directory".
 func Plural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one

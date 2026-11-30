@@ -354,9 +354,10 @@ invoked with no verb, and running it to find out would fire that read.
 
 `audit` compares tools to each other and reports variation without failing, because that register
 is design guidance. It also names each command whose help screen carries no example. Some commands
-need none, so that finding is for a person to read too. `snapshot` and `diff` compare one tool to its own past, and that register binds.
-A command or flag that was there and is not is a broken contract for whatever called it. No repo's
-own suite covers it, because the break is at the seam between two. Both exit 0 whatever they find.
+need none, so that finding is for a person to read too. `snapshot` and `diff` compare one tool to
+its own past, and that register binds. A command or flag that was there and is not is a broken
+contract for whatever called it. No repo's own suite covers it, because the break is at the seam
+between two. Both exit 0 whatever they find.
 
 A tool present on only one side of a diff is reported whole, rather than as every command it
 carries. A tool missing when the snapshot was taken would otherwise bury the one renamed flag the

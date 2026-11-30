@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # forge-managed
 #
-# Deployed whole as release/with-openbao-login, so an edit made here is overwritten.
+# forge writes this whole into each repo as release/with-openbao-login, and its
+# next apply replaces an edit made to a repo's copy.
 #
 # Runs one command logged in to OpenBao as this GitHub Actions job, then revokes the token.
 set -euo pipefail
