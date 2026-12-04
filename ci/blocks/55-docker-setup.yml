@@ -8,12 +8,15 @@
       #
       # A repo with no compose file has nothing for those hooks to read, so the
       # step downloads nothing there. The pattern is the hook's files pattern.
+      # The file list arrives by process substitution rather than a pipe. Under
+      # pipefail, git ls-files can die of SIGPIPE once grep -q matches, and
+      # `if !` would read that as no compose file.
       - name: Install Docker Compose
         run: |
           docker_compose_version="{{pin}}"
           docker_compose_sha256="{{pin}}"
 
-          if ! git ls-files | grep -qE '(^|/)(docker-)?compose([.-][^/]*)?\.ya?ml$'; then
+          if ! grep -qE '(^|/)(docker-)?compose([.-][^/]*)?\.ya?ml$' < <(git ls-files); then
             echo "No compose file is tracked, so the compose hooks have nothing to parse."
             exit 0
           fi
