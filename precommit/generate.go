@@ -222,7 +222,8 @@ func dirsByCategory(components []config.Component) map[string][]string {
 //
 // When a category genuinely renders more than once, hook ids and names take the
 // directory as a suffix — pre-commit reports failures by hook, and two hooks
-// called vue-eslint would leave no way to tell which app broke.
+// called vue-eslint would leave no way to tell which app broke. A root
+// component's hooks keep their ids, which withDirSuffixes accepts as standard.
 func renderForDirs(b block, dirs []string) string {
 	if len(dirs) == 0 {
 		return b.Content
@@ -241,6 +242,10 @@ func renderForDirs(b block, dirs []string) string {
 
 	var suffixed []string
 	for index, render := range renders {
+		if dirs[index] == "." {
+			suffixed = append(suffixed, render)
+			continue
+		}
 		suffix := "-" + strings.NewReplacer("/", "-", "_", "-").Replace(dirs[index])
 		suffixed = append(suffixed, suffixHookNames(render, suffix))
 	}

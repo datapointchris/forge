@@ -1055,6 +1055,24 @@ func TestSafetyCheckAcceptsItsOwnSuffixedHooks(t *testing.T) {
 	if len(unknown) != 1 || unknown[0] != "vue-eslint-elsewhere" {
 		t.Errorf("an undeclared suffix should still be unknown, got %v", unknown)
 	}
+
+	// A root component beside a nested one keeps its standard ids, so the check
+	// accepts it without a suffix that names no directory.
+	declared = at("node", ".", "node", "client")
+	generated, err = Generate(blocks, testToolchain(t), declared, nil, Observed{Versioning: Versioned}, RegistryEntry{})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if hooks := getHookIDs(generated); !contains(hooks, "vue-eslint") || !contains(hooks, "vue-eslint-client") {
+		t.Fatalf("expected vue-eslint and vue-eslint-client beside a root component, got %v", hooks)
+	}
+	unknown, err = SafetyCheck(generated, blocks, declared, nil)
+	if err != nil {
+		t.Fatalf("SafetyCheck: %v", err)
+	}
+	if len(unknown) > 0 {
+		t.Errorf("a root component's hooks rejected by the safety check: %v", unknown)
+	}
 }
 
 func TestGenerateEmitsDeclaredExclude(t *testing.T) {
