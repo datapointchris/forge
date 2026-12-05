@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/precommit"
@@ -290,29 +293,57 @@ func TestGenerateSkipsStacksWithNoBlock(t *testing.T) {
 	}
 }
 
-// Which runner the job names decides whether setup-go's cache is worth anything.
-//
-// A hosted runner starts empty, so the cache is the whole point. A self-hosted one
-// keeps GOMODCACHE between jobs, and restoring an archive over a module cache that
-// already holds every file fails per file — 153k "Cannot open: File exists" lines in
-// one observed step, which is then a log the GHA ingest webhook has to carry.
-func TestGoCacheIsOnlyRestoredOnARunnerThatStartsEmpty(t *testing.T) {
+// Restoring setup-go's cache over a module cache that already holds its files
+// fails per file, so a job restores at most once, and only on a runner that
+// starts empty. A self-hosted runner keeps GOMODCACHE between jobs. A hosted
+// job setting Go up for two modules would otherwise restore over itself.
+func TestAJobRestoresTheGoCacheOnceAndOnlyOnARunnerThatStartsEmpty(t *testing.T) {
+	type setupGo struct {
+		Cache          bool   `yaml:"cache"`
+		DependencyPath string `yaml:"cache-dependency-path"`
+	}
+	type workflowFile struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string  `yaml:"uses"`
+				With setupGo `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	components := comps("go", "api", "go", "cli")
 	for _, testCase := range []struct {
 		runner Runner
-		want   string
+		want   map[string][]setupGo
 	}{
-		{hostedRunner(t), "cache: true"},
-		{SelfHosted, "cache: false"},
+		{hostedRunner(t), map[string][]setupGo{
+			"go-api": {{true, "api/go.sum"}},
+			"go-cli": {{true, "cli/go.sum"}},
+			HooksJob: {{true, "api/go.sum\ncli/go.sum\n"}, {false, "cli/go.sum"}},
+		}},
+		{SelfHosted, map[string][]setupGo{
+			"go-api": {{false, "api/go.sum"}},
+			"go-cli": {{false, "cli/go.sum"}},
+			HooksJob: {{false, "api/go.sum"}, {false, "cli/go.sum"}},
+		}},
 	} {
-		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Ungated, nil, Everywhere(testCase.runner))
+		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), nil, Ungated, nil, Everywhere(testCase.runner))
 		if err != nil {
 			t.Fatalf("Generate(%s): %v", testCase.runner, err)
 		}
-		if !strings.Contains(workflow, testCase.want) {
-			t.Errorf("runner %s: missing %q:\n%s", testCase.runner, testCase.want, workflow)
+		var parsed workflowFile
+		if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+			t.Fatalf("runner %s: the workflow is not YAML: %v\n%s", testCase.runner, err, workflow)
 		}
-		if strings.Contains(workflow, "{{gocache}}") {
-			t.Errorf("runner %s: unexpanded {{gocache}} placeholder left in output", testCase.runner)
+		for job, want := range testCase.want {
+			var got []setupGo
+			for _, step := range parsed.Jobs[job].Steps {
+				if strings.HasPrefix(step.Uses, "actions/setup-go@") {
+					got = append(got, step.With)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("runner %s, job %s: setup-go caches %+v, want %+v", testCase.runner, job, got, want)
+			}
 		}
 	}
 }

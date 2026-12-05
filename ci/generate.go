@@ -527,6 +527,7 @@ func Generate(
 
 	jobs := 0
 	var hookSetups, jobCategories []string
+	hookGoModules := goModules(components)
 	for _, component := range components {
 		// By the category that lints the stack, as its pre-commit hooks are: a
 		// node component carries the vue block's hooks, and needs node for them.
@@ -543,7 +544,8 @@ func Generate(
 		// for every component and has no directory of its own. Two components
 		// rendering the same setup need it once.
 		if setup != "" {
-			if rendered := applyDir(stripDescription(setup), component.Dir); !slices.Contains(hookSetups, rendered) {
+			rendered := applyGoCache(applyDir(stripDescription(setup), component.Dir), component.Dir, hookGoModules, runners.Hooks)
+			if !slices.Contains(hookSetups, rendered) {
 				hookSetups = append(hookSetups, rendered)
 			}
 		}
@@ -555,7 +557,8 @@ func Generate(
 		}
 		jobs++
 		jobCategories = append(jobCategories, category)
-		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), component), dir: component.Dir, checkout: shared, block: joinSteps(stripDescription(setup), stripDescription(checks))}
+		setupSteps := applyGoCache(stripDescription(setup), component.Dir, []string{component.Dir}, runners.Jobs)
+		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), component), dir: component.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(checks))}
 		if floor, ok := pythonFloors[component.Dir]; ok && category == "python" && floor != highest {
 			job.uvPython = floor
 		}
@@ -679,7 +682,7 @@ type workflowJob struct {
 }
 
 // render is the job's lines, custom sections included. runner is the job's own
-// runner, which its placeholders read, and runs-on carries runners.runsOn of it.
+// runner, and runs-on carries runners.runsOn of it.
 func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[string]string, runner Runner, runners Runners) []string {
 	lines := []string{"", fmt.Sprintf("  %s:", j.name)}
 	if j.title != "" {
@@ -699,11 +702,11 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	// secrets out of secrets/ in one of these, which cannot work against a
 	// workspace that has not been checked out. Nothing has wanted to run ahead
 	// of checkout.
-	lines = append(lines, "", applyPlaceholders(indentComment(manifest.ApplyAll(j.checkout)), j.dir, runner))
+	lines = append(lines, "", applyDir(indentComment(manifest.ApplyAll(j.checkout)), j.dir))
 	if section, ok := customSections["before:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	lines = append(lines, "", fmt.Sprintf("      # generated:%s", j.name), applyPlaceholders(indentComment(manifest.ApplyAll(j.block)), j.dir, runner))
+	lines = append(lines, "", fmt.Sprintf("      # generated:%s", j.name), applyDir(indentComment(manifest.ApplyAll(j.block)), j.dir))
 	if section, ok := customSections["after:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
@@ -857,25 +860,40 @@ func indentComment(content string) string {
 	return strings.Join(lines, "\n")
 }
 
-// applyPlaceholders resolves the placeholders a block carries: the component's
-// directory, and whether setup-go restores a dependency cache.
-func applyPlaceholders(content, dir string, runner Runner) string {
-	return applyGoCache(applyDir(content, dir), runner)
-}
-
 // applyDir resolves the {{dir}} placeholder to the component's directory.
 // Action inputs (go-version-file, cache-dependency-path) resolve from the
 // workspace root regardless of the job's working-directory, so any path in one
 // has to carry the component path explicitly.
 func applyDir(content, dir string) string {
-	if dir == "" {
-		dir = "."
-	}
-	return strings.ReplaceAll(content, "{{dir}}", dir)
+	return strings.ReplaceAll(content, "{{dir}}", workspacePath(dir))
 }
 
-// applyGoCache resolves the {{gocache}} placeholder to whether setup-go should
-// restore a dependency cache.
+// workspacePath is a component's directory as an action input names it, where
+// the repo root is ".".
+func workspacePath(dir string) string {
+	if dir == "" {
+		return "."
+	}
+	return dir
+}
+
+// goModules lists each Go component's directory once, in declaration order.
+// The hooks job sets Go up for every one of them.
+func goModules(components []config.Component) []string {
+	var dirs []string
+	for _, component := range components {
+		dir := workspacePath(component.Dir)
+		if precommit.StackToCategory(component.Stack) == "go" && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// applyGoCache resolves a Go setup step's {{gocache}} placeholder to whether
+// the step restores setup-go's dependency cache, and its {{gosums}} placeholder
+// to the go.sum files that cache is keyed on. dir is the step's own module, and
+// modules is every module its job sets Go up for, first to last.
 //
 // A hosted runner starts empty every time, so there the cache is the whole
 // point. A self-hosted runner keeps GOMODCACHE and GOCACHE between jobs, so it
@@ -884,6 +902,41 @@ func applyDir(content, dir string) string {
 // and the step writes a "Cannot open: File exists" line per module into the run
 // log before reporting the cache as not found. One such step reached 153k lines
 // and 29 MB, which is then a log the ingest webhook downloads and parses.
-func applyGoCache(content string, runner Runner) string {
-	return strings.ReplaceAll(content, "{{gocache}}", strconv.FormatBool(!runner.IsSelfHosted()))
+//
+// A hosted job that sets Go up for several modules fails the same way on its
+// own. Every module's setup-go restores into the same GOMODCACHE and GOCACHE,
+// so each restore after the first untars over the files the one before it
+// wrote. One such job wrote 8,803 of those lines into a passing run, and a
+// reader taking a run's first error line as its failure read tar's instead of
+// the step that failed. So only the job's first setup-go restores, keyed on
+// every module's go.sum, and the cache it saves at the end of the job holds
+// what every module downloaded.
+func applyGoCache(content, dir string, modules []string, runner Runner) string {
+	restores := !runner.IsSelfHosted() && len(modules) > 0 && workspacePath(modules[0]) == workspacePath(dir)
+	keyedOn := []string{dir}
+	if restores {
+		keyedOn = modules
+	}
+	lines := strings.Split(strings.ReplaceAll(content, "{{gocache}}", strconv.FormatBool(restores)), "\n")
+	for i, line := range lines {
+		if before, after, found := strings.Cut(line, "{{gosums}}"); found {
+			indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+			lines[i] = before + goSumsValue(keyedOn, indent) + after
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// goSumsValue is cache-dependency-path's value for the go.sum in each module
+// directory, on a line indented by indent. One file is a quoted path. Several
+// are a literal block holding a path per line, each of which setup-go hashes.
+func goSumsValue(modules []string, indent string) string {
+	if len(modules) == 1 {
+		return fmt.Sprintf("%q", workspacePath(modules[0])+"/go.sum")
+	}
+	value := "|"
+	for _, dir := range modules {
+		value += "\n" + indent + "  " + workspacePath(dir) + "/go.sum"
+	}
+	return value
 }

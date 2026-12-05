@@ -324,7 +324,9 @@ one as the action and its commit.
 `terraform_validate`, setup-node and `npm ci` for the vue scripts. The hooks job has no directory of
 its own, so it carries each component's setup rendered for its directory, once per distinct render.
 setup-go exports `GOTOOLCHAIN=local`, under which a second setup-go ignores its go.mod's toolchain
-line. So the hooks job exports `auto` before running anything.
+line. So the hooks job exports `auto` before running anything. Only a job's first setup-go restores
+the module cache, keyed on every module's go.sum, and only on a hosted runner. A second restore
+untars over the files the first wrote and fails on each, as `applyGoCache` says.
 
 **One more job, `hooks`, runs every hook a standard block put in the repo's config.**
 `ci.HooksToRun` reads them from the committed `.pre-commit-config.yaml`, never from the config the
