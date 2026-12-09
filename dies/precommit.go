@@ -194,8 +194,7 @@ func (m maintenance) reason() string {
 //
 // An undeclared repo is generated as if it declared no components. That is not
 // the same as "the generic blocks only": Generate adds the commit-message blocks
-// whenever the target is a git repo, whatever components it declares, and
-// youtube-door unless the registry entry sets youtube_door. A stack the registry
+// whenever the target is a git repo, whatever components it declares. A stack the registry
 // stopped naming is not guessed at from what happens to be on disk.
 //
 // First deployment is untouched. Without a stamp there is no file, so a repo
@@ -407,7 +406,6 @@ type owedPreCommit struct {
 	basis          maintenance
 	customSections map[string]string
 	observed       precommit.Observed
-	registered     precommit.RegistryEntry
 	// wanted is "" where the basis is not applicable.
 	wanted string
 }
@@ -433,8 +431,7 @@ func preCommitOwed(ctx context.Context, t reconcile.Target) (owedPreCommit, erro
 		Scripts:           shebangScripts(ctx, t),
 		GoSemanticRelease: ci.InvokesGoSemanticRelease(t.Repo.Path),
 	}
-	owed.registered = precommit.RegistryEntry{YouTubeDoor: t.Repo.YouTubeDoor}
-	owed.wanted, err = precommit.Generate(blocksFS, t.Assets.Manifest, owed.declared, owed.customSections, owed.observed, owed.registered)
+	owed.wanted, err = precommit.Generate(blocksFS, t.Assets.Manifest, owed.declared, owed.customSections, owed.observed)
 	if err != nil {
 		return owedPreCommit{}, err
 	}
@@ -472,7 +469,7 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 	// Its own item, so the config is still regenerated: that keeps the
 	// override as it is, and only a person can say whether it should go.
 	if len(owed.customSections) > 0 {
-		standard, err := precommit.Generate(owed.blocksFS, t.Assets.Manifest, declared, nil, owed.observed, owed.registered)
+		standard, err := precommit.Generate(owed.blocksFS, t.Assets.Manifest, declared, nil, owed.observed)
 		if err != nil {
 			return nil, err
 		}
