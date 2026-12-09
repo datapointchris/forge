@@ -178,6 +178,13 @@ These categories are seeded by `Generate` rather than by a component:
   `precommit/testdata/youtube-door/`. identify gives a `.cases` file no language tag, so the hook
   never reads the calls in those files.
 
+**A block names only the identify tags that the oldest locked identify knows.** pre-commit refuses
+a config naming an unknown tag. That refusal stops every hook in the repo. A uv repo runs
+pre-commit, and so identify, from its own lock, and several lock releases from months back.
+`uvx --from identify==<release> python -I -c "from identify import identify; print(sorted(identify.ALL_TAGS))"`
+prints one release's tags. The youtube-door block selects `toml` rather than `pyproject` for this
+reason, because only identify 2.6.18 and later knows `pyproject`.
+
 **The shell block's bats hook is guarded both ways.** A repo with no `tests/*.bats` passes; a repo
 that has them and lacks bats fails at 127. A green `language: system` hook once hid seven shellcheck
 findings by reporting success there. In CI, the hooks job installs bats, its helper libraries and
