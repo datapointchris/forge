@@ -3,9 +3,11 @@
 # error rather than a fallback to this.
 #
 # The values cannot pass for real pins, so neither can a file generated from
-# them: each names its tool. Load accepts a third-party action only with an
-# exact release beside a full commit, so those two hold placeholders of that
-# shape. Every remote repo, action and tool a block names must appear here, or
+# them: each names its tool. Load accepts a third-party action or hook only
+# with an exact release beside a full commit. So each third-party hook's rev
+# carries its tool's name as a prerelease suffix, beside a commit of one
+# repeated digit, and the two third-party actions hold bare placeholders of
+# that shape. Every remote repo, action and tool a block names must appear here, or
 # rendering that block in a test leaves its {{pin}} behind and the generator
 # refuses it.
 version: 1
@@ -15,37 +17,52 @@ hosted_runner: ubuntu-99.04
 
 hooks:
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: fixture-conventional-pre-commit
+    rev: v0.0.0-fixture-conventional-pre-commit
+    sha: "0000000000000000000000000000000000000000"
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: fixture-pre-commit-hooks
+    rev: v0.0.0-fixture-pre-commit-hooks
+    sha: "1111111111111111111111111111111111111111"
   - repo: https://gitlab.com/bmares/check-json5
-    rev: fixture-check-json5
+    rev: v0.0.0-fixture-check-json5
+    sha: "2222222222222222222222222222222222222222"
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: fixture-markdownlint-cli
+    rev: v0.0.0-fixture-markdownlint-cli
+    sha: "3333333333333333333333333333333333333333"
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: fixture-shellcheck-py
+    rev: v0.0.0-fixture-shellcheck-py
+    sha: "4444444444444444444444444444444444444444"
   - repo: https://github.com/scop/pre-commit-shfmt
-    rev: fixture-pre-commit-shfmt
+    rev: v0.0.0-fixture-pre-commit-shfmt
+    sha: "5555555555555555555555555555555555555555"
   - repo: https://github.com/codespell-project/codespell
-    rev: fixture-codespell
+    rev: v0.0.0-fixture-codespell
+    sha: "6666666666666666666666666666666666666666"
   - repo: https://github.com/datapointchris/refcheck
     rev: fixture-refcheck
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: fixture-uv-pre-commit
+    rev: 0.0.0-fixture-uv-pre-commit
+    sha: "7777777777777777777777777777777777777777"
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.0.3
+    sha: "8888888888888888888888888888888888888888"
   - repo: https://github.com/tekwizely/pre-commit-golang
-    rev: fixture-pre-commit-golang
+    rev: v0.0.0-fixture-pre-commit-golang
+    sha: "9999999999999999999999999999999999999999"
   - repo: https://github.com/sqlfluff/sqlfluff
-    rev: fixture-sqlfluff
+    rev: v0.0.0-fixture-sqlfluff
+    sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   - repo: https://github.com/JohnnyMorganz/StyLua
-    rev: fixture-stylua
+    rev: v0.0.0-fixture-stylua
+    sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   - repo: https://github.com/AleksaC/hadolint-py
-    rev: fixture-hadolint-py
+    rev: v0.0.0-fixture-hadolint-py
+    sha: "cccccccccccccccccccccccccccccccccccccccc"
   - repo: https://github.com/jdx/jactionlint
-    rev: fixture-actionlint
+    rev: v0.0.0-fixture-actionlint
+    sha: "dddddddddddddddddddddddddddddddddddddddd"
   - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: fixture-pre-commit-terraform
+    rev: v0.0.0-fixture-pre-commit-terraform
+    sha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 actions:
   - uses: actions/cache
