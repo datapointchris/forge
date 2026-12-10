@@ -1,4 +1,4 @@
-# forge-toolchain: 63
+# forge-toolchain: 65
 name: CI
 
 on:
