@@ -118,13 +118,19 @@ func protectionRefused(repo ghRepo, err error) branchProtectionState {
 			Repair:  reconcile.Automatic,
 			Detail:  fmt.Sprintf("%s has no branch protection; expected force-push and deletion blocked", repo.defaultBranch),
 		}}}
-	case strings.Contains(message, "(HTTP 403)") && strings.Contains(message, "Upgrade to GitHub Pro"):
+	case planLacksProtection(message):
 		return branchProtectionState{repo: repo, summary: "private repo on a GitHub plan without branch protection"}
 	default:
 		return branchProtectionState{repo: repo, changes: []reconcile.Change{
 			unknownChange(repo.defaultBranch, "could not read protection for "+repo.slug),
 		}}
 	}
+}
+
+// planLacksProtection reports whether gh's error is GitHub's 403 asking for an
+// upgrade, its answer for a private repo on a plan with no branch protection.
+func planLacksProtection(message string) bool {
+	return strings.Contains(message, "(HTTP 403)") && strings.Contains(message, "Upgrade to GitHub Pro")
 }
 
 func (BranchProtection) Diff(_ reconcile.Target, observed reconcile.Observation) ([]reconcile.Change, error) {
@@ -162,14 +168,18 @@ func (b BranchProtection) Perform(ctx context.Context, t reconcile.Target, chang
 	if err := pipeTo(ctx, t.Repo.Path, protectionRequest, "gh", "api", "-X", "PUT",
 		fmt.Sprintf("repos/%s/branches/%s/protection", state.repo.slug, state.repo.defaultBranch),
 		"--input", "-", "--silent"); err != nil {
-		// Classic protection on a private repo needs a paid plan. That is a
-		// precondition GitHub imposes, not a write that failed, so it refuses
-		// rather than failing the run for every private repo in the portfolio.
-		return reconcile.Outcome{
-			Change:  change,
-			Status:  reconcile.Refused,
-			Message: "could not set protection (private repos need a paid plan)",
-		}, nil
+		// GitHub's upgrade answer is a precondition of the plan rather than a
+		// write that failed, so it refuses instead of failing the run for every
+		// private repo in the portfolio. Any other answer is a failed write, and
+		// gh's own message says what GitHub returned.
+		if planLacksProtection(err.Error()) {
+			return reconcile.Outcome{
+				Change:  change,
+				Status:  reconcile.Refused,
+				Message: "could not set protection: GitHub's plan for this private repo offers no branch protection",
+			}, nil
+		}
+		return reconcile.Outcome{Change: change, Status: reconcile.Failed, Message: err.Error()}, nil
 	}
 
 	return reconcile.Outcome{Change: change, Status: reconcile.Done, Message: "protected"}, nil
