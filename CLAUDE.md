@@ -212,6 +212,11 @@ writes it as `rev: <sha>  # frozen: <rev>`, the spelling `pre-commit autoupdate 
 a third-party hook pin without a full commit, as it refuses an action's. `RevFor` still answers the
 tag. `HookPinnedVersion` strips that tag to the release that a uvx line or a dev pin takes.
 
+**A node hook runs on an LTS Node.** pre-commit ignores a `node` under the home directory, as fnm
+installs it. There it builds the hook's environment with nodeenv's newest Node. nodejs.org lists
+prereleases first, and nodeenv 1.10 fails to parse one. So the markdown and lua blocks set
+`language_version: lts`. nodeenv resolves `lts` to the newest release marked LTS.
+
 **A hook whose tool is a Go module never runs it from `PATH`.** A hook doing so passes or fails by
 what that machine last installed, and gofumpt writes, so two releases rewrite each other. A hook
 whose tool is a Go module runs as a `repo: local`, `language: golang` hook. pre-commit installs it

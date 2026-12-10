@@ -4,13 +4,15 @@
   # parse a goto label, which Neovim's LuaJIT runs. stylua-github finds the
   # release through GitHub's API unauthenticated, and a spent hourly budget
   # blocks every commit. The npm package takes the same release's binary from
-  # the npm registry.
+  # the npm registry. lts holds its Node to an LTS release, for the reason the
+  # markdown block gives.
   - repo: local
     hooks:
       - id: stylua
         name: stylua
         entry: stylua
         language: node
+        language_version: lts
         additional_dependencies:
           - "@johnnymorganz/stylua-bin@{{pin}}"
         types: [lua]
