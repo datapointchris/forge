@@ -1,6 +1,11 @@
   # Markdown
+  # pre-commit builds a node hook's environment with nodeenv's newest Node
+  # wherever the only node on PATH sits under the home directory, as fnm's does.
+  # nodejs.org lists Node prereleases first, so that build installs an alpha or
+  # fails on one. lts takes the newest release marked LTS.
   - repo: https://github.com/igorshubovych/markdownlint-cli
     rev: "{{pin}}"
     hooks:
       - id: markdownlint
         args: [--fix]
+        language_version: lts

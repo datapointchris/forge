@@ -41,8 +41,10 @@ func StampFor(version int) string {
 }
 
 var (
-	repoLineRE    = regexp.MustCompile(`^(\s*-\s*repo:\s*)(\S+)\s*$`)
-	revLineRE     = regexp.MustCompile(`^(\s*rev:\s*)(\S+)\s*$`)
+	repoLineRE = regexp.MustCompile(`^(\s*-\s*repo:\s*)(\S+)\s*$`)
+	// A rev and any comment after it, so a `# frozen:` line forge wrote is
+	// read again on the next run, and a moved pin rewrites it.
+	revLineRE     = regexp.MustCompile(`^(\s*rev:\s*)(\S+)(?:\s+#.*)?\s*$`)
 	usesLineRE    = regexp.MustCompile(`^(\s*-?\s*uses:\s*)([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@\S+(.*)$`)
 	goInstallRE   = regexp.MustCompile(`^(.*go install\s+)(\S+?)@\S+(.*)$`)
 	runtimeLineRE = regexp.MustCompile(`^(\s*)([a-z]+)-version:\s*\S+\s*$`)
@@ -66,8 +68,10 @@ var (
 	commitRefRE = regexp.MustCompile(`@[0-9a-f]{40}\b`)
 	commitRE    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// One release, never a major that moves: the comment beside a commit says
-	// which code it is, and `v7` says only which line of releases.
-	exactTagRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
+	// which code it is, and `v7` says only which line of releases. A fourth
+	// number is a packaging release, as shellcheck-py's v0.10.0.1 wraps
+	// shellcheck 0.10.0.
+	exactTagRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+(\.\d+)*([-+][0-9A-Za-z.-]+)?$`)
 	// A comment after a `uses:` ref whose first segment is a release and nothing
 	// else, as in `# v1.2.3` or `# tag=v6`, and the comment after it. Any other
 	// note is the author's, and is kept whole rather than spliced onto the new
@@ -82,6 +86,13 @@ var (
 // firstPartyOwner owns the actions GitHub publishes. Those stay on tags: a
 // commit pin there is a hand-updated hash on a first-party tool for no gain.
 const firstPartyOwner = "actions"
+
+// firstPartyHookOwner publishes the fleet's own pre-commit repos, and those stay
+// on tags as first-party actions do.
+const firstPartyHookOwner = "datapointchris"
+
+// frozenComment is the spelling `pre-commit autoupdate --freeze` writes.
+const frozenComment = "  # frozen: "
 
 // hookPinnedTools maps a tool forge runs outside its hook to the pre-commit repo
 // whose rev pins it: a uvx line in a workflow, a Python repo's dev dependency,
@@ -184,6 +195,50 @@ type Tool struct {
 type Hook struct {
 	Repo string `yaml:"repo"`
 	Rev  string `yaml:"rev"`
+	// Sha is the commit Rev tags, and a third-party hook runs at it, for the
+	// reason Action.Sha gives. The hooks run on runners that hold release
+	// credentials.
+	Sha string `yaml:"sha"`
+}
+
+// firstParty reports whether the fleet publishes the hook repo itself.
+func (h Hook) firstParty() bool {
+	host, path, _ := strings.Cut(strings.TrimPrefix(h.Repo, "https://"), "/")
+	owner, _, _ := strings.Cut(path, "/")
+	return host == "github.com" && owner == firstPartyHookOwner
+}
+
+// configRev is what a config's `rev:` holds: the commit with its tag beside
+// it, or the tag where no commit is declared.
+func (h Hook) configRev() string {
+	if h.Sha == "" {
+		return h.Rev
+	}
+	return h.Sha + frozenComment + h.Rev
+}
+
+// refuseUnpinnedHooks rejects a third-party hook declared without the commit
+// its tag points at, and a commit that is not a full id or whose tag names no
+// single release.
+func (t *Toolchain) refuseUnpinnedHooks() error {
+	for _, hook := range t.Hooks {
+		if hook.Sha == "" {
+			if !hook.firstParty() {
+				return fmt.Errorf("hooks pins %s by tag alone, and a third-party tag can be moved after review — "+
+					"set rev to an exact release such as v1.2.3, and sha to the commit it tags, "+
+					"which `git ls-remote %s 'refs/tags/<release>^{}' 'refs/tags/<release>'` prints, "+
+					"on the ^{} line where there is one", hook.Repo, hook.Repo)
+			}
+			continue
+		}
+		if !commitRE.MatchString(hook.Sha) {
+			return fmt.Errorf("hooks pins %s to sha %q, which is not a full 40-character commit id", hook.Repo, hook.Sha)
+		}
+		if !exactTagRE.MatchString(hook.Rev) {
+			return fmt.Errorf("hooks pins %s to a commit beside rev %s, which names no single release — use the exact tag the commit carries, such as v1.2.3", hook.Repo, hook.Rev)
+		}
+	}
+	return nil
 }
 
 // Action is a GitHub Action pinned to a version ref.
@@ -261,6 +316,9 @@ func Load(assetsFS fs.FS) (*Toolchain, error) {
 	if err := manifest.refuseUnpinnedActions(); err != nil {
 		return nil, fmt.Errorf("%s: %w", File, err)
 	}
+	if err := manifest.refuseUnpinnedHooks(); err != nil {
+		return nil, fmt.Errorf("%s: %w", File, err)
+	}
 	return &manifest, nil
 }
 
@@ -326,19 +384,27 @@ func Unpinned(content string) []string {
 	return missing
 }
 
-// RevFor returns the pinned rev for a repo URL, and whether it is managed.
-func (t *Toolchain) RevFor(repo string) (string, bool) {
+// HookFor returns the declared pin for a repo URL, and whether it is managed.
+func (t *Toolchain) HookFor(repo string) (Hook, bool) {
 	for _, hook := range t.Hooks {
 		if hook.Repo == repo {
-			return hook.Rev, true
+			return hook, true
 		}
 	}
-	return "", false
+	return Hook{}, false
 }
 
-// ApplyRevs rewrites each `rev:` line in a block to the manifest's pinned
-// version for the repo it belongs to. A repo the manifest does not manage is
-// left alone, so a block's Pin survives for Unpinned to report.
+// RevFor returns the pinned tag for a repo URL, and whether it is managed.
+func (t *Toolchain) RevFor(repo string) (string, bool) {
+	hook, managed := t.HookFor(repo)
+	return hook.Rev, managed
+}
+
+// ApplyRevs rewrites each `rev:` line in a block to the manifest's pin for the
+// repo it belongs to: `<sha>  # frozen: <tag>` where a commit is declared, and
+// the tag otherwise. The pin replaces any comment on the line. A repo the manifest
+// does not manage is left alone, so a block's Pin survives for Unpinned to
+// report.
 func (t *Toolchain) ApplyRevs(content string) string {
 	lines := strings.Split(content, "\n")
 	currentRepo := ""
@@ -352,8 +418,8 @@ func (t *Toolchain) ApplyRevs(content string) string {
 		if m == nil {
 			continue
 		}
-		if rev, managed := t.RevFor(currentRepo); managed {
-			lines[i] = m[1] + rev
+		if hook, managed := t.HookFor(currentRepo); managed {
+			lines[i] = m[1] + hook.configRev()
 		}
 	}
 	return strings.Join(lines, "\n")

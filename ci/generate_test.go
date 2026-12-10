@@ -412,8 +412,8 @@ func TestGenerateUsesAThirdPartyActionByItsCommit(t *testing.T) {
 func TestEveryJobInstallsTheDeclaredUvAndTerraform(t *testing.T) {
 	workflow := generateFor(t, comps("python", ".", "terraform", "infra"))
 	for job, want := range map[string]string{
-		"python":          `version: "fixture-uv-pre-commit"`,
-		HooksJob:          `version: "fixture-uv-pre-commit"`,
+		"python":          `version: "0.0.0-fixture-uv-pre-commit"`,
+		HooksJob:          `version: "0.0.0-fixture-uv-pre-commit"`,
 		"terraform-infra": `terraform_version: "fixture-terraform"`,
 	} {
 		if !strings.Contains(jobSteps(workflow, job), want) {

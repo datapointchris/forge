@@ -201,8 +201,21 @@ forge runs outside its hook takes the release that hook pins, as `hookPinnedTool
 line in a workflow, a Python repo's dev pin, the uv that writes a lock. A `binaries` entry for one is
 refused as a second copy.
 `toolchain/testdata/toolchain.yml` is the test fixture, read by no command. Its values cannot pass
-for real pins: each names its tool, except a third-party action's, which load holds to an exact
-release and a full commit, so it carries a placeholder of each.
+for real pins: each names its tool. Load holds a third-party action or hook to an exact release
+beside a full commit. Each third-party hook's rev carries its tool's name as a prerelease suffix.
+Each third-party action holds a bare placeholder of both.
+
+**Third-party hook repos run at the commit their tag names, and first-party ones at the tag.** Any
+hook pin outside `github.com/datapointchris/` declares `sha` beside an exact `rev`. `ApplyRevs`
+writes it as `rev: <sha>  # frozen: <rev>`, the spelling `pre-commit autoupdate --freeze` writes.
+`revLineRE` reads a rev line with its comment, so a moved pin rewrites a frozen line. Load refuses
+a third-party hook pin without a full commit, as it refuses an action's. `RevFor` still answers the
+tag. `HookPinnedVersion` strips that tag to the release that a uvx line or a dev pin takes.
+
+**A node hook runs on an LTS Node.** pre-commit ignores a `node` under the home directory, as fnm
+installs it. There it builds the hook's environment with nodeenv's newest Node. nodejs.org lists
+prereleases first, and nodeenv 1.10 fails to parse one. So the markdown and lua blocks set
+`language_version: lts`. nodeenv resolves `lts` to the newest release marked LTS.
 
 **A hook whose tool is a Go module never runs it from `PATH`.** A hook doing so passes or fails by
 what that machine last installed, and gofumpt writes, so two releases rewrite each other. A hook

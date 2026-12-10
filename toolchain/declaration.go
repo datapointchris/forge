@@ -116,6 +116,9 @@ func LoadFile(path string) (*Toolchain, error) {
 	if err := manifest.refuseUnpinnedActions(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := manifest.refuseUnpinnedHooks(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return manifest, nil
 }
 
