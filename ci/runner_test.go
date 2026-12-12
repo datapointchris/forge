@@ -345,7 +345,7 @@ func TestAHooksRunnerSetMovesOnlyTheHooksJob(t *testing.T) {
 		t.Errorf("jactionlint would report the set's name as a typo:\n%s", config)
 	}
 
-	if _, err := RunnersFor(true, nil, "", "ci-docker-fleet", manifest); err == nil {
+	if _, err := RunnersFor(true, nil, "", "docker-ci-runners-fleet", manifest); err == nil {
 		t.Error("a set outside the daemon-free prefix was accepted")
 	}
 	if _, err := RunnersFor(false, nil, "", "ci-runners-fleet", manifest); err == nil {
