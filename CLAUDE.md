@@ -209,11 +209,19 @@ what that machine last installed, and gofumpt writes, so two releases rewrite ea
 whose tool is a Go module runs as a `repo: local`, `language: golang` hook. pre-commit installs it
 from an `additional_dependencies` item `- <module>@{{pin}}`, which `ApplyDependencyVersions` fills
 from the `tools` pin. pre-commit builds it with the Go on `PATH`, or downloads a Go where there is
-none, so CI runs the same hook with no install step of its own. Each such hook runs over a whole
-module, never only the staged files. A formatter fed the staged files leaves the rest of the module
-as it was, and the next commit touching one of those files fails on a change it did not make. So the
-Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it loads
-anyway. The tekwizely hooks walk every go.mod themselves and stay one copy.
+none, so CI runs the same hook with no install step of its own. Each hook over Go code runs over a
+whole module, never only the staged files. A formatter fed the staged files leaves the rest of the
+module as it was, and the next commit touching one of those files fails on a change it did not make.
+So the Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it
+loads anyway. The tekwizely hooks walk every go.mod themselves and stay one copy.
+
+**gitleaks runs beside detect-private-key in every repo, over the files that pre-commit passes.**
+It reads each file as it stands, never the git index or history. So CI's hooks job scans what a
+push changed, and a whole tree where the push widens its scope. `gitleaks dir` takes one path. Given
+several, it scans the whole working directory and says nothing. So the hook calls it once per file.
+That measured about 37 ms a file over forge's tree in December 2026. Given a file, gitleaks also
+ignores the repo's `.gitleaks.toml`. So the hook passes `--config` where that file exists.
+`--redact` keeps a found secret out of the log.
 
 **stylua runs StyLua's release binary, installed from npm, never StyLua's own hook.** That hook is
 `language: rust`, and pre-commit's cargo build takes the crate's default features, which leave out
