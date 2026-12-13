@@ -23,6 +23,7 @@ import (
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/precommit"
 	"github.com/datapointchris/forge/toolchain"
+	"gopkg.in/yaml.v3"
 )
 
 // ErrNoJobs is Generate's answer for a repo with no job to run: none of its
@@ -295,18 +296,33 @@ func onThePool(value string) bool {
 // jactionlint hook on the next commit.
 //
 // The pool is declared only where the repo takes the self-hosted runner.
-// Declaring it in a public repo would retire the one check that catches a
-// hand-written workflow there reaching the self-hosted runner.
+// jactionlint 1 then refuses a public repo's hand-written job asking for the
+// pool. jactionlint 2 accepts it, because a public repo's list stays loose. So
+// the ci die reports that job itself, through SelfHostedJobs.
 //
 // A private repo gets every label the pool's runners carry, whatever its
 // generated jobs ask for. A hand-written job starting a container asks for
 // DockerLabel in a repo whose generated jobs need no daemon. extra are the
 // labels only this repo's jobs name: the scale set its hooks job takes and the
 // runner its release keeps, each "" where it names none.
+//
+// A private repo's labels are strict, and self-hosted is listed with them.
+// jactionlint 2 accepts any label beside self-hosted unless the list is
+// strict, so a typo there would queue its job for a day with no runner to take
+// it. Strict refuses every label off the list, so a public repo stays loose:
+// its hand-written jobs name macOS images and matrix values forge does not
+// know.
+//
+// profile is jactionlint 2's correctness profile, which leaves out its security
+// rules. It sits here rather than on the hook, because jactionlint 1 refuses
+// the flag and ignores the key. The die lints with this config too, so the
+// die and the hook both take the profile from it.
 func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...string) string {
+	strict := ""
 	labels := "    - " + manifest.HostedRunner + "\n"
 	if runner.IsSelfHosted() {
-		for _, label := range append([]string{RunnerLabel}, poolLabels...) {
+		strict = "  strict-labels: true\n"
+		for _, label := range append([]string{"self-hosted", RunnerLabel}, poolLabels...) {
 			labels += "    - " + label + "\n"
 		}
 		for i, label := range extra {
@@ -316,13 +332,15 @@ func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...str
 		}
 	}
 	return fmt.Sprintf(`%s
+profile: correctness
+
 # Labels jactionlint cannot discover. Its list of GitHub's hosted images is the
 # one its release shipped with, and a self-hosted runner's labels are on no
 # list. Without this every runs-on naming one is reported as a typo and the
 # jactionlint hook fails.
 self-hosted-runner:
-  labels:
-%s`, toolchain.StampFor(manifest.Version), labels)
+%s  labels:
+%s`, toolchain.StampFor(manifest.Version), strict, labels)
 }
 
 // releaseGateRef matches a reusable-workflow call naming this workflow, the
@@ -592,6 +610,17 @@ func Generate(
 		return "", ErrNoJobs
 	}
 
+	// The gate starts no container, so it takes the hooks job's runner, which
+	// may be a set with no daemon.
+	gate, err := loadBlock(blocksFS, AddedFindingsJob)
+	if err != nil {
+		return "", err
+	}
+	if gate != "" {
+		job := workflowJob{name: AddedFindingsJob, title: blockTitle(gate), checkout: shared, block: stripDescription(gate)}
+		lines = append(lines, job.render(manifest, customSections, runners.Hooks, runners)...)
+	}
+
 	// A custom section is the repo's own apart from its pins, which a version
 	// bump would otherwise leave behind in every one naming a declared action.
 	if section, ok := customSections["after:all"]; ok {
@@ -645,6 +674,51 @@ func ForeignRunners(workflow string, runner Runner) []string {
 		foreign = append(foreign, job+" on "+value)
 	}
 	return foreign
+}
+
+// SelfHostedJobs names each job in a workflow whose runs-on asks for a
+// self-hosted runner, sorted. In a public repo, a fork's pull request would run
+// such a job inside the private network. jactionlint 2 accepts the job, so the
+// ci die reports it from here. A runs-on built from an expression is not read,
+// because its value is known only when the run starts.
+func SelfHostedJobs(workflow string) []string {
+	var doc struct {
+		Jobs map[string]struct {
+			RunsOn yaml.Node `yaml:"runs-on"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflow), &doc); err != nil {
+		return nil
+	}
+	var named []string
+	for id, job := range doc.Jobs {
+		if asksForSelfHosted(&job.RunsOn) {
+			named = append(named, id)
+		}
+	}
+	slices.Sort(named)
+	return named
+}
+
+// asksForSelfHosted reports whether a runs-on value, as a label, a list of
+// labels or a group's labels, names a label that only a self-hosted runner
+// carries.
+func asksForSelfHosted(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		label := node.Value
+		return label == "self-hosted" || label == RunnerLabel || slices.Contains(poolLabels, label) ||
+			strings.HasPrefix(label, DaemonFreeSetPrefix)
+	case yaml.SequenceNode:
+		return slices.ContainsFunc(node.Content, asksForSelfHosted)
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == "labels" && asksForSelfHosted(node.Content[i+1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // OrphanedSections names each custom section keyed to a job the workflow does
@@ -720,6 +794,11 @@ const HooksJob = "hooks"
 // SetupSuffix names a stack's setup block after its category: go-setup is the
 // go stack's.
 const SetupSuffix = "-setup"
+
+// AddedFindingsJob names the job failing a change on a high or critical
+// finding its base lacks, and the block it is built from. Every generated
+// workflow carries it, because it reads every stack's files at once.
+const AddedFindingsJob = "added-findings"
 
 // runInFullByStackJob names, per category, the hooks its own job already runs
 // in full, which the hooks job leaves out. The go job's `go test ./...` holds

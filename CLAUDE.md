@@ -224,11 +224,19 @@ what that machine last installed, and gofumpt writes, so two releases rewrite ea
 whose tool is a Go module runs as a `repo: local`, `language: golang` hook. pre-commit installs it
 from an `additional_dependencies` item `- <module>@{{pin}}`, which `ApplyDependencyVersions` fills
 from the `tools` pin. pre-commit builds it with the Go on `PATH`, or downloads a Go where there is
-none, so CI runs the same hook with no install step of its own. Each such hook runs over a whole
-module, never only the staged files. A formatter fed the staged files leaves the rest of the module
-as it was, and the next commit touching one of those files fails on a change it did not make. So the
-Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it loads
-anyway. The tekwizely hooks walk every go.mod themselves and stay one copy.
+none, so CI runs the same hook with no install step of its own. Each hook over Go code runs over a
+whole module, never only the staged files. A formatter fed the staged files leaves the rest of the
+module as it was, and the next commit touching one of those files fails on a change it did not make.
+So the Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it
+loads anyway. The tekwizely hooks walk every go.mod themselves and stay one copy.
+
+**gitleaks runs beside detect-private-key in every repo, over the files that pre-commit passes.**
+It reads each file as it stands, never the git index or history. So CI's hooks job scans what a
+push changed, and a whole tree where the push widens its scope. `gitleaks dir` takes one path. Given
+several, it scans the whole working directory and says nothing. So the hook calls it once per file.
+Given a file, gitleaks also ignores the repo's `.gitleaks.toml`. So the hook passes `--config`
+where that file exists. A change to `.gitleaks.toml` or `.gitleaksignore` widens CI's hooks job to
+every file, as any hook config does. `--redact` keeps a found secret out of the log.
 
 **stylua runs StyLua's release binary, installed from npm, never StyLua's own hook.** That hook is
 `language: rust`, and pre-commit's cargo build takes the crate's default features, which leave out
@@ -385,6 +393,26 @@ fetches only the base commit. pre-commit falls back to a two-dot diff where two 
 history on disk, and refcheck's `--moves` reads the range as one. Where no earlier commit can be
 fetched, as on a repo's first push, the job checks every file and says so in a notice.
 
+**Every generated workflow carries one more job, `added-findings`. It fails a change only on a high
+or critical finding that the base lacks.** It runs `trivy fs --scanners vuln,misconfig --severity
+HIGH,CRITICAL` over the head commit and over the base, each read from git. It keys a finding on its
+file, its id, and its package or misconfigured resource. Where the head holds a key more often than
+the base, each extra one counts as added. So the job never fails on a finding that the base already
+holds. The job gates every stack that has no advisory check of its own. Trivy reads every lock,
+Dockerfile, Terraform module and manifest in one pass. govulncheck and cargo-audit stay in their
+stack jobs. The base is the hooks job's: the pull request's base, or the push's
+`before`. Trivy and jq install as `binaries` entries checked by `sha256`, never through an action.
+`aquasecurity/trivy-action` below 0.35.0 was compromised.
+
+**The runner names where Trivy's database comes from, never the workflow.** Trivy reads
+`TRIVY_DB_REPOSITORY` and `TRIVY_INSECURE` from the environment. A runner on a private network sets
+both to name a cache there, so no committed workflow carries its address. A runner that sets neither
+reads Trivy's default repositories. When the database does not download, the job passes with a warning
+and a line in the run's summary, rather than failing every push while a registry is down. Where a
+runner's environment sets `TRIVY_DB_KEPT_DIR`, the job keeps one copy a day there. Every other job
+downloads the database into `RUNNER_TEMP`. The tests run the step's own script against a stand-in
+`trivy` that answers from a recorded reading.
+
 **`runs-on` follows the repo's declared visibility, through `ci.RunnerFor`.** A private repo takes the
 self-hosted pool, because GitHub bills hosted minutes on private repos only. Anything not positively
 declared private takes the hosted image, and that direction is the safety property: a fork's pull
@@ -400,8 +428,9 @@ custom job asking for the pool with any of its labels. The generated `actionlint
 private repo declares all of them, because a hand-written job asks for `docker` whatever the
 generated jobs ask for.
 
-**`toolchain.hooks_runner_set` sends the hooks job to a named daemon-free scale set.** A job asking
-for the pool alone also matches a repo's Docker set, so it can take a Docker slot it has no use for.
+**`toolchain.hooks_runner_set` sends the hooks and added-findings jobs to a named daemon-free scale
+set.** Neither starts a container. A job asking for the pool alone also matches a repo's Docker
+set, so it can take a Docker slot it has no use for.
 A scale set always carries its own name as a label, so `[self-hosted, private-ci, ci-runners-fleet]`
 reaches that set and no other. A new label would not do this: ARC sends a set's labels to GitHub
 only when it creates the set, so a live set never gains one. `RunnersFor` refuses a name outside
@@ -410,8 +439,9 @@ only when it creates the set, so a live set never gains one. `RunnersFor` refuse
 
 **`toolchain.runner_set` sends every generated job to a named daemon-free scale set**, for a repo
 whose generated jobs start no container while a hand-written job still needs its Docker set.
-`hooks_runner_set` still overrides it for the hooks job. `RunnersFor` checks it as it checks the
-hooks set, and refuses it beside `runner_labels`, because a daemon-free set carries none of them.
+`hooks_runner_set` still overrides it for the hooks and added-findings jobs. `RunnersFor` checks it
+as it checks the hooks set, and refuses it beside `runner_labels`, because a daemon-free set
+carries none of them.
 
 **The hosted image is a pinned release, `runners.hosted` in the declaration.** `ubuntu-latest` moves
 to a new release on GitHub's schedule, and a job that passed the day before then fails with nothing
@@ -425,10 +455,25 @@ tests several releases on purpose.
 **The die also writes `.github/actionlint.yaml` into every repo it generates CI for**, declaring the
 labels jactionlint cannot discover. jactionlint compiles in the hosted images that existed at its
 release, so a pin newer than the pinned jactionlint is an unknown label without it. The self-hosted
-pool is declared only where the workflow names it. Its absence in a public repo makes jactionlint
-reject a hand-written workflow reaching the pool. A repo that turns public has the pool taken out; a
+pool is declared only where the workflow names it. A repo that turns public has the pool taken out; a
 hand-written config at `.yaml` or `.yml` is reported and left alone. The die lints against that
 config too, and holds back `validate.yml` or a repin it refuses.
+
+**The same config sets `profile: correctness` and makes a private repo's labels strict.**
+jactionlint 2's default profile adds security rules. Its `unpinned-uses` rule flags every
+first-party action, because forge pins those by tag. jactionlint 1 refuses a `--profile` flag and
+ignores the config key. So the key is the one spelling that both releases accept. Both releases
+parse the hook's GNU-style arguments, `--color --shellcheck=`. jactionlint 2 accepts any label
+beside `self-hosted`. So a private repo's list is strict and names `self-hosted` itself. That
+catches a mistyped label before its job queues for a day. Public repos stay loose. Their
+hand-written jobs name macOS images and matrix values that forge does not list. The die passes
+jactionlint no profile of its own. The die and the hook both read the profile from the repo's lint
+config, so a hand-written config without one gets jactionlint 2's default profile in both.
+
+**In a public repo, the die reports any job that asks for a self-hosted runner.** A fork's pull
+request would run that job inside the private network. jactionlint 1 refused it, because a public
+repo's config declares no pool. jactionlint 2 accepts it. So `ci.SelfHostedJobs` reads each
+workflow's `runs-on`, as a label, a list or a group's labels, and the die reports the job `ByHand`.
 
 **The output is `validate.yml`, not `ci.yml`.** `ci.yml` is the name a hand-written pipeline takes
 by default, and generating over one would destroy a pipeline nothing could recover. The die refuses

@@ -38,7 +38,7 @@ func TestAPrivateRepoTakesTheSelfHostedPoolOnEveryJob(t *testing.T) {
 	}
 
 	values := runsOnLines(workflow)
-	if len(values) != 3 {
+	if len(values) != 4 {
 		t.Fatalf("runs-on lines = %v, want one per job", values)
 	}
 	for _, value := range values {
@@ -69,6 +69,29 @@ func TestAPublicRepoNeverNamesTheSelfHostedPool(t *testing.T) {
 		if value != string(hostedRunner(t)) {
 			t.Errorf("runs-on = %q, want %q", value, hostedRunner(t))
 		}
+	}
+}
+
+// A public repo's hand-written workflow can ask for the pool in any runs-on
+// shape, and jactionlint 2 accepts each one. The die reports what this names.
+func TestAHandWrittenJobAskingForASelfHostedRunnerIsNamedInEveryRunsOnShape(t *testing.T) {
+	workflow := `
+jobs:
+  label:
+    runs-on: self-hosted
+  list:
+    runs-on: [self-hosted, linux]
+  group:
+    runs-on:
+      group: anything
+      labels: [ci-runners-fleet]
+  hosted:
+    runs-on: ubuntu-26.04
+  matrix:
+    runs-on: ${{ matrix.os }}
+`
+	if got, want := SelfHostedJobs(workflow), []string{"group", "label", "list"}; !slices.Equal(got, want) {
+		t.Errorf("SelfHostedJobs = %v, want %v", got, want)
 	}
 }
 
@@ -322,9 +345,10 @@ func TestTheLintConfigCarriesTheGeneratedStamp(t *testing.T) {
 	}
 }
 
-// A repo with a Docker set and a daemon-free set sends its hooks job to the
-// second by name, and every component's job keeps asking for the daemon.
-func TestAHooksRunnerSetMovesOnlyTheHooksJob(t *testing.T) {
+// A repo with a Docker set and a daemon-free set sends its hooks and
+// added-findings jobs to the second by name, and every component's job keeps
+// asking for the daemon.
+func TestAHooksRunnerSetMovesOnlyTheJobsThatStartNoContainer(t *testing.T) {
 	manifest := testManifest(t)
 	runners, err := RunnersFor(true, []string{DockerLabel}, "", "ci-runners-fleet", manifest)
 	if err != nil {
@@ -335,7 +359,8 @@ func TestAHooksRunnerSetMovesOnlyTheHooksJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if got, want := runsOnLines(workflow), []string{"[self-hosted, private-ci, docker]", "[self-hosted, private-ci, ci-runners-fleet]"}; !slices.Equal(got, want) {
+	set := "[self-hosted, private-ci, ci-runners-fleet]"
+	if got, want := runsOnLines(workflow), []string{"[self-hosted, private-ci, docker]", set, set}; !slices.Equal(got, want) {
 		t.Errorf("runs-on = %q, want %q", got, want)
 	}
 	if foreign := ForeignRunners(workflow, runners.Jobs); len(foreign) > 0 {
@@ -367,7 +392,7 @@ func TestARunnerSetMovesEveryGeneratedJob(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	set := "[self-hosted, private-ci, ci-runners-app]"
-	if got, want := runsOnLines(workflow), []string{set, set}; !slices.Equal(got, want) {
+	if got, want := runsOnLines(workflow), []string{set, set, set}; !slices.Equal(got, want) {
 		t.Errorf("runs-on = %q, want %q", got, want)
 	}
 	if _, err := RunnersFor(true, []string{DockerLabel}, "ci-runners-app", "", manifest); err == nil {
@@ -393,6 +418,7 @@ func TestAReleaseRunnerIsTakenOnlyWhenTheReleasePassesIt(t *testing.T) {
 	}
 	want := []string{
 		`${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('["self-hosted","private-ci","docker"]') }}`,
+		`${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`,
 		`${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`,
 	}
 	if got := runsOnLines(workflow); !slices.Equal(got, want) {

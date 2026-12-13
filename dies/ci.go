@@ -210,6 +210,20 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 		}
 	}
 
+	// In a repo not declared private, a job asking for a self-hosted runner
+	// would run a fork's pull request inside the private network. jactionlint 2
+	// accepts it, so this is the check that refuses it.
+	if !runner.IsSelfHosted() {
+		workflows := append([]generatedFile{{rel: ci.WorkflowPath, have: wanted}}, state.repinned...)
+		for _, file := range workflows {
+			if jobs := ci.SelfHostedJobs(file.have); len(jobs) > 0 {
+				state.blockers = append(state.blockers, blocker(file.rel, fmt.Sprintf(
+					"%s runs %s on a self-hosted runner; expected no self-hosted job in a repo not declared private",
+					file.rel, strings.Join(jobs, ", "))))
+			}
+		}
+	}
+
 	if unexpandedPlaceholder(wanted) {
 		state.blockers = append(state.blockers, blockerWithFix("generated workflow",
 			"the workflow forge would write has an unfilled {{ placeholder; expected every placeholder filled",

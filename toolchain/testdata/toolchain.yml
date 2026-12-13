@@ -82,6 +82,8 @@ tools:
     version: fixture-kubeconform
   - module: golang.stackrox.io/kube-linter/cmd/kube-linter
     version: fixture-kube-linter
+  - module: github.com/zricethezav/gitleaks/v8
+    version: fixture-gitleaks
 
 # A commit must have its real shape, so each is a placeholder of one repeated
 # digit.
@@ -124,6 +126,9 @@ binaries:
   - name: docker_compose
     version: fixture-docker-compose
     sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  - name: trivy
+    version: fixture-trivy
+    sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 runtimes:
   - name: node
