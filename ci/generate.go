@@ -312,9 +312,10 @@ func onThePool(value string) bool {
 // its hand-written jobs name macOS images and matrix values forge does not
 // know.
 //
-// profile is jactionlint 2's correctness profile, which leaves its security
-// rules to the scheduled workflow scan. It sits here rather than on the hook,
-// because jactionlint 1 refuses the flag and ignores the key.
+// profile is jactionlint 2's correctness profile, which leaves out its security
+// rules. It sits here rather than on the hook, because jactionlint 1 refuses
+// the flag and ignores the key. The die lints with this config too, so the
+// die and the hook both take the profile from it.
 func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...string) string {
 	strict := ""
 	labels := "    - " + manifest.HostedRunner + "\n"

@@ -215,7 +215,7 @@ func TestACustomSectionWhoseJobIsGoneHoldsTheWorkflowBack(t *testing.T) {
 // verdict. A hand-written lint config is no reason to stop regenerating the
 // workflow, and a repo can be in exactly that state.
 func TestAHandWrittenLintConfigStillLetsTheWorkflowRegenerate(t *testing.T) {
-	handWritten := "self-hosted-runner:\n  labels:\n    - " + ci.RunnerLabel + "\n"
+	handWritten := "profile: correctness\nself-hosted-runner:\n  labels:\n    - " + ci.RunnerLabel + "\n"
 	target := privateFixture(t, stacks("go"), map[string]string{ci.ActionlintConfigPath: handWritten})
 
 	applyAll(t, target, CI{})

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/datapointchris/forge/ci"
@@ -393,22 +392,8 @@ func lintWorkflowAt(ctx context.Context, rel, workflow, config string) string {
 		// than the workflow.
 		_, _ = runIn(ctx, dir, "git", "init", "-q")
 
-		return runValidator(ctx, dir, "jactionlint", append(actionlintProfile(ctx), rel)...)
+		return runValidator(ctx, dir, "jactionlint", rel)
 	})
-}
-
-// actionlintProfile is what the die passes jactionlint ahead of the file:
-// jactionlint 2's correctness profile, as the hook runs it, and nothing to
-// jactionlint 1, which has no profiles and refuses the flag. The flag stands
-// beside the profile the generated config sets, because a repo's hand-written
-// config sets none. jactionlint 2's default profile adds the security rules,
-// which the scheduled workflow scan runs instead of the hook.
-func actionlintProfile(ctx context.Context) []string {
-	major, _, _ := strings.Cut(installedActionlint(ctx), ".")
-	if n, err := strconv.Atoi(major); err == nil && n >= 2 {
-		return []string{"--profile", "correctness"}
-	}
-	return nil
 }
 
 // actionlintFinding renders a lint finding as the Change a plan shows.
