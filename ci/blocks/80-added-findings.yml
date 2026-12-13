@@ -46,10 +46,12 @@
       # Both commits are read from git rather than the working tree, so neither
       # reading holds a file left behind by an earlier step.
       #
-      # A self-hosted job reads the database through the declared ghcr.io cache
-      # on its network, and a hosted one from Trivy's default repositories. A
-      # runner whose environment names TRIVY_DB_KEPT_DIR keeps one copy a day
-      # there, so its later jobs that day download nothing. Several jobs can
+      # Trivy reads the database's registry from TRIVY_DB_REPOSITORY and
+      # TRIVY_INSECURE where the runner's environment sets them. So a runner
+      # names a cache on its own network there, and every other runner reads
+      # Trivy's default repositories. A runner whose environment names
+      # TRIVY_DB_KEPT_DIR keeps one copy a day there, so its later jobs that day
+      # download nothing. Several jobs can
       # meet there, so a copy is downloaded beside its target and renamed into
       # place, and a job that loses the race reads the winner's. That day's copy
       # and the one before it stay, because a job that started yesterday may
@@ -71,7 +73,6 @@
           PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          ghcr_mirror="{{ghcr-mirror}}"
           export TMPDIR="$RUNNER_TEMP"
 
           base=${PULL_REQUEST_BASE:-$PUSH_BEFORE}
@@ -86,17 +87,13 @@
             exit 0
           fi
 
-          source=()
-          if [ -n "$ghcr_mirror" ]; then
-            source=(--db-repository "$ghcr_mirror/aquasecurity/trivy-db:2" --insecure)
-          fi
           kept=${TRIVY_DB_KEPT_DIR:-$RUNNER_TEMP/trivy-db}
           mkdir -p "$kept"
           today=$(date -u +%F)
           db="$kept/$today"
           if [ ! -f "$db/db/metadata.json" ]; then
             staged=$(mktemp -d "$kept/.$today.XXXXXX")
-            if ! trivy fs --download-db-only --no-progress --disable-telemetry --cache-dir "$staged" "${source[@]}" \
+            if ! trivy fs --download-db-only --no-progress --disable-telemetry --cache-dir "$staged" \
               >"$RUNNER_TEMP/trivy-db.log" 2>&1; then
               rm -rf "$staged"
               cat "$RUNNER_TEMP/trivy-db.log"

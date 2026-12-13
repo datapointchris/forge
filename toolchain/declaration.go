@@ -47,8 +47,7 @@ type declaration struct {
 		Pins []Schema `json:"pins"`
 	} `json:"schemas"`
 	Runners struct {
-		Hosted               string `json:"hosted"`
-		SelfHostedGHCRMirror string `json:"self_hosted_ghcr_mirror"`
+		Hosted string `json:"hosted"`
 	} `json:"runners"`
 }
 
@@ -69,15 +68,14 @@ func LoadFile(path string) (*Toolchain, error) {
 	}
 
 	manifest := &Toolchain{
-		Version:              d.Stamp.Version,
-		Hooks:                d.Hooks.Pins,
-		Actions:              d.Actions.Pins,
-		Tools:                d.Tools.Pins,
-		Binaries:             d.Binaries.Pins,
-		Schemas:              d.Schemas.Pins,
-		HostedRunner:         d.Runners.Hosted,
-		SelfHostedGHCRMirror: d.Runners.SelfHostedGHCRMirror,
-		Languages:            map[string]Language{},
+		Version:      d.Stamp.Version,
+		Hooks:        d.Hooks.Pins,
+		Actions:      d.Actions.Pins,
+		Tools:        d.Tools.Pins,
+		Binaries:     d.Binaries.Pins,
+		Schemas:      d.Schemas.Pins,
+		HostedRunner: d.Runners.Hosted,
+		Languages:    map[string]Language{},
 	}
 
 	// Every language entry carries prose alongside its versions, so the two

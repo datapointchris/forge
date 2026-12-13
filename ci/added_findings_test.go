@@ -195,19 +195,6 @@ func TestAGateWhoseDatabaseDidNotDownloadPassesUnscanned(t *testing.T) {
 	}
 }
 
-// A hosted image cannot reach the private network, so only a self-hosted job
-// names the mirror.
-func TestOnlyASelfHostedJobReadsTheDatabaseThroughTheMirror(t *testing.T) {
-	for runner, want := range map[Runner]bool{SelfHosted: true, hostedRunner(t): false} {
-		work, base := checkedOut(t, heldPin, heldPin)
-		run := runGate(t, gateScript(t, runner), work, "PUSH_BEFORE="+base)
-		through := strings.Contains(run.calls, "--db-repository fixture-ghcr-mirror/aquasecurity/trivy-db:2 --insecure")
-		if through != want || run.failed {
-			t.Errorf("%s: read through the mirror = %v, want %v, failed = %v:\n%s", runner, through, want, run.failed, run.calls)
-		}
-	}
-}
-
 // A runner naming a kept directory downloads the database once a day.
 func TestASecondGateRunInADayReadsTheDatabaseItKept(t *testing.T) {
 	kept := t.TempDir()

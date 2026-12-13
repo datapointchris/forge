@@ -389,9 +389,10 @@ stack jobs. The base is the hooks job's: the pull request's base, or the push's
 `before`. Trivy and jq install as `binaries` entries checked by `sha256`, never through an action.
 `aquasecurity/trivy-action` below 0.35.0 was compromised.
 
-On a self-hosted runner, the job reads the database through `runners.self_hosted_ghcr_mirror`. The
-mirror's address is private, so only the declaration names it. On a hosted runner, the job reads
-Trivy's default repositories. When the database does not download, the job passes with a warning
+**The runner names where Trivy's database comes from, never the workflow.** Trivy reads
+`TRIVY_DB_REPOSITORY` and `TRIVY_INSECURE` from the environment. A runner on a private network sets
+both to name a cache there, so no committed workflow carries its address. A runner that sets neither
+reads Trivy's default repositories. When the database does not download, the job passes with a warning
 and a line in the run's summary, rather than failing every push while a registry is down. Where a
 runner's environment sets `TRIVY_DB_KEPT_DIR`, the job keeps one copy a day there. Every other job
 downloads the database into `RUNNER_TEMP`. The tests run the step's own script against a stand-in
