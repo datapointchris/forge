@@ -219,9 +219,9 @@ loads anyway. The tekwizely hooks walk every go.mod themselves and stay one copy
 It reads each file as it stands, never the git index or history. So CI's hooks job scans what a
 push changed, and a whole tree where the push widens its scope. `gitleaks dir` takes one path. Given
 several, it scans the whole working directory and says nothing. So the hook calls it once per file.
-That measured about 37 ms a file over forge's tree in December 2026. Given a file, gitleaks also
-ignores the repo's `.gitleaks.toml`. So the hook passes `--config` where that file exists.
-`--redact` keeps a found secret out of the log.
+Given a file, gitleaks also ignores the repo's `.gitleaks.toml`. So the hook passes `--config`
+where that file exists. A change to `.gitleaks.toml` or `.gitleaksignore` widens CI's hooks job to
+every file, as any hook config does. `--redact` keeps a found secret out of the log.
 
 **stylua runs StyLua's release binary, installed from npm, never StyLua's own hook.** That hook is
 `language: rust`, and pre-commit's cargo build takes the crate's default features, which leave out

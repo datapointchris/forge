@@ -33,9 +33,10 @@
   # index, so the hooks job grades a push from a checkout that never installed
   # the hooks. Its dir command scans one path, and given several it scans the
   # whole working tree instead, so each file is scanned on its own. gitleaks
-  # reads .gitleaks.toml only beside the path it scans, so a repo's own is
-  # passed by name. It reads .gitleaksignore from the repo root, where
-  # pre-commit runs. --redact keeps the secret out of the output.
+  # reads .gitleaks.toml only inside a directory it scans, never for a file,
+  # so the hook passes a repo's own by name. It reads .gitleaksignore from the
+  # repo root, where pre-commit runs. --redact keeps the secret out of the
+  # output.
   - repo: local
     hooks:
       - id: gitleaks
