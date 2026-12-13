@@ -3,8 +3,9 @@
       # change's commit and in the commit it starts from. The job fails on a
       # finding present in the first and missing from the second. A CVE
       # published against a pin the base already held is in both readings, so
-      # it passes, and the scheduled scan files it. One job reads the whole
-      # tree, so no stack block carries a scan of its own.
+      # it passes. This job gates only what a change adds. A stack block adds a
+      # scan only for what Trivy does not read, as govulncheck reads which
+      # vulnerable functions a Go program calls.
       #
       # No action runs Trivy, because aquasecurity/trivy-action below 0.35.0 was
       # compromised. Trivy and jq install from their releases, and each is checked
@@ -56,8 +57,10 @@
       # into RUNNER_TEMP. TMPDIR is RUNNER_TEMP too, because a self-hosted
       # runner's /tmp is memory.
       #
-      # A database that did not download leaves the change unread, and the step
-      # passes with a notice, because the scheduled scan reads it later.
+      # Trivy retries a failed download itself, three times over about four
+      # seconds. When the database still did not download, the change goes
+      # unread. The step then passes with a warning on the run and a line in its
+      # summary, rather than failing every push while a registry is down.
       #
       # The misconfiguration checks are the ones built into the pinned Trivy
       # release, so both readings apply the same rules and nothing else
@@ -97,7 +100,12 @@
               >"$RUNNER_TEMP/trivy-db.log" 2>&1; then
               rm -rf "$staged"
               cat "$RUNNER_TEMP/trivy-db.log"
-              echo "::notice::Trivy's database did not download, so this change's findings went unread; the scheduled scan reads them"
+              echo "::warning::Trivy's database did not download, so this change's findings went unread"
+              {
+                echo "### High and critical findings new in this change"
+                echo
+                echo "Not read: Trivy's database did not download, so $(git rev-parse --short=12 HEAD) went unscanned against ${from:0:12}."
+              } >>"$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             mv -T "$staged" "$db" 2>/dev/null || rm -rf "$staged"
@@ -119,18 +127,25 @@
               echo "::error::Trivy could not read the $side commit, ${commit:0:12}"
               exit 1
             fi
-            # One line per finding: where, what, which package, then a line for
-            # a person to read. The first three are its key.
+            # One line per finding: where, what, which package or resource, then
+            # a line for a person to read. The first three are its key. A
+            # misconfiguration's resource is its Terraform address, so a second
+            # flawed bucket in one file is a finding of its own.
             jq -r '.Results[]? | .Target as $target |
               ((.Vulnerabilities // [])[] | [$target, .VulnerabilityID, .PkgName,
                 "\(.Severity) in \(.PkgName) \(.InstalledVersion), fixed in \(.FixedVersion // "no release"): \(.Title // "")"]),
-              ((.Misconfigurations // [])[] | [$target, .ID, "-", "\(.Severity): \(.Title // "")"])
+              ((.Misconfigurations // [])[] | .CauseMetadata.Resource as $resource |
+                [$target, .ID, $resource // "-",
+                  "\(.Severity)\(if $resource then " in " + $resource else "" end): \(.Title // "")"])
               | @tsv' "$RUNNER_TEMP/$side.json" >"$RUNNER_TEMP/$side.tsv"
           done
 
-          awk -F'\t' 'NR == FNR { held[$1 FS $2 FS $3] = 1; next } !(($1 FS $2 FS $3) in held)' \
-            "$RUNNER_TEMP/base.tsv" "$RUNNER_TEMP/head.tsv" | sort -u >"$RUNNER_TEMP/added.tsv"
-          held=$(cut -f1-3 "$RUNNER_TEMP/head.tsv" | sort -u | wc -l)
+          # Where the head holds a key more often than the base, each extra one
+          # counts as added, as a second installed copy of a flagged package does.
+          awk -F'\t' 'NR == FNR { held[$1 FS $2 FS $3]++; next }
+            { key = $1 FS $2 FS $3; if (held[key] > 0) held[key]--; else print }' \
+            "$RUNNER_TEMP/base.tsv" "$RUNNER_TEMP/head.tsv" >"$RUNNER_TEMP/added.tsv"
+          held=$(wc -l <"$RUNNER_TEMP/head.tsv")
           added=$(wc -l <"$RUNNER_TEMP/added.tsv")
           if [ "$added" -eq 0 ]; then
             echo "The head commit adds no high or critical finding to ${from:0:12}; it holds $held, each in the base too."
@@ -141,7 +156,8 @@
           {
             echo "### High and critical findings new in this change"
             echo
-            echo "Against ${from:0:12}. A finding the base already holds is left to the scheduled scan."
+            echo "Against ${from:0:12}. A finding the base already holds is not reported here."
+            echo "A finding in a moved or renamed file counts as added, because its path is part of its key."
             echo
             echo "| File | Finding | Detail |"
             echo "| --- | --- | --- |"

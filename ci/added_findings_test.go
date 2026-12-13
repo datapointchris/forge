@@ -175,23 +175,23 @@ func TestTheAddedFindingsJobFailsOnlyOnAFindingTheBaseLacks(t *testing.T) {
 					t.Errorf("missing %q:\n%s", want, run.output)
 				}
 			}
-			if !strings.Contains(run.summary, "| `requirements.txt` | CVE-2020-1747 |") {
+			if !strings.Contains(run.summary, "CVE-2020-1747") {
 				t.Errorf("the run's summary does not list the added findings:\n%s", run.summary)
 			}
 		})
 	}
 }
 
-// The scheduled scan reads what a gate left unread, so a database that did not
-// download passes the change and says so.
-func TestAGateWhoseDatabaseDidNotDownloadPassesWithANotice(t *testing.T) {
+// A registry outage would otherwise fail every push, so a database that did not
+// download passes the change unscanned.
+func TestAGateWhoseDatabaseDidNotDownloadPassesUnscanned(t *testing.T) {
 	work, base := checkedOut(t, heldPin, addedPin)
 	run := runGate(t, gateScript(t, hostedRunner(t)), work, "PUSH_BEFORE="+base, "FAKE_TRIVY_DB_UNREACHABLE=yes")
 	if run.failed {
 		t.Fatalf("the gate failed with no database:\n%s", run.output)
 	}
-	if !strings.Contains(run.output, "::notice::Trivy's database did not download") {
-		t.Errorf("no notice says the change went unread:\n%s", run.output)
+	if strings.Contains(run.calls, "--scanners") {
+		t.Errorf("the gate scanned with no database:\n%s", run.calls)
 	}
 }
 

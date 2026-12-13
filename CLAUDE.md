@@ -381,20 +381,21 @@ fetched, as on a repo's first push, the job checks every file and says so in a n
 **Every generated workflow carries one more job, `added-findings`. It fails a change only on a high
 or critical finding that the base lacks.** It runs `trivy fs --scanners vuln,misconfig --severity
 HIGH,CRITICAL` over the head commit and over the base, each read from git. It keys a finding on its
-file, its id and its package. So the job never fails on a finding that the base already holds. The
-scheduled scan files those. The job gates every stack that has no advisory check of its own. Trivy
-reads every lock, Dockerfile, Terraform module and manifest in one pass. govulncheck and cargo-audit
-stay in their stack jobs. The base is the hooks job's: the pull request's base, or the push's
+file, its id, and its package or misconfigured resource. Where the head holds a key more often than
+the base, each extra one counts as added. So the job never fails on a finding that the base already
+holds. The job gates every stack that has no advisory check of its own. Trivy reads every lock,
+Dockerfile, Terraform module and manifest in one pass. govulncheck and cargo-audit stay in their
+stack jobs. The base is the hooks job's: the pull request's base, or the push's
 `before`. Trivy and jq install as `binaries` entries checked by `sha256`, never through an action.
 `aquasecurity/trivy-action` below 0.35.0 was compromised.
 
 On a self-hosted runner, the job reads the database through `runners.self_hosted_ghcr_mirror`. The
 mirror's address is private, so only the declaration names it. On a hosted runner, the job reads
-Trivy's default repositories. When the database does not download, the job passes with a notice.
-Where a runner's environment sets `TRIVY_DB_KEPT_DIR`, the job keeps one copy a day there. homelab's
-runners set none. Each scale set keeps its caches in its own directory of one volume. Trivy's
-database measured 1.9 GiB in December 2026, so a kept copy costs that much per repo. The tests run
-the step's own script against a stand-in `trivy` that answers from a recorded reading.
+Trivy's default repositories. When the database does not download, the job passes with a warning
+and a line in the run's summary, rather than failing every push while a registry is down. Where a
+runner's environment sets `TRIVY_DB_KEPT_DIR`, the job keeps one copy a day there. Every other job
+downloads the database into `RUNNER_TEMP`. The tests run the step's own script against a stand-in
+`trivy` that answers from a recorded reading.
 
 **`runs-on` follows the repo's declared visibility, through `ci.RunnerFor`.** A private repo takes the
 self-hosted pool, because GitHub bills hosted minutes on private repos only. Anything not positively
