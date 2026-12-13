@@ -51,8 +51,17 @@ something.
   reports `unknown`, from the shell's 127 or pre-commit's "Executable not found", and so does
   pre-commit's own exit 3, which is a hook environment it could not set up. None moves the exit
   code.
-- **Nothing in forge writes a pin.** `toolchain show` reads the file `versions_file` names and prints
-  the path beside the version. A pin is chosen, not discovered.
+- **forge chooses no pin; it writes a pin that a person chose.** `toolchain show` reads the file
+  `versions_file` names and prints the path beside the version. `pins plan` and `pins apply` take
+  the version as an argument and write it where one repo keeps it. A pin is chosen, not discovered.
+- **`pins` runs every bump in a `headclone` of HEAD, the clone `lint` takes too.** `plan` returns
+  the clone's diff, and `apply` hands that diff to `git apply`, so plan is a prefix of apply and the
+  checkout gets every file or none. A bump never moves a copy down. Where a lock holds several
+  copies, or several sites name one image, only those on the version's release line move, because
+  npm nests a copy per major and two postgres majors are two pins. The gomod die would revert two
+  bumps, so `pins` refuses both. One is `image:golang` in a Dockerfile that
+  `dies.GoModPinnedDockerfiles` names. The other is a `go get` that moves go.mod's `go` or
+  `toolchain` line.
 
 **Embedded assets.** Blocks, configs, scripts and CI blocks are embedded via `//go:embed` in
 `embed.go`, and there is no filesystem mode. The one extraction is the `pyproject` die, which

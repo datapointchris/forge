@@ -176,6 +176,39 @@ func (GoMod) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observa
 	return state, nil
 }
 
+// GoModPinnedDockerfiles names each Dockerfile whose golang FROM lines this die
+// pins, by its path in the repo: one sitting directly in a declared Go
+// component directory that holds a go.mod. A bump written to one of those lines
+// by anything else is reverted by the next apply.
+func GoModPinnedDockerfiles(t reconcile.Target) ([]string, error) {
+	if t.Repo.Toolchain == nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var pinned []string
+	for _, component := range t.Repo.Toolchain.Components {
+		rel := component.Dir
+		if rel == "" {
+			rel = "."
+		}
+		if component.Stack != "go" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		if _, err := os.Stat(t.Path(rel, "go.mod")); err != nil {
+			continue
+		}
+		found, err := readDockerfiles(t, rel)
+		if err != nil {
+			return nil, err
+		}
+		for _, image := range found {
+			pinned = append(pinned, filepath.ToSlash(filepath.Clean(image.rel)))
+		}
+	}
+	return pinned, nil
+}
+
 // readDockerfiles returns the Dockerfiles in one component directory that have
 // a golang FROM line. Any other Dockerfile is left out, so the summary does not
 // count it.

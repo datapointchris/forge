@@ -35,6 +35,7 @@ import (
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/gitenv"
+	"github.com/datapointchris/forge/headclone"
 	"github.com/datapointchris/forge/precommit"
 )
 
@@ -324,43 +325,24 @@ func committedConfig(ctx context.Context, root string) (string, bool, error) {
 // clone is a throwaway checkout of one repo's HEAD.
 type clone struct{ dir string }
 
-// checkout clones root's HEAD under forge's cache. --shared borrows root's
-// objects instead of copying them, and writes nothing into root's own .git: a
-// worktree would register itself there, and a run killed before it cleaned up
-// would leave the entry behind.
+// checkout clones root's HEAD under forge's cache, then mirrors each package's
+// installed node_modules into it.
 func checkout(ctx context.Context, root, name string) (clone, error) {
-	head, err := git(ctx, root, "rev-parse", "HEAD")
+	made, err := headclone.Make(ctx, root, "lint", name)
 	if err != nil {
 		return clone{}, err
 	}
-	parent := filepath.Join(config.CacheHome(), "lint")
-	if err := os.MkdirAll(parent, 0o755); err != nil {
+	if err := prepareNodePackages(ctx, root, made.Dir); err != nil {
+		made.Remove()
 		return clone{}, err
 	}
-	dir, err := os.MkdirTemp(parent, name+"-")
-	if err != nil {
-		return clone{}, err
-	}
-	made := clone{dir: dir}
-	if _, err := git(ctx, parent, "clone", "--quiet", "--shared", "--no-checkout", root, dir); err != nil {
-		made.remove()
-		return clone{}, err
-	}
-	if _, err := git(ctx, dir, "checkout", "--quiet", "--detach", strings.TrimSpace(head)); err != nil {
-		made.remove()
-		return clone{}, err
-	}
-	if err := prepareNodePackages(ctx, root, dir); err != nil {
-		made.remove()
-		return clone{}, err
-	}
-	return made, nil
+	return clone{dir: made.Dir}, nil
 }
 
 // remove deletes the clone. Each link in a mirrored node_modules goes as a
 // link, and what it points at stays.
 func (c clone) remove() {
-	_ = os.RemoveAll(c.dir)
+	headclone.Clone{Dir: c.dir}.Remove()
 }
 
 // prepareNodePackages gives each package in the clone the checkout's installed
