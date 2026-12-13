@@ -154,12 +154,7 @@ func (GoMod) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observa
 		switch {
 		case err == nil:
 			module.exists = true
-			if m := goDirectiveRE.FindStringSubmatch(string(body)); m != nil {
-				module.goVersion = m[1]
-			}
-			if m := toolchainDirectiveRE.FindStringSubmatch(string(body)); m != nil {
-				module.toolchain = m[1]
-			}
+			module.goVersion, module.toolchain = GoModDirectives(string(body))
 		case os.IsNotExist(err):
 			// A declared component with no go.mod is the registry and the repo
 			// disagreeing, which is not this die's to settle.
@@ -176,6 +171,64 @@ func (GoMod) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observa
 	return state, nil
 }
 
+// GoModLine names a line by its path in the repo and its 1-based line number.
+type GoModLine struct {
+	Path string
+	Line int
+}
+
+// GoModPinnedFromLines names each golang FROM line whose Go release this die
+// sets from the declaration. Each sits in a Dockerfile directly inside a declared
+// Go component directory that holds a go.mod. The die rewrites such a line, or
+// reports it ByHand where it carries a digest, a build argument or a distro
+// release. So a release written there by anything else does not survive the
+// die's next run.
+func GoModPinnedFromLines(t reconcile.Target) ([]GoModLine, error) {
+	if t.Repo.Toolchain == nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var pinned []GoModLine
+	for _, component := range t.Repo.Toolchain.Components {
+		rel := component.Dir
+		if rel == "" {
+			rel = "."
+		}
+		if component.Stack != "go" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		if _, err := os.Stat(t.Path(rel, "go.mod")); err != nil {
+			continue
+		}
+		found, err := readDockerfiles(t, rel)
+		if err != nil {
+			return nil, err
+		}
+		for _, image := range found {
+			rel := filepath.ToSlash(filepath.Clean(image.rel))
+			for i, line := range strings.Split(image.body, "\n") {
+				if golangFromRE.MatchString(line) {
+					pinned = append(pinned, GoModLine{Path: rel, Line: i + 1})
+				}
+			}
+		}
+	}
+	return pinned, nil
+}
+
+// GoModDirectives is a go.mod's `go` and `toolchain` versions, each empty where
+// the file has none. This die sets both from the declaration's languages.go.
+func GoModDirectives(body string) (goVersion, toolchain string) {
+	if m := goDirectiveRE.FindStringSubmatch(body); m != nil {
+		goVersion = m[1]
+	}
+	if m := toolchainDirectiveRE.FindStringSubmatch(body); m != nil {
+		toolchain = m[1]
+	}
+	return goVersion, toolchain
+}
+
 // readDockerfiles returns the Dockerfiles in one component directory that have
 // a golang FROM line. Any other Dockerfile is left out, so the summary does not
 // count it.
@@ -186,7 +239,7 @@ func readDockerfiles(t reconcile.Target, rel string) ([]dockerfile, error) {
 	}
 	var found []dockerfile
 	for _, entry := range entries {
-		if entry.IsDir() || !isDockerfileName(entry.Name()) {
+		if entry.IsDir() || !IsDockerfileName(entry.Name()) {
 			continue
 		}
 		item := filepath.Join(rel, entry.Name())
@@ -201,11 +254,11 @@ func readDockerfiles(t reconcile.Target, rel string) ([]dockerfile, error) {
 	return found, nil
 }
 
-// isDockerfileName matches the three spellings docker build takes by
+// IsDockerfileName matches the three spellings docker build takes by
 // convention: Dockerfile, Dockerfile.<name> and <name>.Dockerfile.
 // Dockerfile.dockerignore fits the second and is BuildKit's ignore file, so it
 // is excluded.
-func isDockerfileName(name string) bool {
+func IsDockerfileName(name string) bool {
 	if strings.HasSuffix(name, ".dockerignore") {
 		return false
 	}
