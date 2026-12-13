@@ -20,7 +20,7 @@
         with:
           node-version: "{{pin}}"
 
-      # A self-hosted runner keeps ~/.cache/pre-commit between jobs, so there
+      # A self-hosted runner keeps pre-commit's cache between jobs, so there
       # the archive is a download of what is already on disk.
       - name: Restore the pre-commit cache
         uses: actions/cache@{{pin}}
