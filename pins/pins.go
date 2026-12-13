@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -171,13 +172,32 @@ func Apply(ctx context.Context, repo config.Repo, pin Pin, opts Options) (Result
 	return bump(ctx, repo, pin, opts, true)
 }
 
+// locks maps each kind kept in a lock to that lock's stack.
+var locks = map[Kind]lockStack{
+	Python: pythonLock,
+	Npm:    npmLock,
+	Go:     goModule,
+	Cargo:  cargoLock,
+}
+
 // stacks maps each kind to the bump that finds its sites and writes them.
 var stacks = map[Kind]func(*workspace) error{
-	Python: bumpLocks(pythonLock),
-	Npm:    bumpLocks(npmLock),
-	Go:     bumpLocks(goModule),
-	Cargo:  bumpLocks(cargoLock),
+	Python: bumpLocks(locks[Python]),
+	Npm:    bumpLocks(locks[Npm]),
+	Go:     bumpLocks(locks[Go]),
+	Cargo:  bumpLocks(locks[Cargo]),
 	Image:  bumpImage,
+}
+
+// LockKind is the kind whose bump writes the lock at file, a path at any depth, such as
+// web/package-lock.json. ok is false for a file that no bump writes, such as poetry.lock.
+func LockKind(file string) (kind Kind, ok bool) {
+	for kind, stack := range locks {
+		if path.Base(file) == stack.file {
+			return kind, true
+		}
+	}
+	return "", false
 }
 
 func bump(parent context.Context, repo config.Repo, pin Pin, opts Options, write bool) (Result, error) {

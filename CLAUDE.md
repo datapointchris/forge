@@ -68,6 +68,9 @@ something.
 - **An image bump finds its sites through `ImageSites`, and `Bumps` answers from the same sites.**
   fleet's security scans call both to decide which image findings carry a pin, so the two repos
   share one matcher. `ImageSites` starts no process, so each caller lists `ImageFiles` itself.
+- **`LockKind` names the kind whose bump writes a lock, from the lock stacks the bumps read.**
+  fleet's security scans pin a package advisory only in a lock that it names. A lock that no bump
+  writes, such as `poetry.lock`, gets no pin, so its finding goes to a fix rather than a bump.
 
 **Embedded assets.** Blocks, configs, scripts and CI blocks are embedded via `//go:embed` in
 `embed.go`, and there is no filesystem mode. The one extraction is the `pyproject` die, which

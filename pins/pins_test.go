@@ -544,3 +544,18 @@ func TestCompareVersionsOrdersReleasesAroundTheirSuffixes(t *testing.T) {
 		}
 	}
 }
+
+// A caller that finds a package in a lock asks LockKind which bump writes it, at any depth. A lock
+// that no bump writes, such as poetry.lock, names no kind, so the caller pins nothing there.
+func TestLockKindNamesTheBumpThatWritesALock(t *testing.T) {
+	for file, want := range map[string]Kind{"uv.lock": Python, "web/package-lock.json": Npm, "cli/go.mod": Go, "Cargo.lock": Cargo} {
+		if got, ok := LockKind(file); !ok || got != want {
+			t.Errorf("LockKind(%q) = %q, %v, want %q", file, got, ok, want)
+		}
+	}
+	for _, file := range []string{"poetry.lock", "yarn.lock", "go.sum"} {
+		if got, ok := LockKind(file); ok {
+			t.Errorf("LockKind(%q) = %q, want none", file, got)
+		}
+	}
+}
