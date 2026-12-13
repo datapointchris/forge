@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -25,6 +26,108 @@ var (
 	imageVersionRE = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 )
 
+// ImageFiles are the patterns, at any depth, of the tracked files that a bump
+// of an image reads.
+var ImageFiles = []string{"*.yml", "*.yaml", "*.yml.j2", "*.yaml.j2", "Dockerfile", "Dockerfile.*", "*.Dockerfile"}
+
+// ImageSite is one line of a repo's file that names an image. It is an
+// `image:` key in a YAML file, or a Dockerfile's FROM that names no earlier
+// stage.
+type ImageSite struct {
+	Path       string
+	Line       int
+	Dockerfile bool
+	// Name, Tag and Digest split the reference as the line spells it.
+	Name, Tag, Digest string
+	// Text is the whole line, which holds a templated reference whole where
+	// Name stops at its first space.
+	Text string
+
+	prefix, rest string
+}
+
+func (s ImageSite) reference() string { return imageRef{s.Name, s.Tag, s.Digest}.reference() }
+
+// Templated says whether a variable fills the site's name or its tag, so the
+// file alone names no version of any image there.
+func (s ImageSite) Templated() bool { return templated(s.Name) || templated(s.Tag) }
+
+// ImageSites reads each of files, relative to root, and answers every image
+// site in them, in file order. It reads YAML files and Dockerfiles only, and
+// starts no process, so a caller lists the files itself, as a bump lists
+// those git tracks that match ImageFiles.
+func ImageSites(root string, files []string) ([]ImageSite, error) {
+	var sites []ImageSite
+	for _, rel := range files {
+		dockerfile := dies.IsDockerfileName(path.Base(rel))
+		if !dockerfile && !strings.Contains(rel, ".y") {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			return nil, err
+		}
+		re := yamlImageRE
+		if dockerfile {
+			re = fromRE
+		}
+		stages := map[string]bool{}
+		for i, line := range strings.Split(string(body), "\n") {
+			m := re.FindStringSubmatch(line)
+			fromStage := len(m) == 4 && stages[strings.ToLower(m[2])]
+			if stage := stageRE.FindStringSubmatch(line); dockerfile && len(stage) == 2 {
+				stages[strings.ToLower(stage[1])] = true
+			}
+			if len(m) != 4 || fromStage {
+				continue
+			}
+			ref := splitImageRef(m[2])
+			sites = append(sites, ImageSite{
+				Path: rel, Line: i + 1, Dockerfile: dockerfile,
+				Name: ref.name, Tag: ref.tag, Digest: ref.digest, Text: line,
+				prefix: m[1], rest: m[3],
+			})
+		}
+	}
+	return sites, nil
+}
+
+// Bumps says whether a bump of the image name finds a site among sites and
+// refuses at none of them before it reads the version. It leaves out the
+// golang FROM lines the gomod die sets, because only a repo's declaration
+// names those.
+func Bumps(sites []ImageSite, name string) bool {
+	matched, refusals := sitesNaming(sites, name, nil)
+	return len(matched) > 0 && len(refusals) == 0
+}
+
+// sitesNaming answers each site that names the image, and each refusal that
+// stops a bump of it before the version is read. A templated name refuses when
+// its literal tail may be the image. A site of the image refuses when a
+// variable fills its tag, or when the gomod die owns its FROM line.
+func sitesNaming(sites []ImageSite, name string, owned map[dies.GoModLine]bool) (matched []ImageSite, refusals []Refusal) {
+	want := CanonicalImage(name)
+	for _, site := range sites {
+		if templated(site.Name) {
+			if templatedTail(site.Name) == path.Base(want) {
+				refusals = append(refusals, Refusal{Path: site.Path, Line: site.Line, Reason: fmt.Sprintf("the image name is %s, which whatever fills it decides, so it may name %s; write the name here, or bump what fills it", site.Name, name)})
+			}
+			continue
+		}
+		if CanonicalImage(site.Name) != want {
+			continue
+		}
+		matched = append(matched, site)
+		switch {
+		case site.Dockerfile && owned[dies.GoModLine{Path: site.Path, Line: site.Line}]:
+			refusals = append(refusals, Refusal{Path: site.Path, Line: site.Line, Reason: "the gomod die sets this FROM line's Go release from the declaration's languages.go, so its next run reverts the bump or reports it as drift; raise languages.go instead"})
+		case templated(site.Tag):
+			refusals = append(refusals, Refusal{Path: site.Path, Line: site.Line, Reason: fmt.Sprintf("the tag is %s, which whatever fills it decides; write a literal tag here, or bump what fills it", site.Tag)})
+		}
+	}
+	return matched, refusals
+}
+
 // bumpImage writes `<tag>@<digest>` at every site in the repo that names the
 // image: an `image:` line in a YAML file, and a Dockerfile's FROM.
 //
@@ -36,7 +139,6 @@ var (
 // postgres majors in one repo are two pins. A site already past the tag keeps
 // its own, so the bump never moves one down.
 func bumpImage(w *workspace) error {
-	want := canonicalImage(w.pin.Name)
 	pinnedLines, err := dies.GoModPinnedFromLines(reconcile.Target{Repo: w.repo})
 	if err != nil {
 		return err
@@ -45,66 +147,17 @@ func bumpImage(w *workspace) error {
 	for _, line := range pinnedLines {
 		owned[line] = true
 	}
-	files, err := w.tracked("*.yml", "*.yaml", "*.yml.j2", "*.yaml.j2", "Dockerfile", "Dockerfile.*", "*.Dockerfile")
+	files, err := w.tracked(ImageFiles...)
 	if err != nil {
 		return err
 	}
+	all, err := ImageSites(w.dir, files)
+	if err != nil {
+		return err
+	}
+	sites, refusals := sitesNaming(all, w.pin.Name, owned)
+	w.result.Refusals = append(w.result.Refusals, refusals...)
 	tag, _, _ := strings.Cut(w.pin.Version, "@")
-
-	type found struct {
-		file  string
-		lines []string
-		at    int
-		ref   imageRef
-		write func(string) string
-	}
-	var sites []found
-	for _, rel := range files {
-		dockerfile := dies.IsDockerfileName(path.Base(rel))
-		if !dockerfile && !strings.Contains(rel, ".y") {
-			continue
-		}
-		body, err := os.ReadFile(w.path(rel))
-		if err != nil {
-			return err
-		}
-		lines := strings.Split(string(body), "\n")
-		re := yamlImageRE
-		if dockerfile {
-			re = fromRE
-		}
-		stages := map[string]bool{}
-		for i, line := range lines {
-			m := re.FindStringSubmatch(line)
-			fromStage := len(m) == 4 && stages[strings.ToLower(m[2])]
-			if stage := stageRE.FindStringSubmatch(line); dockerfile && len(stage) == 2 {
-				stages[strings.ToLower(stage[1])] = true
-			}
-			if len(m) != 4 || fromStage {
-				continue
-			}
-			ref := splitImageRef(m[2])
-			if templated(ref.name) {
-				if templatedTail(ref.name) == path.Base(want) {
-					w.refuse(rel, i+1, fmt.Sprintf("the image name is %s, which whatever fills it decides, so it may name %s; write the name here, or bump what fills it", ref.name, w.pin.Name))
-				}
-				continue
-			}
-			if canonicalImage(ref.name) != want {
-				continue
-			}
-			site := found{file: rel, lines: lines, at: i, ref: ref}
-			prefix, rest := m[1], m[3]
-			site.write = func(to string) string { return prefix + ref.name + ":" + to + rest }
-			sites = append(sites, site)
-			switch {
-			case dockerfile && owned[dies.GoModLine{Path: rel, Line: i + 1}]:
-				w.refuse(rel, i+1, "the gomod die sets this FROM line's Go release from the declaration's languages.go, so its next run reverts the bump or reports it as drift; raise languages.go instead")
-			case templated(ref.tag):
-				w.refuse(rel, i+1, fmt.Sprintf("the tag is %s, which whatever fills it decides; write a literal tag here, or bump what fills it", ref.tag))
-			}
-		}
-	}
 
 	if len(sites) == 0 && len(w.result.Refusals) == 0 {
 		w.refuse("", 0, fmt.Sprintf("no YAML file or Dockerfile in %s names the image %s", w.repo.Name, w.pin.Name))
@@ -117,23 +170,32 @@ func bumpImage(w *workspace) error {
 	written := map[string][]string{}
 	onLine := 0
 	for _, site := range sites {
-		record := Site{Path: site.file, Line: site.at + 1, Before: site.ref.reference(), After: site.ref.reference()}
-		if several && !sameImageLine(site.ref.tag, tag) {
-			record.Left = "tag " + site.ref.tag + " on another release line"
+		record := Site{Path: site.Path, Line: site.Line, Before: site.reference(), After: site.reference()}
+		if several && !sameImageLine(site.Tag, tag) {
+			record.Left = "tag " + site.Tag + " on another release line"
 			w.site(record)
 			continue
 		}
 		onLine++
-		if c, ordered := compareVersions(site.ref.tag, tag); ordered && c > 0 {
+		if c, ordered := compareVersions(site.Tag, tag); ordered && c > 0 {
 			w.site(record)
 			continue
 		}
-		record.After = site.ref.name + ":" + w.pin.Version
+		record.After = site.Name + ":" + w.pin.Version
 		w.site(record)
-		if site.ref.tag+"@"+site.ref.digest != w.pin.Version {
-			site.lines[site.at] = site.write(w.pin.Version)
-			written[site.file] = site.lines
+		if site.Tag+"@"+site.Digest == w.pin.Version {
+			continue
 		}
+		lines, read := written[site.Path]
+		if !read {
+			body, err := os.ReadFile(w.path(site.Path))
+			if err != nil {
+				return err
+			}
+			lines = strings.Split(string(body), "\n")
+		}
+		lines[site.Line-1] = site.prefix + site.Name + ":" + w.pin.Version + site.rest
+		written[site.Path] = lines
 	}
 	if onLine == 0 {
 		w.refuse("", 0, fmt.Sprintf("no site naming %s sits on %s's release line", w.pin.Name, tag))
@@ -186,10 +248,10 @@ func splitImageRef(ref string) imageRef {
 	return parts
 }
 
-// canonicalImage is an image name as Docker resolves it, so `postgres`,
+// CanonicalImage is an image name as Docker resolves it, so `postgres`,
 // `library/postgres` and `docker.io/library/postgres` are one image. A first
 // part with a dot or a colon, or localhost, is a registry.
-func canonicalImage(name string) string {
+func CanonicalImage(name string) string {
 	first, rest, nested := strings.Cut(name, "/")
 	switch {
 	case !nested:

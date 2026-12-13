@@ -65,6 +65,9 @@ something.
   override writes the version. The gomod die sets two kinds of line, so `pins` refuses to write
   either. One is a golang FROM line that `dies.GoModPinnedFromLines` names. The other is go.mod's
   `go` or `toolchain` line, read through `dies.GoModDirectives`.
+- **An image bump finds its sites through `ImageSites`, and `Bumps` answers from the same sites.**
+  fleet's security scans call both to decide which image findings carry a pin, so the two repos
+  share one matcher. `ImageSites` starts no process, so each caller lists `ImageFiles` itself.
 
 **Embedded assets.** Blocks, configs, scripts and CI blocks are embedded via `//go:embed` in
 `embed.go`, and there is no filesystem mode. The one extraction is the `pyproject` die, which

@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -169,6 +170,9 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 		name, spec, site, reason string
 		files                    map[string]string
 		toolchain                *config.Toolchain
+		// bumps is what Bumps answers, which leaves out the lines the gomod
+		// die owns because only the declaration names them.
+		bumps bool
 	}{
 		{
 			name: "golang in a Dockerfile the gomod die pins",
@@ -180,6 +184,7 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 			},
 			toolchain: goCli,
 			site:      "cli/Dockerfile",
+			bumps:     true,
 		},
 		{
 			name:   "a tag a variable fills",
@@ -202,6 +207,13 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := committed(t, tc.files, tc.toolchain)
+			sites, err := ImageSites(repo.Path, slices.Sorted(maps.Keys(tc.files)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Bumps(sites, mustParse(t, tc.spec).Name); got != tc.bumps {
+				t.Errorf("Bumps = %v, want %v", got, tc.bumps)
+			}
 			result, err := Apply(t.Context(), repo, mustParse(t, tc.spec), Options{})
 			if err != nil {
 				t.Fatal(err)
