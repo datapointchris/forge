@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/datapointchris/forge/dies"
 )
 
 // lockStack is how one ecosystem keeps its pins in a lock: the file to look
@@ -208,10 +211,7 @@ var goModule = lockStack{
 	raise: raiseGo,
 }
 
-var (
-	goRequireRE   = regexp.MustCompile(`^\s*(?:require\s+)?(\S+)\s+(v\S+)`)
-	goDirectiveRE = regexp.MustCompile(`(?m)^(?:go|toolchain)\s+\S+`)
-)
+var goRequireRE = regexp.MustCompile(`^\s*(?:require\s+)?(\S+)\s+(v\S+)`)
 
 // goRequired is the version go.mod requires the module at, from a single-line
 // require or a require block.
@@ -260,12 +260,20 @@ func raiseGo(w *workspace, dir string, _ []string) error {
 	if err != nil {
 		return err
 	}
-	was, now := goDirectiveRE.FindAllString(string(before), -1), goDirectiveRE.FindAllString(string(after), -1)
-	if !slices.Equal(was, now) {
-		return fmt.Errorf("%s %s moves go.mod's %q to %q, and the gomod die sets those lines from the declaration's languages.go; raise languages.go first",
-			w.pin.Name, w.pin.Version, strings.Join(was, "; "), strings.Join(now, "; "))
+	wasGo, wasToolchain := dies.GoModDirectives(string(before))
+	nowGo, nowToolchain := dies.GoModDirectives(string(after))
+	if wasGo != nowGo || wasToolchain != nowToolchain {
+		return fmt.Errorf("%s %s moves go.mod from go %s, toolchain %s to go %s, toolchain %s, and the gomod die sets those lines from the declaration's languages.go; raise languages.go first",
+			w.pin.Name, w.pin.Version, orNone(wasGo), orNone(wasToolchain), orNone(nowGo), orNone(nowToolchain))
 	}
 	return nil
+}
+
+func orNone(version string) string {
+	if version == "" {
+		return "none"
+	}
+	return version
 }
 
 // --- npm: package-lock.json ---
@@ -284,10 +292,19 @@ type npmLockFile struct {
 	} `json:"packages"`
 }
 
-// npmCopies is the version of each installed copy of the package: every entry
-// under `packages` whose path ends in node_modules/<name>. A workspace link is
-// not a copy.
+// npmCopies is the version of each installed copy of the package, in order.
 func npmCopies(w *workspace, rel string) ([]string, error) {
+	copies, err := npmCopiesByPath(w, rel)
+	if err != nil {
+		return nil, err
+	}
+	return sortedVersions(copies), nil
+}
+
+// npmCopiesByPath maps each installed copy of the package to its version, by
+// its path in the lock: every entry under `packages` whose path ends in
+// node_modules/<name>. A workspace link is not a copy.
+func npmCopiesByPath(w *workspace, rel string) (map[string]string, error) {
 	body, err := os.ReadFile(w.path(rel))
 	if err != nil {
 		return nil, err
@@ -296,22 +313,30 @@ func npmCopies(w *workspace, rel string) ([]string, error) {
 	if err := json.Unmarshal(body, &lock); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", rel, err)
 	}
-	var held []string
+	copies := map[string]string{}
 	for key, entry := range lock.Packages {
 		if strings.HasSuffix(key, "node_modules/"+w.pin.Name) && !entry.Link && entry.Version != "" {
-			held = append(held, entry.Version)
+			copies[key] = entry.Version
 		}
 	}
+	return copies, nil
+}
+
+func sortedVersions(copies map[string]string) []string {
+	held := slices.Collect(maps.Values(copies))
 	slices.SortFunc(held, func(a, b string) int { c, _ := compareVersions(a, b); return c })
-	return held, nil
+	return held
 }
 
 var npmFlags = []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}
 
 // raiseNpm installs a direct dependency at the version, keeping its spec's
-// prefix. A transitive one takes `npm update` where every parent's
-// range admits the version. Where one does not, the package gains an
-// `overrides` entry, so package.json gains no dependency it never declared.
+// prefix. A transitive one takes `npm update` first, which keeps package.json
+// as it is. npm update takes no version and moves each copy to the newest
+// release its parent's range admits. So its result stands only where every
+// copy the bump moves landed on the version exactly, and every other copy
+// stayed. Otherwise the package gains an `overrides` entry, which writes the
+// version exactly, and package.json gains no dependency it never declared.
 func raiseNpm(w *workspace, dir string, _ []string) error {
 	manifest, lock := path.Join(dir, "package.json"), path.Join(dir, "package-lock.json")
 	spec, direct, err := npmDirectSpec(w.path(manifest), w.pin.Name)
@@ -324,28 +349,28 @@ func raiseNpm(w *workspace, dir string, _ []string) error {
 		return w.run(dir, append(args, w.pin.Name+"@"+w.pin.Version)...)
 	}
 
-	held, err := npmCopies(w, lock)
+	before, err := npmCopiesByPath(w, lock)
 	if err != nil {
 		return err
 	}
-	several := len(held) > 1
 	if err := w.run(dir, append(append([]string{"npm", "update"}, npmFlags...), w.pin.Name)...); err != nil {
 		return err
 	}
-	after, err := npmCopies(w, lock)
+	updated, err := npmCopiesByPath(w, lock)
 	if err != nil {
 		return err
 	}
-	if len(below(after, w.pin.Version, several)) == 0 {
+	if npmMovedExactly(before, updated, w.pin.Version) {
 		return nil
 	}
 
 	// An override sets every copy, so it may not move one on another line or
 	// one already past the version.
-	for _, version := range held {
+	several := len(before) > 1
+	for _, version := range before {
 		if !reaches(w.pin.Version, version) || (several && !sameLine(version, w.pin.Version)) {
-			return fmt.Errorf("a parent's range keeps %s below %s, and an override would set every copy to %s while the lock holds %s; set a scoped override by hand",
-				w.pin.Name, w.pin.Version, w.pin.Version, strings.Join(held, ", "))
+			return fmt.Errorf("npm update gives %s %s where %s was asked, and an override would set every copy to %s while the lock holds %s; set a scoped override by hand",
+				w.pin.Name, strings.Join(sortedVersions(updated), ", "), w.pin.Version, w.pin.Version, strings.Join(sortedVersions(before), ", "))
 		}
 	}
 	if err := w.restore(lock, manifest); err != nil {
@@ -354,7 +379,40 @@ func raiseNpm(w *workspace, dir string, _ []string) error {
 	if err := w.run(dir, "npm", "pkg", "set", "overrides["+w.pin.Name+"]="+w.pin.Version); err != nil {
 		return err
 	}
-	return w.run(dir, append([]string{"npm", "install"}, npmFlags...)...)
+	if err := w.run(dir, append([]string{"npm", "install"}, npmFlags...)...); err != nil {
+		return err
+	}
+	overridden, err := npmCopiesByPath(w, lock)
+	if err != nil {
+		return err
+	}
+	if !npmMovedExactly(before, overridden, w.pin.Version) {
+		return fmt.Errorf("the override gives %s %s where %s was asked", w.pin.Name, strings.Join(sortedVersions(overridden), ", "), w.pin.Version)
+	}
+	return nil
+}
+
+// npmMovedExactly says whether after holds want at each copy the bump moves,
+// and its old version at every other copy. A copy at a path new to the lock
+// is one npm moved, so it holds want.
+func npmMovedExactly(before, after map[string]string, want string) bool {
+	several := len(before) > 1
+	for key, version := range after {
+		expected := want
+		if was, held := before[key]; held && !npmMoves(was, want, several) {
+			expected = was
+		}
+		if version != expected {
+			return false
+		}
+	}
+	return true
+}
+
+// npmMoves says whether the bump moves a copy: one on the version's release
+// line, or the only copy, that sits below the version.
+func npmMoves(version, want string, several bool) bool {
+	return (!several || sameLine(version, want)) && !reaches(version, want)
 }
 
 // npmDirectSpec is the package's spec in package.json, and whether the package

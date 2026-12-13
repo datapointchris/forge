@@ -11,6 +11,7 @@ package headclone
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,7 +74,7 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", errors.New("git " + strings.Join(args, " ") + ": " + ctx.Err().Error())
+			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), ctx.Err())
 		}
 		detail := strings.TrimSpace(stderr.String())
 		if detail == "" {

@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha1"
 	"crypto/sha512"
 	"encoding/base64"
@@ -105,8 +106,13 @@ const digest = "sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123
 
 // Two postgres majors in one repo are two pins, so only the line the tag sits
 // on moves. Every spelling of the same image is one image, and a stage name in
-// a FROM is not an image at all.
+// a FROM is not an image at all. A site already past the tag keeps it, as
+// homelab's 16.15 sites must when a bump names 16.14 for its one older site. A
+// postgres stage beside a golang one in a Go component's Dockerfile is not the
+// gomod die's, so it moves.
 func TestAnImageBumpWritesTagAndDigestAtEverySiteOnItsLine(t *testing.T) {
+	goBuild := &config.Toolchain{Components: []config.Component{{Stack: "go", Dir: "build"}}}
+	ahead := "postgres:16.10-alpine@sha256:" + strings.Repeat("b", 64)
 	repo := committed(t, map[string]string{
 		"containers/db/docker-compose.yml": "services:\n" +
 			"  db:\n    image: postgres:16.4-alpine\n" +
@@ -114,8 +120,10 @@ func TestAnImageBumpWritesTagAndDigestAtEverySiteOnItsLine(t *testing.T) {
 			"  next:\n    image: postgres:17.2-alpine\n" +
 			"  vectors:\n    image: ghcr.io/immich-app/postgres:16\n",
 		"k3s-cluster/postgres/server.yaml": "spec:\n  containers:\n    - image: postgres:16.4-alpine@sha256:" + strings.Repeat("a", 64) + "\n",
-		"build/Dockerfile":                 "FROM --platform=$BUILDPLATFORM postgres:16.4-alpine AS postgres\nFROM postgres AS final\n",
-	}, nil)
+		"k3s-cluster/postgres/dumps.yaml":  "spec:\n  containers:\n    - image: " + ahead + "\n",
+		"build/go.mod":                     "module example.com/build\n\ngo 1.26\n",
+		"build/Dockerfile":                 "FROM golang:1.26.1-alpine AS tools\nFROM --platform=$BUILDPLATFORM postgres:16.4-alpine AS postgres\nFROM postgres AS final\n",
+	}, goBuild)
 	version := "16.9-alpine@" + digest
 
 	planned, applied := planThenApply(t, repo, "image:postgres="+version, Options{})
@@ -140,12 +148,16 @@ func TestAnImageBumpWritesTagAndDigestAtEverySiteOnItsLine(t *testing.T) {
 	if got := readFile(t, at(repo.Path, "k3s-cluster/postgres/server.yaml")); !strings.Contains(got, "- image: postgres:"+version+"\n") {
 		t.Errorf("the manifest reads:\n%s", got)
 	}
-	if got := readFile(t, at(repo.Path, "build/Dockerfile")); got != "FROM --platform=$BUILDPLATFORM postgres:"+version+" AS postgres\nFROM postgres AS final\n" {
+	if got := readFile(t, at(repo.Path, "build/Dockerfile")); got != "FROM golang:1.26.1-alpine AS tools\nFROM --platform=$BUILDPLATFORM postgres:"+version+" AS postgres\nFROM postgres AS final\n" {
 		t.Errorf("the Dockerfile reads:\n%s", got)
 	}
+	if got := readFile(t, at(repo.Path, "k3s-cluster/postgres/dumps.yaml")); !strings.Contains(got, "- image: "+ahead+"\n") {
+		t.Errorf("the site past the tag was moved:\n%s", got)
+	}
 	left := slices.IndexFunc(applied.Sites, func(s Site) bool { return s.Left != "" })
-	if left < 0 || applied.Sites[left].Before != "postgres:17.2-alpine" || len(applied.Sites) != 5 {
-		t.Errorf("sites = %+v, want five, the 17.2 one left", applied.Sites)
+	held := slices.IndexFunc(applied.Sites, func(s Site) bool { return s.Before == ahead && s.After == ahead })
+	if left < 0 || applied.Sites[left].Before != "postgres:17.2-alpine" || held < 0 || len(applied.Sites) != 6 {
+		t.Errorf("sites = %+v, want six, the 17.2 one left and the 16.10 one held", applied.Sites)
 	}
 }
 
@@ -160,7 +172,7 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 	}{
 		{
 			name: "golang in a Dockerfile the gomod die pins",
-			spec: "image:golang=1.26.2-alpine",
+			spec: "image:golang=1.26.2-alpine@" + digest,
 			files: map[string]string{
 				"cli/go.mod":         "module example.com/cli\n\ngo 1.26\n",
 				"cli/Dockerfile":     "FROM golang:1.26.1-alpine AS build\n",
@@ -168,7 +180,6 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 			},
 			toolchain: goCli,
 			site:      "cli/Dockerfile",
-			reason:    "gomod die",
 		},
 		{
 			name:   "a tag a variable fills",
@@ -176,6 +187,17 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 			files:  map[string]string{"docker-compose.yml": "services:\n  server:\n    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}\n"},
 			site:   "docker-compose.yml",
 			reason: "${IMMICH_VERSION:-release}",
+		},
+		{
+			// homelab names its runner image as ${homelab_registry}/k3s-runner.
+			name: "a name a variable fills, beside a site that spells it",
+			spec: "image:registry.example/k3s-runner=2.340.0@" + digest,
+			files: map[string]string{
+				"k3s/runner.yaml":    "image: ${homelab_registry}/k3s-runner:2.339.0\n",
+				"docker-compose.yml": "services:\n  runner:\n    image: registry.example/k3s-runner:2.339.0\n",
+			},
+			site:   "k3s/runner.yaml",
+			reason: "${homelab_registry}/k3s-runner",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,6 +217,50 @@ func TestAnImageBumpRefusesASiteItCannotWrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A caller retrying apply finds the bump already written, and is told so. A
+// person's uncommitted edit elsewhere in a file the diff writes is refused
+// rather than merged with a diff planned from HEAD.
+func TestApplyAnswersFromWhatTheCheckoutHolds(t *testing.T) {
+	compose := "services:\n  cache:\n    image: redis:7.2\n  tools:\n    image: busybox:1\n"
+	spec := "image:redis=7.4@" + digest
+
+	t.Run("a second apply", func(t *testing.T) {
+		repo := committed(t, map[string]string{"docker-compose.yml": compose}, nil)
+		if _, first := planThenApply(t, repo, spec, Options{}); !first.Applied {
+			t.Fatalf("first apply = %s %+v", first.Outcome, first.Refusals)
+		}
+		written := readFile(t, at(repo.Path, "docker-compose.yml"))
+		second, err := Apply(t.Context(), repo, mustParse(t, spec), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.Outcome != Unchanged || second.Applied || len(second.Files) != 1 {
+			t.Errorf("second apply = %s applied=%v files=%v %+v, want unchanged", second.Outcome, second.Applied, second.Files, second.Refusals)
+		}
+		if got := readFile(t, at(repo.Path, "docker-compose.yml")); got != written {
+			t.Errorf("the second apply rewrote the file:\n%s", got)
+		}
+	})
+
+	t.Run("an uncommitted edit elsewhere in the file", func(t *testing.T) {
+		repo := committed(t, map[string]string{"docker-compose.yml": compose}, nil)
+		edited := strings.Replace(compose, "busybox:1", "busybox:2", 1)
+		writeFile(t, at(repo.Path, "docker-compose.yml"), edited)
+		for _, run := range []func(context.Context, config.Repo, Pin, Options) (Result, error){Plan, Apply} {
+			result, err := run(t.Context(), repo, mustParse(t, spec), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Outcome != Refused || result.Applied || len(result.Refusals) != 1 {
+				t.Errorf("result = %s applied=%v %+v, want one refusal", result.Outcome, result.Applied, result.Refusals)
+			}
+		}
+		if got := readFile(t, at(repo.Path, "docker-compose.yml")); got != edited {
+			t.Errorf("the checkout reads:\n%s", got)
+		}
+	})
 }
 
 // uv and cargo each fetch from a package index, so a stand-in for each stands
@@ -334,6 +400,7 @@ func TestAnNpmBumpLeavesPackageJsonsDependenciesAsTheyWere(t *testing.T) {
 	}
 	lock := readFile(t, at(seed, "web/package-lock.json"))
 	registry.publish("child", "1.1.0", nil)
+	registry.publish("child", "1.3.0", nil)
 	registry.publish("pinned", "1.0.1", nil)
 	registry.publish("direct", "1.2.0", nil)
 
@@ -342,8 +409,13 @@ func TestAnNpmBumpLeavesPackageJsonsDependenciesAsTheyWere(t *testing.T) {
 		manifest                  func(map[string]any) bool
 	}{
 		{
-			"a transitive package inside its parent's range", "npm:child=1.1.0", "child", "1.1.0",
+			"a transitive package at the newest release its parent's range admits", "npm:child=1.3.0", "child", "1.3.0",
 			func(m map[string]any) bool { return m["overrides"] == nil },
+		},
+		{
+			// A security fix is rarely the newest patch by the time someone says yes to it.
+			"a transitive package below the newest release its parent's range admits", "npm:child=1.1.0", "child", "1.1.0",
+			func(m map[string]any) bool { return m["overrides"].(map[string]any)["child"] == "1.1.0" },
 		},
 		{
 			"a transitive package outside its parent's range", "npm:pinned=1.0.1", "pinned", "1.0.1",

@@ -56,12 +56,15 @@ something.
   the version as an argument and write it where one repo keeps it. A pin is chosen, not discovered.
 - **`pins` runs every bump in a `headclone` of HEAD, the clone `lint` takes too.** `plan` returns
   the clone's diff, and `apply` hands that diff to `git apply`, so plan is a prefix of apply and the
-  checkout gets every file or none. A bump never moves a copy down. Where a lock holds several
-  copies, or several sites name one image, only those on the version's release line move, because
-  npm nests a copy per major and two postgres majors are two pins. The gomod die would revert two
-  bumps, so `pins` refuses both. One is `image:golang` in a Dockerfile that
-  `dies.GoModPinnedDockerfiles` names. The other is a `go get` that moves go.mod's `go` or
-  `toolchain` line.
+  checkout gets every file or none. Both verbs read the checkout first. Where the checkout already
+  holds the diff, the bump has nothing to change. Where a file in the diff has uncommitted edits,
+  the bump is refused. A bump never moves a copy or a tag down. Where a lock holds several copies,
+  or several sites name one image, only those on the version's release line move, because npm nests
+  a copy per major and two postgres majors are two pins. `npm update` takes no version and lands on
+  the newest release in range. Its result stands only where it lands on the version. Otherwise an
+  override writes the version. The gomod die sets two kinds of line, so `pins` refuses to write
+  either. One is a golang FROM line that `dies.GoModPinnedFromLines` names. The other is go.mod's
+  `go` or `toolchain` line, read through `dies.GoModDirectives`.
 
 **Embedded assets.** Blocks, configs, scripts and CI blocks are embedded via `//go:embed` in
 `embed.go`, and there is no filesystem mode. The one extraction is the `pyproject` die, which

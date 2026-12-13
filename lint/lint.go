@@ -305,17 +305,17 @@ func hookEnv(env []string) []string {
 // The working tree's copy is not read: the clone is HEAD, and an edit nobody
 // committed is not what CI runs either.
 func committedConfig(ctx context.Context, root string) (string, bool, error) {
-	if _, err := git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+	if _, err := headclone.Git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
 		return "", false, fmt.Errorf("no commit to lint: %w", err)
 	}
-	listed, err := git(ctx, root, "ls-tree", "--name-only", "HEAD", "--", precommit.ConfigPath)
+	listed, err := headclone.Git(ctx, root, "ls-tree", "--name-only", "HEAD", "--", precommit.ConfigPath)
 	if err != nil {
 		return "", false, err
 	}
 	if strings.TrimSpace(listed) == "" {
 		return "", false, nil
 	}
-	body, err := git(ctx, root, "show", "HEAD:"+precommit.ConfigPath)
+	body, err := headclone.Git(ctx, root, "show", "HEAD:"+precommit.ConfigPath)
 	if err != nil {
 		return "", false, err
 	}
@@ -356,7 +356,7 @@ func (c clone) remove() {
 // The packages are listed from the clone's index, which is HEAD. One staged in
 // the checkout and not yet committed has no directory in the clone.
 func prepareNodePackages(ctx context.Context, root, dir string) error {
-	listed, err := git(ctx, dir, "ls-files", "-z", "--", ":(glob)**/package.json")
+	listed, err := headclone.Git(ctx, dir, "ls-files", "-z", "--", ":(glob)**/package.json")
 	if err != nil {
 		return err
 	}
@@ -477,25 +477,4 @@ func postinstall(ctx context.Context, pkg string) error {
 		return fmt.Errorf("npm run postinstall: %w: %s", err, lines[len(lines)-1])
 	}
 	return nil
-}
-
-// git runs git in dir with stdout returned and stderr folded into the error.
-func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = gitenv.WithoutRepoTarget(os.Environ())
-	cmd.WaitDelay = waitDelay
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), ctx.Err())
-		}
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return "", errors.New("git " + strings.Join(args, " ") + ": " + detail)
-	}
-	return string(out), nil
 }

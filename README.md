@@ -395,18 +395,25 @@ Each takes one repo and one `<kind>:<name>=<version>`:
 | Kind | Where it lives | What writes it |
 | --- | --- | --- |
 | `python` | every tracked `uv.lock` holding the package | `uvx uv@<rev> lock --upgrade-package <name>==<version>`, with the uv-pre-commit hook's rev |
-| `npm` | every tracked `package-lock.json` holding it | `npm install` for a direct dependency, keeping its prefix; `npm update` for a transitive one its parents' ranges admit; an `overrides` entry where one range excludes it |
+| `npm` | every tracked `package-lock.json` holding it | `npm install` for a direct dependency, keeping its prefix; `npm update` for a transitive one where that lands on the version; an `overrides` entry where it does not |
 | `go` | every tracked `go.mod` requiring the module | `go get <module>@<version>`, then `go mod tidy` |
 | `cargo` | every tracked `Cargo.lock` holding the crate | `cargo update --precise <version> <crate>@<held>` per copy |
 | `image` | every `image:` line in a YAML file and every Dockerfile `FROM` naming it | `<tag>@<digest>`, written in place |
 
 Every bump runs in a throwaway clone of HEAD, as `lint` does, so `plan` writes nothing in the
 checkout or its `.git`. `apply` runs the same bump and hands its diff to `git apply`. That writes
-every file or none. When the checkout holds uncommitted edits to a file in the diff, git refuses
-the patch.
+every file or none. Both verbs read the checkout first. Where it already holds the diff, the bump
+answers `unchanged`. Where a file in the diff has uncommitted edits, the bump is refused, because
+its diff was planned from HEAD.
 
-A bump never moves a pin down. It leaves a copy alone when the copy already holds the version or
-later. With nothing left to move, the bump answers `unchanged`.
+A bump never moves a pin down. A lock copy at the version or later stays as it is. Where an image
+site holds a later tag than the request, the site keeps its tag. Where it holds the same tag, it
+takes the new digest. A tag with no version number in it, such as `latest`, takes the version. With
+nothing left to move, the bump answers `unchanged`.
+
+`npm update` takes no version. It moves a transitive copy to the newest release that its parent's
+range admits. Its result stands only where it lands on the version and leaves every other copy as
+it was. Otherwise the bump writes an `overrides` entry for the version.
 
 Where a lock holds several copies, only those on the version's release line move. npm nests a copy
 per major, for one. The same holds where several sites name an image, because two postgres majors
@@ -414,11 +421,15 @@ in one repo are two pins. A lone copy moves whatever its line.
 
 `apply` refuses the whole bump, and writes nothing, when it cannot write any one site:
 
-- `golang` in a Dockerfile that the `gomod` die pins. That die's next apply would revert the line,
-  so raise `languages.go.toolchain` instead.
+- `golang` on a FROM line that the `gomod` die sets from `languages.go`. Its next run would revert
+  the line or report it as drift, so raise `languages.go` instead.
 - An image tag that a variable fills, such as `${VERSION:-release}`.
+- An image name that a variable fills, such as `${registry}/k3s-runner`, ending in the image's last
+  path segment. The bump cannot tell whether that name is the image.
 - A module version that needs a newer `go` or `toolchain` line in go.mod. The `gomod` die owns both.
 - A lock that still holds the package below the version once its tool has run.
+- A transitive npm package that an override cannot set alone, because the lock also holds a copy
+  on another release line or past the version.
 
 | Exit | Meaning |
 | --- | --- |

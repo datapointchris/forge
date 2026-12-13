@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,22 +33,28 @@ written by the tool that owns its file:
 
   python:<package>=<version>   uvx uv@<the uv-pre-commit hook's rev> lock --upgrade-package
   npm:<package>=<version>      npm install for a direct dependency; npm update
-                               for a transitive one in its parents' ranges, and
-                               an overrides entry where one range excludes it
+                               for a transitive one where that lands on the
+                               version exactly, and an overrides entry where
+                               it does not
   go:<module>=<version>        go get, then go mod tidy
   cargo:<crate>=<version>      cargo update --precise
-  image:<name>=<tag>@<digest>  every compose, manifest or Dockerfile line naming it
+  image:<name>=<tag>@<digest>  every image: line in a YAML file, and every
+                               Dockerfile FROM, naming the image
 
-A copy or a tag already at the version or later is left alone, so a bump
-never moves a pin down. Where a lock or the repo holds several copies, a copy
-on another release line is left alone too.
+A copy or a tag already past the version is left alone, so a bump never
+moves a pin down. A tag with no version number in it, such as latest, takes
+the version. Where a lock or the repo holds several copies, a copy on another
+release line is left alone too.
 
 The repo is named, never found from the working directory. Every bump runs
-in a clone of HEAD, so plan writes nothing anywhere, and apply writes every
-file of the diff or none.
+in a throwaway clone of HEAD, so plan writes nothing in the checkout or its
+.git, and apply writes every file of the diff or none. A checkout that
+already holds the diff has nothing to change. One with uncommitted edits to
+a file in the diff is refused.
 
 Exit codes: 0 nothing to change, or apply wrote the diff; 1 plan found a
-diff to write; 2 usage; 3 refused, with nothing written.`,
+diff to write; 2 usage, including an image version without its digest;
+3 refused, with nothing written.`,
 	Example: `  # The lock's diff for one package, written nowhere
   forge pins plan life python:pydantic=2.12.5
 
@@ -117,9 +122,6 @@ func runPins(cmd *cobra.Command, args []string, write bool) error {
 		bump = pins.Apply
 	}
 	result, err := bump(ctx, selected[0], pin, opts)
-	if errors.Is(err, pins.ErrSpelling) {
-		return goclikit.UsageError(err)
-	}
 	if err != nil {
 		return &reconcile.ExitError{Code: reconcile.ExitIssue, Err: err}
 	}
@@ -188,8 +190,10 @@ func writePinsResult(out io.Writer, result pins.Result) {
 	switch {
 	case result.Outcome == pins.Refused:
 		row(out, "\nnothing written\n")
+	case result.Outcome == pins.Unchanged && len(result.Files) > 0:
+		row(out, "\nnothing to change: the checkout already holds this diff, uncommitted\n")
 	case result.Outcome == pins.Unchanged:
-		row(out, "\nnothing to change: every site holds %s or later\n", result.Version)
+		row(out, "\nnothing to change: every site on the version's release line holds %s or later\n", result.Version)
 	case result.Applied:
 		row(out, "\n%s %s\n", green.Sprint("wrote"), files)
 	default:

@@ -51,8 +51,9 @@ func TestPinsExitsOneOnADiffThreeOnARefusalAndTwoOnAMisspelledPin(t *testing.T) 
 		code reconcile.ExitCode
 	}{
 		{[]string{"plan", "app", "image:postgres=16.9-alpine" + digest}, reconcile.ExitDrift},
-		{[]string{"apply", "app", "image:golang=1.26.2-alpine"}, reconcile.ExitIssue},
-		{[]string{"plan", "app", "image:postgres=16.9-alpine"}, reconcile.ExitUsage},
+		{[]string{"apply", "app", "image:golang=1.26.2-alpine" + digest}, reconcile.ExitIssue},
+		// No site names nginx, and the missing digest is still a typo.
+		{[]string{"plan", "app", "image:nginx=1.28"}, reconcile.ExitUsage},
 		{[]string{"plan", "app", "postgres=16.9"}, reconcile.ExitUsage},
 	} {
 		err := runLine(t, append([]string{"pins", "-c", registry}, tc.args...)...)

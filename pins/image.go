@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/datapointchris/forge/dies"
@@ -30,16 +29,21 @@ var (
 // image: an `image:` line in a YAML file, and a Dockerfile's FROM.
 //
 // When the bump cannot write one site, it refuses the whole bump, so the image
-// never moves at some of its sites and not at others. A tag built from a
-// variable is such a site, and so is golang in a Dockerfile that the gomod die
-// pins. Where several sites name
-// the image, a site on another release line keeps its tag: two postgres majors
-// in one repo are two pins.
+// never moves at some of its sites and not at others. Three kinds of site
+// refuse: a tag built from a variable, a name built from one that may be this
+// image, and a golang FROM line whose release the gomod die sets. Where several
+// sites name the image, a site on another release line keeps its tag: two
+// postgres majors in one repo are two pins. A site already past the tag keeps
+// its own, so the bump never moves one down.
 func bumpImage(w *workspace) error {
 	want := canonicalImage(w.pin.Name)
-	owned, err := dies.GoModPinnedDockerfiles(reconcile.Target{Repo: w.repo})
+	pinnedLines, err := dies.GoModPinnedFromLines(reconcile.Target{Repo: w.repo})
 	if err != nil {
 		return err
+	}
+	owned := map[dies.GoModLine]bool{}
+	for _, line := range pinnedLines {
+		owned[line] = true
 	}
 	files, err := w.tracked("*.yml", "*.yaml", "*.yml.j2", "*.yaml.j2", "Dockerfile", "Dockerfile.*", "*.Dockerfile")
 	if err != nil {
@@ -56,7 +60,7 @@ func bumpImage(w *workspace) error {
 	}
 	var sites []found
 	for _, rel := range files {
-		dockerfile := isDockerfile(path.Base(rel))
+		dockerfile := dies.IsDockerfileName(path.Base(rel))
 		if !dockerfile && !strings.Contains(rel, ".y") {
 			continue
 		}
@@ -80,7 +84,13 @@ func bumpImage(w *workspace) error {
 				continue
 			}
 			ref := splitImageRef(m[2])
-			if templated(ref.name) || canonicalImage(ref.name) != want {
+			if templated(ref.name) {
+				if templatedTail(ref.name) == path.Base(want) {
+					w.refuse(rel, i+1, fmt.Sprintf("the image name is %s, which whatever fills it decides, so it may name %s; write the name here, or bump what fills it", ref.name, w.pin.Name))
+				}
+				continue
+			}
+			if canonicalImage(ref.name) != want {
 				continue
 			}
 			site := found{file: rel, lines: lines, at: i, ref: ref}
@@ -88,22 +98,19 @@ func bumpImage(w *workspace) error {
 			site.write = func(to string) string { return prefix + ref.name + ":" + to + rest }
 			sites = append(sites, site)
 			switch {
-			case dockerfile && slices.Contains(owned, rel):
-				w.refuse(rel, i+1, "the gomod die pins this FROM line to the Go release that languages.go.toolchain names in the declaration, so its next apply would revert the bump; raise languages.go.toolchain instead")
+			case dockerfile && owned[dies.GoModLine{Path: rel, Line: i + 1}]:
+				w.refuse(rel, i+1, "the gomod die sets this FROM line's Go release from the declaration's languages.go, so its next run reverts the bump or reports it as drift; raise languages.go instead")
 			case templated(ref.tag):
 				w.refuse(rel, i+1, fmt.Sprintf("the tag is %s, which whatever fills it decides; write a literal tag here, or bump what fills it", ref.tag))
 			}
 		}
 	}
 
-	if len(sites) == 0 {
+	if len(sites) == 0 && len(w.result.Refusals) == 0 {
 		w.refuse("", 0, fmt.Sprintf("no YAML file or Dockerfile in %s names the image %s", w.repo.Name, w.pin.Name))
 	}
 	if len(w.result.Refusals) > 0 {
 		return nil
-	}
-	if !imageVersionRE.MatchString(w.pin.Version) {
-		return fmt.Errorf("%w: an image pin is <tag>@sha256:<digest>, the tag with the index digest it resolved to, and %q is not", ErrSpelling, w.pin.Version)
 	}
 
 	several := len(sites) > 1
@@ -117,6 +124,10 @@ func bumpImage(w *workspace) error {
 			continue
 		}
 		onLine++
+		if c, ordered := compareVersions(site.ref.tag, tag); ordered && c > 0 {
+			w.site(record)
+			continue
+		}
 		record.After = site.ref.name + ":" + w.pin.Version
 		w.site(record)
 		if site.ref.tag+"@"+site.ref.digest != w.pin.Version {
@@ -202,6 +213,14 @@ func templated(part string) bool {
 	return strings.Contains(part, "$") || strings.Contains(part, "{{")
 }
 
+// templatedTail is the literal last path segment of a templated name, after its
+// last variable: k3s-runner in ${registry}/k3s-runner. A name that ends in a
+// variable has none.
+func templatedTail(name string) string {
+	tail := name[strings.LastIndex(name, "}")+1:]
+	return tail[strings.LastIndex(tail, "/")+1:]
+}
+
 // sameImageLine says whether two tags share a release line: the same first
 // number, and the same variant once its digits are dropped, so 16.4-alpine3.21
 // and 16.9-alpine3.22 share one and 16-bookworm does not. A tag with no number
@@ -219,12 +238,3 @@ func sameImageLine(have, want string) bool {
 var variantDigitsRE = regexp.MustCompile(`[\d.]+`)
 
 func imageVariant(rest string) string { return variantDigitsRE.ReplaceAllString(rest, "") }
-
-// isDockerfile matches the three spellings docker build takes by convention,
-// leaving out BuildKit's Dockerfile.dockerignore.
-func isDockerfile(name string) bool {
-	if strings.HasSuffix(name, ".dockerignore") {
-		return false
-	}
-	return name == "Dockerfile" || strings.HasPrefix(name, "Dockerfile.") || strings.HasSuffix(name, ".Dockerfile")
-}

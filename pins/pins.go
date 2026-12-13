@@ -8,8 +8,9 @@
 // Every bump runs in a throwaway clone of the repo's HEAD. Plan stops there and
 // returns the diff. Apply hands the same diff to `git apply` in the checkout,
 // which writes every file or none. So plan is a prefix of apply's call graph.
-// Where the checkout holds uncommitted edits to a file in the diff, git refuses
-// the patch rather than mixing the two.
+// Both read the checkout first. One that already holds the diff answers
+// unchanged. One with uncommitted edits to a file in the diff is refused,
+// because the diff was planned from HEAD.
 package pins
 
 import (
@@ -58,7 +59,8 @@ func (p Pin) String() string { return string(p.Kind) + ":" + p.Name + "=" + p.Ve
 var ErrSpelling = errors.New("pin spelling")
 
 // Parse reads `<kind>:<name>=<version>`. A Go module's version takes the v its
-// go.mod spells, so a version from a scanner that drops it still matches.
+// go.mod spells, so a version from a scanner that drops it still matches. An
+// image version carries its digest, and one without it is a spelling error.
 func Parse(spec string) (Pin, error) {
 	kind, rest, found := strings.Cut(spec, ":")
 	name, version, named := strings.Cut(rest, "=")
@@ -71,6 +73,9 @@ func Parse(spec string) (Pin, error) {
 	}
 	if pin.Kind == Go && !strings.HasPrefix(pin.Version, "v") {
 		pin.Version = "v" + pin.Version
+	}
+	if pin.Kind == Image && !imageVersionRE.MatchString(pin.Version) {
+		return Pin{}, fmt.Errorf("%w: an image pin is <tag>@sha256:<digest>, the tag with the index digest it resolved to, and %q is not", ErrSpelling, pin.Version)
 	}
 	return pin, nil
 }
@@ -90,8 +95,9 @@ const (
 	// Changed means the bump writes files: plan returns their diff, and apply
 	// has written them.
 	Changed Outcome = "changed"
-	// Unchanged means every site already holds the version or a later one, so
-	// no tool ran.
+	// Unchanged means each site on the version's release line already holds
+	// it or a later one, or the checkout already holds the diff uncommitted.
+	// Files and Diff are set in the second case.
 	Unchanged Outcome = "unchanged"
 	// Refused means nothing was written, and Refusals says why.
 	Refused Outcome = "refused"
@@ -155,7 +161,7 @@ type Options struct {
 const Timeout = 10 * time.Minute
 
 // Plan runs the bump in a throwaway clone and returns its diff. Nothing in the
-// repo's tree or its .git is touched.
+// repo's tree or its .git is written.
 func Plan(ctx context.Context, repo config.Repo, pin Pin, opts Options) (Result, error) {
 	return bump(ctx, repo, pin, opts, false)
 }
@@ -215,30 +221,57 @@ func bump(parent context.Context, repo config.Repo, pin Pin, opts Options, write
 	}
 	result.Files = strings.Fields(names)
 	result.Outcome = Changed
+
+	// Both verbs read the checkout, so plan answers what apply would.
+	if gitApply(ctx, root, result.Diff, "--check", "--reverse") == nil {
+		result.Outcome = Unchanged
+		return result, nil
+	}
+	dirty, err := headclone.Git(ctx, root, append([]string{"--no-optional-locks", "diff", "--name-only", "HEAD", "--"}, result.Files...)...)
+	if err != nil {
+		return result, err
+	}
+	if edited := strings.Fields(dirty); len(edited) > 0 {
+		result.Outcome = Refused
+		result.Refusals = append(result.Refusals, Refusal{Reason: fmt.Sprintf(
+			"the checkout has uncommitted edits to %s, and the bump was planned from HEAD; commit or restore them, then run it again", strings.Join(edited, ", "))})
+		return result, nil
+	}
 	if !write {
 		return result, nil
 	}
 
-	if err := applyPatch(ctx, root, result.Diff); err != nil {
+	if err := gitApply(ctx, root, result.Diff); err != nil {
 		result.Outcome = Refused
-		result.Refusals = append(result.Refusals, Refusal{Reason: err.Error()})
+		result.Refusals = append(result.Refusals, Refusal{Reason: "nothing was written: " + err.Error()})
 		return result, nil
 	}
 	result.Applied = true
 	return result, nil
 }
 
-// applyPatch writes the clone's diff into the checkout. git apply checks every
-// hunk before it writes any, so a file someone edited since HEAD refuses the
-// whole patch.
-func applyPatch(ctx context.Context, root, diff string) error {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "apply", "--binary", "--whitespace=nowarn", "-")
+// gitApply hands the diff to `git apply` in the checkout. git checks every
+// hunk before it writes any, so the checkout gets every file or none. With
+// --check --reverse it writes nothing, and succeeds where the checkout already
+// holds the diff.
+func gitApply(ctx context.Context, root, diff string, args ...string) error {
+	args = append(append([]string{"-C", root, "apply", "--binary", "--whitespace=nowarn"}, args...), "-")
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = gitenv.WithoutRepoTarget(os.Environ())
 	cmd.Stdin = strings.NewReader(diff)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("the checkout differs from HEAD in a file in the diff, so nothing was written: %s", lastLines(string(out), 4))
+	cmd.WaitDelay = waitDelay
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
 	}
-	return nil
+	if ctx.Err() != nil {
+		return fmt.Errorf("git apply stopped: %w", ctx.Err())
+	}
+	detail := lastLines(string(out), 4)
+	if detail == "" {
+		detail = err.Error()
+	}
+	return fmt.Errorf("git apply refused the diff: %s", detail)
 }
 
 // workspace is one bump in progress, in its clone.
