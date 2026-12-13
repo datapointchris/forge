@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/datapointchris/forge/dies"
@@ -177,7 +178,7 @@ func bumpImage(w *workspace) error {
 			continue
 		}
 		onLine++
-		if c, ordered := compareVersions(site.Tag, tag); ordered && c > 0 {
+		if c, ordered := CompareVersions(site.Tag, tag); ordered && c > 0 {
 			w.site(record)
 			continue
 		}
@@ -283,20 +284,27 @@ func templatedTail(name string) string {
 	return tail[strings.LastIndex(tail, "/")+1:]
 }
 
-// sameImageLine says whether two tags share a release line: the same first
-// number, and the same variant once its digits are dropped, so 16.4-alpine3.21
-// and 16.9-alpine3.22 share one and 16-bookworm does not. A tag with no number
-// to read, such as latest, sits on no line. A requested tag with none moves
-// every site.
+// ImageLine is the release line of a tag: its first number, then its
+// variant with the digits dropped. So 16.4-alpine3.21 and 16.9-alpine3.22 sit
+// on 16-alpine, and 16-bookworm on 16-bookworm. A tag with no number to read,
+// such as latest, sits on no line, and ok is false.
+func ImageLine(tag string) (line string, ok bool) {
+	parts, rest, ok := ParseVersion(tag)
+	if !ok {
+		return "", false
+	}
+	return strconv.Itoa(parts[0]) + variantDigitsRE.ReplaceAllString(rest, ""), true
+}
+
+// sameImageLine says whether two tags share a release line. A requested tag
+// on no line moves every site.
 func sameImageLine(have, want string) bool {
-	wantParts, wantRest, wantOK := parseVersion(want)
-	if !wantOK {
+	wantLine, ok := ImageLine(want)
+	if !ok {
 		return true
 	}
-	haveParts, haveRest, haveOK := parseVersion(have)
-	return haveOK && haveParts[0] == wantParts[0] && imageVariant(haveRest) == imageVariant(wantRest)
+	haveLine, ok := ImageLine(have)
+	return ok && haveLine == wantLine
 }
 
 var variantDigitsRE = regexp.MustCompile(`[\d.]+`)
-
-func imageVariant(rest string) string { return variantDigitsRE.ReplaceAllString(rest, "") }

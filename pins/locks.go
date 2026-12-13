@@ -324,7 +324,7 @@ func npmCopiesByPath(w *workspace, rel string) (map[string]string, error) {
 
 func sortedVersions(copies map[string]string) []string {
 	held := slices.Collect(maps.Values(copies))
-	slices.SortFunc(held, func(a, b string) int { c, _ := compareVersions(a, b); return c })
+	slices.SortFunc(held, func(a, b string) int { c, _ := CompareVersions(a, b); return c })
 	return held
 }
 
@@ -455,9 +455,9 @@ func npmSavePrefix(spec string) []string {
 
 var versionPartsRE = regexp.MustCompile(`^[vV]?(\d+(?:\.\d+)*)(.*)$`)
 
-// parseVersion is the dotted numbers at the front of a version, after an
+// ParseVersion is the dotted numbers at the front of a version, after an
 // optional v, and whatever follows them. Build metadata after a + is dropped.
-func parseVersion(version string) ([]int, string, bool) {
+func ParseVersion(version string) ([]int, string, bool) {
 	version, _, _ = strings.Cut(version, "+")
 	m := versionPartsRE.FindStringSubmatch(version)
 	if m == nil {
@@ -474,13 +474,13 @@ func parseVersion(version string) ([]int, string, bool) {
 	return parts, m[2], true
 }
 
-// compareVersions orders two versions by their numbers, part by part, with a
+// CompareVersions orders two versions by their numbers, part by part, with a
 // missing part read as zero. Where the numbers tie, a version with a suffix is
 // a pre-release of them and sorts first, except a post-release, which sorts
 // after. ok is false where either has no number to read.
-func compareVersions(a, b string) (int, bool) {
-	pa, sa, okA := parseVersion(a)
-	pb, sb, okB := parseVersion(b)
+func CompareVersions(a, b string) (int, bool) {
+	pa, sa, okA := ParseVersion(a)
+	pb, sb, okB := ParseVersion(b)
 	if !okA || !okB {
 		return 0, false
 	}
@@ -524,7 +524,7 @@ func compareInts(x, y int) int {
 // reaches says whether have is want or later. A version with no number to read
 // is not, so the tool runs and writes what was asked.
 func reaches(have, want string) bool {
-	c, ok := compareVersions(have, want)
+	c, ok := CompareVersions(have, want)
 	return ok && c >= 0
 }
 
@@ -532,7 +532,7 @@ func reaches(have, want string) bool {
 // is what stays fixed under a caret range in npm and Cargo. 1.4.2 is on line 1, and
 // 0.3.1 on line 0.3.
 func releaseLine(version string) ([]int, bool) {
-	parts, _, ok := parseVersion(version)
+	parts, _, ok := ParseVersion(version)
 	if !ok {
 		return nil, false
 	}

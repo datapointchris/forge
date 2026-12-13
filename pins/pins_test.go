@@ -489,7 +489,7 @@ func newNpmRegistry(t *testing.T) *npmRegistry {
 		}
 		latest := ""
 		for version := range versions {
-			if c, _ := compareVersions(version, latest); latest == "" || c > 0 {
+			if c, _ := CompareVersions(version, latest); latest == "" || c > 0 {
 				latest = version
 			}
 		}
@@ -539,7 +539,7 @@ func TestCompareVersionsOrdersReleasesAroundTheirSuffixes(t *testing.T) {
 		{"1.2.3.post1", "1.2.3", 1},
 		{"1.0.0-beta.2", "1.0.0", -1},
 	} {
-		if got, ok := compareVersions(tc.a, tc.b); !ok || got != tc.want {
+		if got, ok := CompareVersions(tc.a, tc.b); !ok || got != tc.want {
 			t.Errorf("compareVersions(%s, %s) = %d, %v; want %d", tc.a, tc.b, got, ok, tc.want)
 		}
 	}
