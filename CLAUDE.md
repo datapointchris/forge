@@ -438,10 +438,21 @@ tests several releases on purpose.
 **The die also writes `.github/actionlint.yaml` into every repo it generates CI for**, declaring the
 labels jactionlint cannot discover. jactionlint compiles in the hosted images that existed at its
 release, so a pin newer than the pinned jactionlint is an unknown label without it. The self-hosted
-pool is declared only where the workflow names it. Its absence in a public repo makes jactionlint
-reject a hand-written workflow reaching the pool. A repo that turns public has the pool taken out; a
+pool is declared only where the workflow names it. A repo that turns public has the pool taken out; a
 hand-written config at `.yaml` or `.yml` is reported and left alone. The die lints against that
 config too, and holds back `validate.yml` or a repin it refuses.
+
+**The same config sets `profile: correctness` and makes a private repo's labels strict.**
+jactionlint 2's default profile adds security rules. Its `unpinned-uses` rule flags every
+first-party action, because forge pins those by tag. jactionlint 1 refuses a `--profile` flag and
+ignores the config key. So the key is the one spelling that both releases accept. Both releases
+parse the hook's GNU-style arguments, `--color --shellcheck=`. jactionlint 2 accepts any label
+beside `self-hosted`. So a private repo's list is strict and names `self-hosted` itself. That
+catches a mistyped label before its job queues for a day. Public repos stay loose. Their
+hand-written jobs name macOS images and matrix values that forge does not list. No runner takes a
+public repo's job asking for the pool, because each scale set registers to one private repo. The die
+passes `--profile correctness` itself when the jactionlint on `PATH` is 2.x. It passes nothing to
+1.x. A hand-written config sets no profile, so the flag covers it.
 
 **The output is `validate.yml`, not `ci.yml`.** `ci.yml` is the name a hand-written pipeline takes
 by default, and generating over one would destroy a pipeline nothing could recover. The die refuses

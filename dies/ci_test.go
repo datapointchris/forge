@@ -87,9 +87,11 @@ func TestAPublicRepoDeclaresItsImageToActionlintAndNeverThePool(t *testing.T) {
 // reaches it. So a workflow naming a label jactionlint cannot discover needs
 // its declaration written beside it there, or jactionlint reports an unknown
 // label and the finding refuses `forge repos plan ci` for every repo at once.
-// The pool is never on jactionlint's list, and an image newer than the pinned
-// jactionlint is not on it either.
-func TestTheDiesOwnLintRejectsAnUndiscoveredLabelWithoutTheConfigAndAcceptsItWithOne(t *testing.T) {
+// An image newer than the pinned jactionlint is on no list. jactionlint 1
+// refuses the pool too, and jactionlint 2 refuses it off a strict list. The
+// lint runs jactionlint 2's correctness profile, so its security rules report
+// nothing here.
+func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 	ctx := t.Context()
 	requireActionlint(t)
 
@@ -100,7 +102,7 @@ func TestTheDiesOwnLintRejectsAnUndiscoveredLabelWithoutTheConfigAndAcceptsItWit
 	}
 	for runner, label := range map[ci.Runner]string{
 		ci.SelfHosted:              ci.RunnerLabel,
-		withDocker:                 ci.RunnerLabel,
+		withDocker:                 ci.DockerLabel,
 		ci.Hosted(assets.Manifest): assets.Manifest.HostedRunner,
 	} {
 		workflow, err := ci.Generate(assets.CI, assets.Manifest,
@@ -108,14 +110,15 @@ func TestTheDiesOwnLintRejectsAnUndiscoveredLabelWithoutTheConfigAndAcceptsItWit
 		if err != nil {
 			t.Fatalf("Generate: %s", err)
 		}
+		config := ci.ActionlintConfig(assets.Manifest, runner, "")
 
-		bare := lintWorkflow(ctx, workflow, "")
-		if !strings.Contains(bare, label) {
-			t.Fatalf("jactionlint accepted an undeclared %s, so this test measures nothing: %q", label, bare)
+		if finding := lintWorkflow(ctx, workflow, config); finding != "" {
+			t.Errorf("%s: the generated workflow does not lint against its own config: %s", runner, finding)
 		}
 
-		if finding := lintWorkflow(ctx, workflow, ci.ActionlintConfig(assets.Manifest, runner, "")); finding != "" {
-			t.Errorf("%s: the generated workflow does not lint against its own config: %s", runner, finding)
+		without := strings.Replace(config, "    - "+label+"\n", "", 1)
+		if finding := lintWorkflow(ctx, workflow, without); !strings.Contains(finding, label) {
+			t.Fatalf("%s: jactionlint accepted %s off the config's list, so the config is not what accepts it: %q", runner, label, finding)
 		}
 	}
 }

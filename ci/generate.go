@@ -295,18 +295,32 @@ func onThePool(value string) bool {
 // jactionlint hook on the next commit.
 //
 // The pool is declared only where the repo takes the self-hosted runner.
-// Declaring it in a public repo would retire the one check that catches a
-// hand-written workflow there reaching the self-hosted runner.
+// jactionlint 1 then refuses a public repo's hand-written job asking for the
+// pool. jactionlint 2 accepts it, because a public repo's list stays loose, and
+// no runner takes it: every scale set registers at one private repo's scope.
 //
 // A private repo gets every label the pool's runners carry, whatever its
 // generated jobs ask for. A hand-written job starting a container asks for
 // DockerLabel in a repo whose generated jobs need no daemon. extra are the
 // labels only this repo's jobs name: the scale set its hooks job takes and the
 // runner its release keeps, each "" where it names none.
+//
+// A private repo's labels are strict, and self-hosted is listed with them.
+// jactionlint 2 accepts any label beside self-hosted unless the list is
+// strict, so a typo there would queue its job for a day with no runner to take
+// it. Strict refuses every label off the list, so a public repo stays loose:
+// its hand-written jobs name macOS images and matrix values forge does not
+// know.
+//
+// profile is jactionlint 2's correctness profile, which leaves its security
+// rules to the scheduled workflow scan. It sits here rather than on the hook,
+// because jactionlint 1 refuses the flag and ignores the key.
 func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...string) string {
+	strict := ""
 	labels := "    - " + manifest.HostedRunner + "\n"
 	if runner.IsSelfHosted() {
-		for _, label := range append([]string{RunnerLabel}, poolLabels...) {
+		strict = "  strict-labels: true\n"
+		for _, label := range append([]string{"self-hosted", RunnerLabel}, poolLabels...) {
 			labels += "    - " + label + "\n"
 		}
 		for i, label := range extra {
@@ -316,13 +330,15 @@ func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...str
 		}
 	}
 	return fmt.Sprintf(`%s
+profile: correctness
+
 # Labels jactionlint cannot discover. Its list of GitHub's hosted images is the
 # one its release shipped with, and a self-hosted runner's labels are on no
 # list. Without this every runs-on naming one is reported as a typo and the
 # jactionlint hook fails.
 self-hosted-runner:
-  labels:
-%s`, toolchain.StampFor(manifest.Version), labels)
+%s  labels:
+%s`, toolchain.StampFor(manifest.Version), strict, labels)
 }
 
 // releaseGateRef matches a reusable-workflow call naming this workflow, the

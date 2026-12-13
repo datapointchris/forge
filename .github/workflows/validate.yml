@@ -26,7 +26,7 @@ jobs:
       # later disappearance into a failure rather than another silent skip.
       - name: Install jactionlint
         run: |
-          go install github.com/jdx/jactionlint/cmd/jactionlint@v1.8.2
+          go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.7.1
           echo "FORGE_REQUIRE_ACTIONLINT=1" >> "$GITHUB_ENV"
 
       # uv, which runs the pyproject die's merge script. Without it every test

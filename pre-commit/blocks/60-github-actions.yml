@@ -1,6 +1,9 @@
   # GitHub Actions
+  # Both arguments are spelled the GNU way, which jactionlint 2 requires and
+  # jactionlint 1 also reads. Its correctness profile is set in the lint config
+  # forge writes beside the workflows, because jactionlint 1 refuses --profile.
   - repo: https://github.com/jdx/jactionlint
     rev: "{{pin}}"
     hooks:
       - id: jactionlint
-        args: ["-color", "-shellcheck="]
+        args: ["--color", "--shellcheck="]
