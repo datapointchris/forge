@@ -23,6 +23,7 @@ import (
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/precommit"
 	"github.com/datapointchris/forge/toolchain"
+	"gopkg.in/yaml.v3"
 )
 
 // ErrNoJobs is Generate's answer for a repo with no job to run: none of its
@@ -296,8 +297,8 @@ func onThePool(value string) bool {
 //
 // The pool is declared only where the repo takes the self-hosted runner.
 // jactionlint 1 then refuses a public repo's hand-written job asking for the
-// pool. jactionlint 2 accepts it, because a public repo's list stays loose, and
-// no runner takes it: every scale set registers at one private repo's scope.
+// pool. jactionlint 2 accepts it, because a public repo's list stays loose. So
+// the ci die reports that job itself, through SelfHostedJobs.
 //
 // A private repo gets every label the pool's runners carry, whatever its
 // generated jobs ask for. A hand-written job starting a container asks for
@@ -677,6 +678,51 @@ func ForeignRunners(workflow string, runner Runner) []string {
 		foreign = append(foreign, job+" on "+value)
 	}
 	return foreign
+}
+
+// SelfHostedJobs names each job in a workflow whose runs-on asks for a
+// self-hosted runner, sorted. In a public repo, a fork's pull request would run
+// such a job inside the private network. jactionlint 2 accepts the job, so the
+// ci die reports it from here. A runs-on built from an expression is not read,
+// because its value is known only when the run starts.
+func SelfHostedJobs(workflow string) []string {
+	var doc struct {
+		Jobs map[string]struct {
+			RunsOn yaml.Node `yaml:"runs-on"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflow), &doc); err != nil {
+		return nil
+	}
+	var named []string
+	for id, job := range doc.Jobs {
+		if asksForSelfHosted(&job.RunsOn) {
+			named = append(named, id)
+		}
+	}
+	slices.Sort(named)
+	return named
+}
+
+// asksForSelfHosted reports whether a runs-on value, as a label, a list of
+// labels or a group's labels, names a label that only a self-hosted runner
+// carries.
+func asksForSelfHosted(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		label := node.Value
+		return label == "self-hosted" || label == RunnerLabel || slices.Contains(poolLabels, label) ||
+			strings.HasPrefix(label, DaemonFreeSetPrefix)
+	case yaml.SequenceNode:
+		return slices.ContainsFunc(node.Content, asksForSelfHosted)
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == "labels" && asksForSelfHosted(node.Content[i+1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // OrphanedSections names each custom section keyed to a job the workflow does

@@ -450,10 +450,14 @@ ignores the config key. So the key is the one spelling that both releases accept
 parse the hook's GNU-style arguments, `--color --shellcheck=`. jactionlint 2 accepts any label
 beside `self-hosted`. So a private repo's list is strict and names `self-hosted` itself. That
 catches a mistyped label before its job queues for a day. Public repos stay loose. Their
-hand-written jobs name macOS images and matrix values that forge does not list. No runner takes a
-public repo's job asking for the pool, because each scale set registers to one private repo. The die
-passes `--profile correctness` itself when the jactionlint on `PATH` is 2.x. It passes nothing to
-1.x. A hand-written config sets no profile, so the flag covers it.
+hand-written jobs name macOS images and matrix values that forge does not list. The die passes
+jactionlint no profile of its own. The die and the hook both read the profile from the repo's lint
+config, so a hand-written config without one gets jactionlint 2's default profile in both.
+
+**In a public repo, the die reports any job that asks for a self-hosted runner.** A fork's pull
+request would run that job inside the private network. jactionlint 1 refused it, because a public
+repo's config declares no pool. jactionlint 2 accepts it. So `ci.SelfHostedJobs` reads each
+workflow's `runs-on`, as a label, a list or a group's labels, and the die reports the job `ByHand`.
 
 **The output is `validate.yml`, not `ci.yml`.** `ci.yml` is the name a hand-written pipeline takes
 by default, and generating over one would destroy a pipeline nothing could recover. The die refuses

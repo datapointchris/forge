@@ -72,6 +72,29 @@ func TestAPublicRepoNeverNamesTheSelfHostedPool(t *testing.T) {
 	}
 }
 
+// A public repo's hand-written workflow can ask for the pool in any runs-on
+// shape, and jactionlint 2 accepts each one. The die reports what this names.
+func TestAHandWrittenJobAskingForASelfHostedRunnerIsNamedInEveryRunsOnShape(t *testing.T) {
+	workflow := `
+jobs:
+  label:
+    runs-on: self-hosted
+  list:
+    runs-on: [self-hosted, linux]
+  group:
+    runs-on:
+      group: anything
+      labels: [ci-runners-fleet]
+  hosted:
+    runs-on: ubuntu-26.04
+  matrix:
+    runs-on: ${{ matrix.os }}
+`
+	if got, want := SelfHostedJobs(workflow), []string{"group", "label", "list"}; !slices.Equal(got, want) {
+		t.Errorf("SelfHostedJobs = %v, want %v", got, want)
+	}
+}
+
 // A declared label reaches every generated job, and a label that would leave
 // every job queued is refused: one no self-hosted runner carries, or any label
 // on a repo that takes the hosted image.
