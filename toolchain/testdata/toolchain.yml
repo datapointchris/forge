@@ -13,6 +13,9 @@ version: 1
 # No GitHub image carries this release, so a workflow naming it came from here.
 hosted_runner: ubuntu-99.04
 
+# Names no host, so a workflow reading Trivy's database through it came from here.
+self_hosted_ghcr_mirror: fixture-ghcr-mirror
+
 hooks:
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: fixture-conventional-pre-commit
@@ -124,6 +127,9 @@ binaries:
   - name: docker_compose
     version: fixture-docker-compose
     sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  - name: trivy
+    version: fixture-trivy
+    sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 runtimes:
   - name: node

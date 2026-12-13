@@ -140,6 +140,11 @@ type Toolchain struct {
 	// release on GitHub's schedule, so a job that passed the day before can
 	// fail with nothing in the repo changed.
 	HostedRunner string `yaml:"hosted_runner"`
+	// SelfHostedGHCRMirror is a pull-through cache of ghcr.io that the
+	// self-hosted pool reaches over plain HTTP, as host:port/prefix. A
+	// self-hosted job reads Trivy's database through it. It lives in the
+	// declaration, never in forge, because it names a private network.
+	SelfHostedGHCRMirror string `yaml:"self_hosted_ghcr_mirror"`
 	// Languages holds each language's floor and, where the language separates
 	// them, the toolchain its builds use. Populated only by LoadFile. The YAML
 	// test fixture Load reads carries runtimes alone, so a consumer must treat an

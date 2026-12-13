@@ -592,6 +592,21 @@ func Generate(
 		return "", ErrNoJobs
 	}
 
+	// The gate starts no container, so it takes the hooks job's runner, which
+	// may be a set with no daemon.
+	gate, err := loadBlock(blocksFS, AddedFindingsJob)
+	if err != nil {
+		return "", err
+	}
+	if gate != "" {
+		steps, err := applyGHCRMirror(stripDescription(gate), runners.Hooks, manifest)
+		if err != nil {
+			return "", err
+		}
+		job := workflowJob{name: AddedFindingsJob, title: blockTitle(gate), checkout: shared, block: steps}
+		lines = append(lines, job.render(manifest, customSections, runners.Hooks, runners)...)
+	}
+
 	// A custom section is the repo's own apart from its pins, which a version
 	// bump would otherwise leave behind in every one naming a declared action.
 	if section, ok := customSections["after:all"]; ok {
@@ -720,6 +735,30 @@ const HooksJob = "hooks"
 // SetupSuffix names a stack's setup block after its category: go-setup is the
 // go stack's.
 const SetupSuffix = "-setup"
+
+// AddedFindingsJob names the job failing a change on a high or critical
+// finding its base lacks, and the block it is built from. Every generated
+// workflow carries it, because it reads every stack's files at once.
+const AddedFindingsJob = "added-findings"
+
+// ghcrMirrorPlaceholder marks where the added-findings block names a ghcr.io
+// cache, for its job to read Trivy's database through.
+const ghcrMirrorPlaceholder = "{{ghcr-mirror}}"
+
+// applyGHCRMirror fills ghcrMirrorPlaceholder for a job on runner: the
+// declared mirror on the self-hosted pool, and nothing on a hosted image,
+// which cannot reach the private network and reads Trivy's own repositories.
+// So a public repo's workflow never names the mirror.
+func applyGHCRMirror(content string, runner Runner, manifest *toolchain.Toolchain) (string, error) {
+	mirror := ""
+	if runner.IsSelfHosted() {
+		if manifest.SelfHostedGHCRMirror == "" {
+			return "", errors.New("the versions file names no runners.self_hosted_ghcr_mirror, which a self-hosted job reads Trivy's database through")
+		}
+		mirror = manifest.SelfHostedGHCRMirror
+	}
+	return strings.ReplaceAll(content, ghcrMirrorPlaceholder, mirror), nil
+}
 
 // runInFullByStackJob names, per category, the hooks its own job already runs
 // in full, which the hooks job leaves out. The go job's `go test ./...` holds
