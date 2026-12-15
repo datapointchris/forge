@@ -90,7 +90,7 @@ func bumpLocks(stack lockStack) func(*workspace) error {
 			}
 		}
 		if len(w.result.Sites) == 0 && len(w.result.Refusals) == 0 {
-			w.refuse("", 0, fmt.Sprintf("no %s in %s holds %s", stack.noun, w.repo.Name, w.pin.Name))
+			w.absent()
 		}
 		return nil
 	}

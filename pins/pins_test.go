@@ -275,6 +275,44 @@ func TestApplyAnswersFromWhatTheCheckoutHolds(t *testing.T) {
 	})
 }
 
+// A pin that nothing in the repo holds is absent rather than refused, so a
+// caller bumping a lock again after an earlier bump took the package out can
+// tell the two apart.
+func TestNothingHoldingThePinIsAbsent(t *testing.T) {
+	for _, tc := range []struct {
+		name, spec, file, content, says string
+	}{
+		{
+			name: "a lock without the package",
+			spec: "npm:lodash=4.17.23", file: "package-lock.json",
+			content: `{"lockfileVersion": 3, "packages": {"": {}, "node_modules/nuxt": {"version": "4.5.1"}}}`,
+			says:    "no package-lock.json in",
+		},
+		{
+			name: "no file naming the image",
+			spec: "image:postgres=16.15@" + digest, file: "docker-compose.yml",
+			content: "services:\n  cache:\n    image: redis:7.2\n",
+			says:    "names the image postgres",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := committed(t, map[string]string{tc.file: tc.content}, nil)
+			for _, run := range []func(context.Context, config.Repo, Pin, Options) (Result, error){Plan, Apply} {
+				result, err := run(t.Context(), repo, mustParse(t, tc.spec), Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Outcome != Absent || result.Applied || len(result.Refusals) != 0 || result.Diff != "" {
+					t.Errorf("result = %s applied=%v refusals=%+v, want absent with nothing written", result.Outcome, result.Applied, result.Refusals)
+				}
+				if got := AbsentFrom(result); !strings.Contains(got, tc.says) {
+					t.Errorf("AbsentFrom = %q, want it to say %q", got, tc.says)
+				}
+			}
+		})
+	}
+}
+
 // uv and cargo each fetch from a package index, so a stand-in for each stands
 // on PATH: it records its arguments and moves the version the way the real
 // tool would. The real runs are the go and npm tests below.

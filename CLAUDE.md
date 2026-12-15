@@ -58,7 +58,9 @@ something.
   the clone's diff, and `apply` hands that diff to `git apply`, so plan is a prefix of apply and the
   checkout gets every file or none. Both verbs read the checkout first. Where the checkout already
   holds the diff, the bump has nothing to change. Where a file in the diff has uncommitted edits,
-  the bump is refused. A bump never moves a copy or a tag down. Where a lock holds several copies,
+  the bump is refused. Where nothing in the repo holds the pin, the outcome is `absent` rather than
+  a refusal. When an earlier bump on the branch took a package out, the caller then reads that
+  package as gone rather than as one that stays. A bump never moves a copy or a tag down. Where a lock holds several copies,
   or several sites name one image, only those on the version's release line move, because npm nests
   a copy per major and two postgres majors are two pins. `npm update` takes no version and lands on
   the newest release in range. Its result stands only where it lands on the version. Otherwise an
