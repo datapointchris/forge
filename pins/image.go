@@ -161,7 +161,8 @@ func bumpImage(w *workspace) error {
 	tag, _, _ := strings.Cut(w.pin.Version, "@")
 
 	if len(sites) == 0 && len(w.result.Refusals) == 0 {
-		w.refuse("", 0, fmt.Sprintf("no YAML file or Dockerfile in %s names the image %s", w.repo.Name, w.pin.Name))
+		w.absent()
+		return nil
 	}
 	if len(w.result.Refusals) > 0 {
 		return nil

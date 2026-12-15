@@ -102,6 +102,12 @@ const (
 	Unchanged Outcome = "unchanged"
 	// Refused means nothing was written, and Refusals says why.
 	Refused Outcome = "refused"
+	// Absent means nothing in the repo holds the pin: no lock of its kind holds
+	// the package, or no YAML file or Dockerfile names the image. So nothing
+	// was written, and nothing needs writing. A caller bumping a lock again
+	// after an earlier bump took the package out reads it here, apart from a
+	// refusal.
+	Absent Outcome = "absent"
 )
 
 // Site is one place holding the pin: a lock file, or one line naming an
@@ -220,6 +226,9 @@ func bump(parent context.Context, repo config.Repo, pin Pin, opts Options, write
 	if err := stacks[pin.Kind](w); err != nil {
 		return result, err
 	}
+	if result.Outcome == Absent {
+		return result, nil
+	}
 	if len(result.Refusals) > 0 {
 		result.Outcome = Refused
 		return result, nil
@@ -309,6 +318,18 @@ func (w *workspace) refuse(path string, line int, reason string) {
 }
 
 func (w *workspace) site(s Site) { w.result.Sites = append(w.result.Sites, s) }
+
+// absent marks a bump that found nothing in the repo holding the pin.
+func (w *workspace) absent() { w.result.Outcome = Absent }
+
+// AbsentFrom says where a bump looked for the pin and found nothing holding it,
+// as a clause such as "no package-lock.json in budget holds lodash".
+func AbsentFrom(result Result) string {
+	if stack, ok := locks[result.Kind]; ok {
+		return fmt.Sprintf("no %s in %s holds %s", stack.noun, result.Repo, result.Name)
+	}
+	return fmt.Sprintf("no YAML file or Dockerfile in %s names the image %s", result.Repo, result.Name)
+}
 
 func (w *workspace) path(rel ...string) string {
 	return filepath.Join(append([]string{w.dir}, rel...)...)

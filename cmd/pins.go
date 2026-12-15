@@ -52,9 +52,12 @@ in a throwaway clone of HEAD, so plan writes nothing in the checkout or its
 already holds the diff has nothing to change. One with uncommitted edits to
 a file in the diff is refused.
 
-Exit codes: 0 nothing to change, or apply wrote the diff; 1 plan found a
-diff to write; 2 usage, including an image version without its digest;
-3 refused, with nothing written.`,
+Nothing in the repo holding the pin is its own outcome, absent, rather than
+a refusal: no lock of its kind holds the package, or no file names the image.
+
+Exit codes: 0 nothing to change, absent included, or apply wrote the diff;
+1 plan found a diff to write; 2 usage, including an image version without
+its digest; 3 refused, with nothing written.`,
 	Example: `  # The lock's diff for one package, written nowhere
   forge pins plan life python:pydantic=2.12.5
 
@@ -190,6 +193,8 @@ func writePinsResult(out io.Writer, result pins.Result) {
 	switch {
 	case result.Outcome == pins.Refused:
 		row(out, "\nnothing written\n")
+	case result.Outcome == pins.Absent:
+		row(out, "\nnothing to change: %s\n", pins.AbsentFrom(result))
 	case result.Outcome == pins.Unchanged && len(result.Files) > 0:
 		row(out, "\nnothing to change: the checkout already holds this diff, uncommitted\n")
 	case result.Outcome == pins.Unchanged:
