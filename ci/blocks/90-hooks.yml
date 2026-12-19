@@ -20,7 +20,7 @@
         with:
           node-version: "{{pin}}"
 
-      # A self-hosted runner keeps ~/.cache/pre-commit between jobs, so there
+      # A self-hosted runner keeps pre-commit's cache between jobs, so there
       # the archive is a download of what is already on disk.
       - name: Restore the pre-commit cache
         uses: actions/cache@{{pin}}
@@ -207,7 +207,7 @@
               case "${changed##*/}" in
                 .pre-commit-config.yaml | .editorconfig | .codespellrc | .markdownlint.yaml | \
                   .shellcheckrc | .golangci.yml | .sqlfluff | .tflint.hcl | .prettierrc.yaml | \
-                  .prettierignore | rustfmt.toml | .rustfmt.toml | \
+                  .prettierignore | rustfmt.toml | .rustfmt.toml | .gitleaks.toml | .gitleaksignore | \
                   eslint.config.* | tsconfig*.json | stylua.toml | .stylua.toml | \
                   pyproject.toml | uv.lock | go.mod | go.sum | Cargo.toml | Cargo.lock | \
                   rust-toolchain.toml | package.json | package-lock.json | .nvmrc | .terraform.lock.hcl | \

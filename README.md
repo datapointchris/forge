@@ -77,13 +77,13 @@ die is an argument to a reconcile verb, never a command of its own. The pre-comm
 `forge repos plan precommit`, and the workflow is `forge repos plan ci`. `forge dies list` names
 every die. A parent command run bare prints its help, so the tree is walkable without this file.
 
-Repos are named two ways. The verbs under `repos` and `directories` take `-F a,b`. `test` and `lint`
-take repo names as arguments. A name that matches nothing exits 2, because a run that dropped it
-would report the rest, and a caller would read the dropped name as passing. The `cli` verbs take
-tool names rather than repo names.
+Repos are named two ways. The verbs under `repos` and `directories` take `-F a,b`. `test`, `lint`
+and the `pins` verbs take repo names as arguments. A name that matches nothing exits 2, because a
+run that dropped it would report the rest, and a caller would read the dropped name as passing. The
+`cli` verbs take tool names rather than repo names.
 
-The reconcile verbs, `test`, `lint`, the `cli` verbs, `config show`, `stamp spec` and `dies stats`
-take `--json` for a caller.
+The reconcile verbs, `test`, `lint`, the `pins` verbs, the `cli` verbs, `config show`, `stamp spec`
+and `dies stats` take `--json` for a caller.
 
 Exit codes follow terraform's `-detailed-exitcode`: 0 converged, 1 changes pending, 2 usage, 3
 something is wrong. `plan` answers 0 or 1, and 3 only on a refusal. `check` answers 0 or 3 and never
@@ -105,6 +105,7 @@ something is wrong. `plan` answers 0 or 1, and 3 only on a refusal. `check` answ
 | Did a CLI lose a command or a flag | `cli diff` | each installed CLI's `--help`, against a saved snapshot |
 | Where does command grammar vary across the CLIs | `cli audit` | each installed CLI's `--help` and cobra completion |
 | What is pinned, and which file said so | `toolchain show` | the declaration |
+| Raise one repo's pin to the version a person chose | `pins plan`, `pins apply` | the repo's locks, manifests and Dockerfiles, in a clone of HEAD |
 | Which files carry the rollout stamp | `stamp spec` | the compiled-in dies |
 | Which files did forge read | `config show` | forge's config, the environment, and `-c` |
 
@@ -373,12 +374,72 @@ forge stamp spec --json                 # which files carry the rollout stamp, a
 Raising a pin is an edit to the file `toolchain show` names, plus a `stamp.version` bump. Roll it
 out to one repo before fanning out: `forge repos apply precommit -F <repo>`.
 
-No forge command writes a pin. A pin is chosen. Taking whatever each upstream last tagged is the
-opposite of pinning, and one command doing it would move every hook in every repo at once.
+forge chooses no pin; it writes a pin that a person chose. Taking whatever each upstream last tagged
+is the opposite of pinning, and one command doing it would move every hook in every repo at once.
+`pins` is the one writer outside the declaration, and the version is its argument.
 
 `forge stamp spec --json` prints the stamp's prefix and every file it is written into, so a reader
 takes them at run time rather than keeping its own copy, and the installed forge is the one
 authority on where stamps live.
+
+## `pins` — one repo's pin raised to a chosen version, by the tool that owns its file
+
+```bash
+forge pins plan life python:urllib3=2.7.0                        # the lock's diff, written nowhere
+forge pins apply life npm:vite=7.1.11                            # write it to the checkout
+forge pins apply homelab image:postgres=16.9-alpine@sha256:<d>   # every site naming the image
+```
+
+Each takes one repo and one `<kind>:<name>=<version>`:
+
+| Kind | Where it lives | What writes it |
+| --- | --- | --- |
+| `python` | every tracked `uv.lock` holding the package | `uvx uv@<rev> lock --upgrade-package <name>==<version>`, with the uv-pre-commit hook's rev |
+| `npm` | every tracked `package-lock.json` holding it | `npm install` for a direct dependency, keeping its prefix; `npm update` for a transitive one where that lands on the version; an `overrides` entry where it does not |
+| `go` | every tracked `go.mod` requiring the module | `go get <module>@<version>`, then `go mod tidy` |
+| `cargo` | every tracked `Cargo.lock` holding the crate | `cargo update --precise <version> <crate>@<held>` per copy |
+| `image` | every `image:` line in a YAML file and every Dockerfile `FROM` naming it | `<tag>@<digest>`, written in place |
+
+Every bump runs in a throwaway clone of HEAD, as `lint` does, so `plan` writes nothing in the
+checkout or its `.git`. `apply` runs the same bump and hands its diff to `git apply`. That writes
+every file or none. Both verbs read the checkout first. Where it already holds the diff, the bump
+answers `unchanged`. Where a file in the diff has uncommitted edits, the bump is refused, because
+its diff was planned from HEAD.
+
+A bump never moves a pin down. A lock copy at the version or later stays as it is. Where an image
+site holds a later tag than the request, the site keeps its tag. Where it holds the same tag, it
+takes the new digest. A tag with no version number in it, such as `latest`, takes the version. With
+nothing left to move, the bump answers `unchanged`.
+
+`npm update` takes no version. It moves a transitive copy to the newest release that its parent's
+range admits. Its result stands only where it lands on the version and leaves every other copy as
+it was. Otherwise the bump writes an `overrides` entry for the version.
+
+Where a lock holds several copies, only those on the version's release line move. npm nests a copy
+per major, for one. The same holds where several sites name an image, because two postgres majors
+in one repo are two pins. A lone copy moves whatever its line.
+
+`apply` refuses the whole bump, and writes nothing, when it cannot write any one site:
+
+- `golang` on a FROM line that the `gomod` die sets from `languages.go`. Its next run would revert
+  the line or report it as drift, so raise `languages.go` instead.
+- An image tag that a variable fills, such as `${VERSION:-release}`.
+- An image name that a variable fills, such as `${registry}/k3s-runner`, ending in the image's last
+  path segment. The bump cannot tell whether that name is the image.
+- A module version that needs a newer `go` or `toolchain` line in go.mod. The `gomod` die owns both.
+- A lock that still holds the package below the version once its tool has run.
+- A transitive npm package that an override cannot set alone, because the lock also holds a copy
+  on another release line or past the version.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | nothing to change, or `apply` wrote the diff |
+| 1 | `plan` found a diff |
+| 2 | usage, including an image version without its digest |
+| 3 | refused |
+
+`--json` carries each site's before and after, and each refusal with its file and line. It also
+carries each command run, the files and the diff.
 
 ## The registry, and where forge writes
 

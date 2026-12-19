@@ -77,9 +77,10 @@ func TestGenerateEmitsAJobPerComponent(t *testing.T) {
 	if strings.Contains(workflow, "{{dir}}") {
 		t.Error("unexpanded {{dir}} placeholder left in output")
 	}
-	// Every job needs its own checkout — jobs do not share a workspace.
-	if got := strings.Count(workflow, "actions/checkout@"); got != 3 {
-		t.Errorf("checkout appears %d times, want 3 (one per job)", got)
+	// Every job needs its own checkout — jobs do not share a workspace. The
+	// fourth is the added-findings job's.
+	if got := strings.Count(workflow, "actions/checkout@"); got != 4 {
+		t.Errorf("checkout appears %d times, want 4 (one per job)", got)
 	}
 }
 

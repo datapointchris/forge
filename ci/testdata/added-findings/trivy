@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Stands in for trivy in the added-findings job's tests, and logs each call's
+# arguments to FAKE_TRIVY_CALLS.
+#
+# A download writes the database's metadata into the cache directory, or fails
+# where FAKE_TRIVY_DB_UNREACHABLE is set. A scan answers with
+# FAKE_TRIVY_READING, a real trivy reading of a tree holding every pin and file
+# the tests use, cut to what the scanned tree holds: each vulnerability whose
+# `name==version` line is in its requirements.txt, and the Dockerfile's finding
+# where it has a Dockerfile.
+set -euo pipefail
+printf '%s\n' "$*" >>"$FAKE_TRIVY_CALLS"
+
+tree=${*: -1}
+cache_dir=
+output=
+download=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --cache-dir) cache_dir=$2 && shift ;;
+    --output) output=$2 && shift ;;
+    --download-db-only) download=yes ;;
+  esac
+  shift
+done
+
+if [ -n "$download" ]; then
+  if [ -n "${FAKE_TRIVY_DB_UNREACHABLE:-}" ]; then
+    echo "FATAL init error: DB error: failed to download vulnerability DB" >&2
+    exit 1
+  fi
+  mkdir -p "$cache_dir/db"
+  echo '{"Version": 2}' >"$cache_dir/db/metadata.json"
+  exit 0
+fi
+
+requirements=$(cat "$tree/requirements.txt" 2>/dev/null || true)
+dockerfile=
+if [ -f "$tree/Dockerfile" ]; then
+  dockerfile=yes
+fi
+jq --arg requirements "$requirements" --arg dockerfile "$dockerfile" '.Results |= map(
+  if .Target == "requirements.txt" then
+    .Vulnerabilities |= map(select(.PkgName + "==" + .InstalledVersion | IN($requirements | split("\n")[])))
+  elif .Target == "Dockerfile" and $dockerfile == "" then empty
+  else . end)' "$FAKE_TRIVY_READING" >"$output"
