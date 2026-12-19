@@ -287,9 +287,37 @@ var npmLock = lockStack{
 
 type npmLockFile struct {
 	Packages map[string]struct {
-		Version string `json:"version"`
-		Link    bool   `json:"link"`
+		Version      string            `json:"version"`
+		Link         bool              `json:"link"`
+		Dependencies map[string]string `json:"dependencies"`
 	} `json:"packages"`
+}
+
+var npmExactSpecRE = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
+
+// npmExactDependents names each package in the lock that requires the package
+// at one exact version, such as "vue 3.5.26 requires @vue/server-renderer at
+// exactly 3.5.26".
+func npmExactDependents(w *workspace, rel string) ([]string, error) {
+	body, err := os.ReadFile(w.path(rel))
+	if err != nil {
+		return nil, err
+	}
+	var lock npmLockFile
+	if err := json.Unmarshal(body, &lock); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	var pinning []string
+	for key, entry := range lock.Packages {
+		spec, ok := entry.Dependencies[w.pin.Name]
+		if !ok || !npmExactSpecRE.MatchString(spec) {
+			continue
+		}
+		name := key[strings.LastIndex(key, "node_modules/")+len("node_modules/"):]
+		pinning = append(pinning, fmt.Sprintf("%s %s requires %s at exactly %s", name, entry.Version, w.pin.Name, spec))
+	}
+	slices.Sort(pinning)
+	return slices.Compact(pinning), nil
 }
 
 // npmCopies is the version of each installed copy of the package, in order.
@@ -331,22 +359,46 @@ func sortedVersions(copies map[string]string) []string {
 var npmFlags = []string{"--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"}
 
 // raiseNpm installs a direct dependency at the version, keeping its spec's
-// prefix. A transitive one takes `npm update` first, which keeps package.json
-// as it is. npm update takes no version and moves each copy to the newest
-// release its parent's range admits. So its result stands only where every
-// copy the bump moves landed on the version exactly, and every other copy
-// stayed. Otherwise the package gains an `overrides` entry, which writes the
-// version exactly, and package.json gains no dependency it never declared.
+// prefix, in the root and in each workspace whose package.json declares it. A
+// transitive one takes `npm update` first, which keeps package.json as it is.
+// npm update takes no version and moves each copy to the newest release its
+// parent's range admits. So its result stands only where every copy the bump
+// moves landed on the version exactly, and every other copy stayed. Otherwise
+// the root gains an `overrides` entry, which writes the version exactly, and
+// package.json gains no dependency it never declared.
+//
+// The override is followed by `npm update` rather than `npm install`, because
+// npm install re-resolves only a copy with an edge it finds invalid, and its
+// search for one never enters a workspace. npm update visits every copy of the
+// package it names, a workspace's too.
 func raiseNpm(w *workspace, dir string, _ []string) error {
 	manifest, lock := path.Join(dir, "package.json"), path.Join(dir, "package-lock.json")
-	spec, direct, err := npmDirectSpec(w.path(manifest), w.pin.Name)
+	root, err := readNpmManifest(w.path(manifest))
 	if err != nil {
 		return err
 	}
-	if direct {
-		args := append([]string{"npm", "install"}, npmFlags...)
-		args = append(args, npmSavePrefix(spec)...)
-		return w.run(dir, append(args, w.pin.Name+"@"+w.pin.Version)...)
+	var workspaces []string
+	if len(root.Workspaces) > 0 {
+		if workspaces, err = npmWorkspaces(w, dir); err != nil {
+			return err
+		}
+	}
+	declarers, err := npmDeclarers(w, dir, root, workspaces)
+	if err != nil {
+		return err
+	}
+	if len(declarers) > 0 {
+		for _, declarer := range declarers {
+			args := append([]string{"npm", "install"}, npmFlags...)
+			if declarer.workspace != "" {
+				args = append(args, "--workspace", declarer.workspace)
+			}
+			args = append(args, npmSavePrefix(declarer.spec)...)
+			if err := w.run(dir, append(args, w.pin.Name+"@"+w.pin.Version)...); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	before, err := npmCopiesByPath(w, lock)
@@ -379,7 +431,7 @@ func raiseNpm(w *workspace, dir string, _ []string) error {
 	if err := w.run(dir, "npm", "pkg", "set", "overrides["+w.pin.Name+"]="+w.pin.Version); err != nil {
 		return err
 	}
-	if err := w.run(dir, append([]string{"npm", "install"}, npmFlags...)...); err != nil {
+	if err := w.run(dir, append(append([]string{"npm", "update"}, npmFlags...), w.pin.Name)...); err != nil {
 		return err
 	}
 	overridden, err := npmCopiesByPath(w, lock)
@@ -387,15 +439,92 @@ func raiseNpm(w *workspace, dir string, _ []string) error {
 		return err
 	}
 	if !npmMovedExactly(before, overridden, w.pin.Version) {
-		return fmt.Errorf("the override gives %s %s where %s was asked", w.pin.Name, strings.Join(sortedVersions(overridden), ", "), w.pin.Version)
+		reason := fmt.Sprintf("the override gives %s %s where %s was asked", w.pin.Name, strings.Join(sortedVersions(overridden), ", "), w.pin.Version)
+		if len(overridden) == 0 {
+			reason = fmt.Sprintf("the override leaves no copy of %s in %s where %s was asked", w.pin.Name, lock, w.pin.Version)
+			if pinning, err := npmExactDependents(w, lock); err == nil && len(pinning) > 0 {
+				instead := "bump that package instead"
+				if len(pinning) > 1 {
+					instead = "bump those packages instead"
+				}
+				reason += fmt.Sprintf("; %s, so %s", strings.Join(pinning, "; "), instead)
+			}
+		}
+		if len(workspaces) > 0 {
+			if version, err := w.output(dir, "npm", "--version"); err == nil && npmOverrideStopsAtWorkspaces(strings.TrimSpace(version)) {
+				reason += fmt.Sprintf("; npm %s sets a root override inside a workspace only on a package that workspace declares, and npm 11.18.0 sets it on every copy", strings.TrimSpace(version))
+			}
+		}
+		return errors.New(reason)
 	}
 	return nil
 }
 
+// npmOverrideStopsAtWorkspaces says whether this npm hands a root override to
+// a workspace only where the workspace declares the package itself. npm
+// 11.15.0 to 11.17.x do, so a transitive copy inside a workspace resolves as if
+// no override were there.
+func npmOverrideStopsAtWorkspaces(version string) bool {
+	return reaches(version, "11.15.0") && !reaches(version, "11.18.0")
+}
+
+// npmWorkspaces is each workspace's directory under dir, as npm resolves the
+// root's `workspaces` patterns, read from the lock.
+func npmWorkspaces(w *workspace, dir string) ([]string, error) {
+	out, err := w.output(dir, "npm", "query", ".workspace", "--package-lock-only")
+	if err != nil {
+		return nil, err
+	}
+	var nodes []struct {
+		Location string `json:"location"`
+	}
+	if err := json.Unmarshal([]byte(out), &nodes); err != nil {
+		return nil, fmt.Errorf("reading npm query's workspaces: %w", err)
+	}
+	locations := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		locations = append(locations, node.Location)
+	}
+	slices.Sort(locations)
+	return locations, nil
+}
+
+// npmDeclarer is a package.json that declares the package: the root's, where
+// workspace is empty, or a workspace's.
+type npmDeclarer struct {
+	workspace string
+	spec      string
+}
+
+// npmDeclarers is the root and each workspace whose package.json declares the
+// package. A workspace's declaration is direct, as the root's is, because a
+// root override would set its copy past the spec its package.json still names.
+func npmDeclarers(w *workspace, dir string, root npmManifest, workspaces []string) ([]npmDeclarer, error) {
+	var declarers []npmDeclarer
+	if spec, ok := root.spec(w.pin.Name); ok {
+		declarers = append(declarers, npmDeclarer{spec: spec})
+	}
+	for _, location := range workspaces {
+		manifest, err := readNpmManifest(w.path(dir, location, "package.json"))
+		if err != nil {
+			return nil, err
+		}
+		if spec, ok := manifest.spec(w.pin.Name); ok {
+			declarers = append(declarers, npmDeclarer{workspace: location, spec: spec})
+		}
+	}
+	return declarers, nil
+}
+
 // npmMovedExactly says whether after holds want at each copy the bump moves,
 // and its old version at every other copy. A copy at a path new to the lock
-// is one npm moved, so it holds want.
+// is one npm moved, so it holds want. A lock left with no copy at all moved
+// nothing, as when npm drops a package that a dependent requires at one exact
+// version.
 func npmMovedExactly(before, after map[string]string, want string) bool {
+	if len(before) > 0 && len(after) == 0 {
+		return false
+	}
 	several := len(before) > 1
 	for key, version := range after {
 		expected := want
@@ -415,27 +544,35 @@ func npmMoves(version, want string, several bool) bool {
 	return (!several || sameLine(version, want)) && !reaches(version, want)
 }
 
-// npmDirectSpec is the package's spec in package.json, and whether the package
-// declares it there at all.
-func npmDirectSpec(manifest, name string) (string, bool, error) {
-	body, err := os.ReadFile(manifest)
+// npmManifest is what a bump reads from a package.json.
+type npmManifest struct {
+	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	Workspaces           json.RawMessage   `json:"workspaces"`
+}
+
+func readNpmManifest(path string) (npmManifest, error) {
+	var manifest npmManifest
+	body, err := os.ReadFile(path)
 	if err != nil {
-		return "", false, err
+		return manifest, err
 	}
-	var sections struct {
-		Dependencies         map[string]string `json:"dependencies"`
-		DevDependencies      map[string]string `json:"devDependencies"`
-		OptionalDependencies map[string]string `json:"optionalDependencies"`
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		return manifest, fmt.Errorf("reading %s: %w", path, err)
 	}
-	if err := json.Unmarshal(body, &sections); err != nil {
-		return "", false, fmt.Errorf("reading %s: %w", manifest, err)
-	}
-	for _, deps := range []map[string]string{sections.Dependencies, sections.DevDependencies, sections.OptionalDependencies} {
+	return manifest, nil
+}
+
+// spec is the package's spec in the manifest, and whether it declares the
+// package at all.
+func (m npmManifest) spec(name string) (string, bool) {
+	for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.OptionalDependencies} {
 		if spec, ok := deps[name]; ok {
-			return spec, true, nil
+			return spec, true
 		}
 	}
-	return "", false, nil
+	return "", false
 }
 
 // npmSavePrefix keeps the spec's own prefix, because npm writes a caret by

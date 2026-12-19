@@ -502,6 +502,80 @@ func TestAnNpmBumpLeavesPackageJsonsDependenciesAsTheyWere(t *testing.T) {
 	}
 }
 
+// In a workspace root, the override reaches a copy inside a workspace, and a
+// package a workspace declares keeps that workspace's spec prefix. npm 11.15 to
+// 11.17 hand no root override into a workspace, so there the bump refuses and
+// says so.
+func TestAnNpmBumpInAWorkspaceRootMovesTheWorkspacesCopies(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm is not installed")
+	}
+	registry := newNpmRegistry(t)
+	registry.publish("child", "1.0.0", nil)
+	registry.publish("direct", "1.0.0", nil)
+	registry.publish("parent", "1.0.0", map[string]string{"child": "^1.0.0"})
+	t.Setenv("npm_config_registry", registry.URL+"/")
+	t.Setenv("npm_config_cache", t.TempDir())
+	t.Setenv("npm_config_userconfig", filepath.Join(t.TempDir(), "npmrc"))
+
+	files := map[string]string{
+		"package.json":     "{\n  \"name\": \"app\",\n  \"private\": true,\n  \"workspaces\": [\"web\"]\n}\n",
+		"web/package.json": "{\n  \"name\": \"web\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"parent\": \"1.0.0\",\n    \"direct\": \"~1.0.0\"\n  }\n}\n",
+	}
+	seed := t.TempDir()
+	for rel, body := range files {
+		writeFile(t, at(seed, rel), body)
+	}
+	install := exec.CommandContext(t.Context(), "npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund")
+	install.Dir = seed
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("npm install: %v\n%s", err, out)
+	}
+	files["package-lock.json"] = readFile(t, at(seed, "package-lock.json"))
+	registry.publish("child", "1.1.0", nil)
+	registry.publish("child", "1.3.0", nil)
+	registry.publish("direct", "1.2.0", nil)
+	version, err := exec.CommandContext(t.Context(), "npm", "--version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopsAtWorkspaces := npmOverrideStopsAtWorkspaces(strings.TrimSpace(string(version)))
+
+	for _, tc := range []struct {
+		name, spec, copy, version, root, web string
+	}{
+		{"a transitive copy inside the workspace", "npm:child=1.1.0", "child", "1.1.0", `"child": "1.1.0"`, `"parent": "1.0.0"`},
+		{"a package the workspace declares", "npm:direct=1.2.0", "direct", "1.2.0", `"workspaces"`, `"direct": "~1.2.0"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := committed(t, files, nil)
+			_, applied := planThenApply(t, repo, tc.spec, Options{})
+			if tc.copy == "child" && stopsAtWorkspaces {
+				if applied.Outcome != Refused || len(applied.Refusals) != 1 || !strings.Contains(applied.Refusals[0].Reason, "npm 11.18.0") {
+					t.Fatalf("apply under npm %s = %s %+v", strings.TrimSpace(string(version)), applied.Outcome, applied.Refusals)
+				}
+				return
+			}
+			if applied.Outcome != Changed || !applied.Applied {
+				t.Fatalf("apply = %s %+v", applied.Outcome, applied.Refusals)
+			}
+			if root := readFile(t, at(repo.Path, "package.json")); !strings.Contains(root, tc.root) || (tc.copy == "direct") == strings.Contains(root, "overrides") {
+				t.Errorf("package.json reads %s", root)
+			}
+			if web := readFile(t, at(repo.Path, "web/package.json")); !strings.Contains(web, tc.web) {
+				t.Errorf("web/package.json reads %s", web)
+			}
+			var after npmLockFile
+			if err := json.Unmarshal([]byte(readFile(t, at(repo.Path, "package-lock.json"))), &after); err != nil {
+				t.Fatal(err)
+			}
+			if got := after.Packages["node_modules/"+tc.copy].Version; got != tc.version {
+				t.Errorf("the lock holds %s %s, want %s", tc.copy, got, tc.version)
+			}
+		})
+	}
+}
+
 // npmRegistry serves packuments and tarballs for the packages a test publishes.
 type npmRegistry struct {
 	*httptest.Server

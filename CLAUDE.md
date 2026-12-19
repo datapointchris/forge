@@ -64,7 +64,11 @@ something.
   or several sites name one image, only those on the version's release line move, because npm nests
   a copy per major and two postgres majors are two pins. `npm update` takes no version and lands on
   the newest release in range. Its result stands only where it lands on the version. Otherwise an
-  override writes the version. The gomod die sets two kinds of line, so `pins` refuses to write
+  override writes the version, and `npm update` runs again to apply it, because `npm install`
+  never looks inside a workspace for a copy to re-resolve. In a workspace root, a package a
+  workspace declares is that workspace's direct dependency. npm 11.15 to 11.17 hand a root
+  override into a workspace only for a package that workspace declares, so there the bump
+  refuses and names the npm release. The gomod die sets two kinds of line, so `pins` refuses to write
   either. One is a golang FROM line that `dies.GoModPinnedFromLines` names. The other is go.mod's
   `go` or `toolchain` line, read through `dies.GoModDirectives`.
 - **An image bump finds its sites through `ImageSites`, and `Bumps` answers from the same sites.**

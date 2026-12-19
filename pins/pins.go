@@ -364,6 +364,12 @@ const waitDelay = 5 * time.Second
 // child, and a stopped bump kills the group so nothing outlives the clone. A
 // failure returns the tool's last lines, where it says why.
 func (w *workspace) run(dir string, args ...string) error {
+	_, err := w.output(dir, args...)
+	return err
+}
+
+// output runs one tool as run does, and returns what it wrote to stdout.
+func (w *workspace) output(dir string, args ...string) (string, error) {
 	w.result.Commands = append(w.result.Commands, Command{Dir: dir, Args: args})
 	cmd := exec.CommandContext(w.ctx, args[0], args[1:]...)
 	cmd.Dir = w.path(dir)
@@ -371,18 +377,20 @@ func (w *workspace) run(dir string, args ...string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
-	out, err := cmd.CombinedOutput()
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
 	if err == nil {
-		return nil
+		return stdout.String(), nil
 	}
 	if w.ctx.Err() != nil {
-		return fmt.Errorf("%s stopped: %w", args[0], w.ctx.Err())
+		return "", fmt.Errorf("%s stopped: %w", args[0], w.ctx.Err())
 	}
-	detail := lastLines(string(out), 8)
+	detail := lastLines(stdout.String()+"\n"+stderr.String(), 8)
 	if detail == "" {
 		detail = err.Error()
 	}
-	return fmt.Errorf("%s failed: %s", strings.Join(args, " "), detail)
+	return "", fmt.Errorf("%s failed: %s", strings.Join(args, " "), detail)
 }
 
 // restore puts files in the clone back to HEAD, for a bump that tries a second
