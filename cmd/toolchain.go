@@ -69,6 +69,10 @@ func runToolchainShow(cmd *cobra.Command, _ []string) error {
 	// somebody chose.
 	row(out, "%s\n\n", dim.Sprint(config.VersionsPath()))
 	for _, hook := range manifest.Hooks {
+		if hook.Sha != "" {
+			row(out, "  %s %s %s\n", cyan.Sprintf("%-52s", shortRepo(hook.Repo)), hook.Rev, dim.Sprint(hook.Sha))
+			continue
+		}
 		row(out, "  %s %s\n", cyan.Sprintf("%-52s", shortRepo(hook.Repo)), hook.Rev)
 	}
 	for _, action := range manifest.Actions {

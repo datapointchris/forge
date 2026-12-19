@@ -82,16 +82,19 @@ func TestUnpinnedNamesTheRepoARevBelongsTo(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesAThirdPartyActionItCannotPinToACommit(t *testing.T) {
+func TestLoadRefusesAThirdPartyPinItCannotHoldToACommit(t *testing.T) {
 	commit := strings.Repeat("c", 40)
-	for name, entry := range map[string]string{
-		"a tag alone":        "  - uses: astral-sh/setup-uv\n    version: v7.1.2\n",
-		"a moving major":     "  - uses: astral-sh/setup-uv\n    version: v7\n    sha: " + commit + "\n",
-		"an abbreviated sha": "  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: c0ffee1\n",
-		"an uppercase sha":   "  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: " + strings.ToUpper(commit) + "\n",
+	for name, section := range map[string]string{
+		"an action by tag alone":      "actions:\n  - uses: astral-sh/setup-uv\n    version: v7.1.2\n",
+		"an action on a moving major": "actions:\n  - uses: astral-sh/setup-uv\n    version: v7\n    sha: " + commit + "\n",
+		"an abbreviated action sha":   "actions:\n  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: c0ffee1\n",
+		"an uppercase action sha":     "actions:\n  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: " + strings.ToUpper(commit) + "\n",
+		"a hook by tag alone":         "hooks:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    rev: v0.17.1\n",
+		"a hook on gitlab by tag":     "hooks:\n  - repo: https://gitlab.com/datapointchris/check-json5\n    rev: v1.0.0\n",
+		"an abbreviated hook sha":     "hooks:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    rev: v0.17.1\n    sha: c0ffee1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			fixture := fstest.MapFS{File: {Data: []byte("version: 1\nhosted_runner: ubuntu-99.04\nactions:\n" + entry)}}
+			fixture := fstest.MapFS{File: {Data: []byte("version: 1\nhosted_runner: ubuntu-99.04\n" + section)}}
 			if _, err := Load(fixture); err == nil {
 				t.Error("loaded without complaint")
 			}
@@ -102,7 +105,10 @@ func TestLoadRefusesAThirdPartyActionItCannotPinToACommit(t *testing.T) {
 func TestLoadAcceptsAFirstPartyTagAndAThirdPartyCommit(t *testing.T) {
 	fixture := fstest.MapFS{File: {Data: []byte("version: 1\nhosted_runner: ubuntu-99.04\nactions:\n" +
 		"  - uses: actions/checkout\n    version: v7\n" +
-		"  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: " + strings.Repeat("c", 40) + "\n")}}
+		"  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: " + strings.Repeat("c", 40) + "\n" +
+		"hooks:\n" +
+		"  - repo: https://github.com/datapointchris/refcheck\n    rev: v2.7.4\n" +
+		"  - repo: https://github.com/shellcheck-py/shellcheck-py\n    rev: v0.10.0.1\n    sha: " + strings.Repeat("d", 40) + "\n")}}
 	if _, err := Load(fixture); err != nil {
 		t.Errorf("Load: %v", err)
 	}
@@ -124,20 +130,27 @@ func TestApplyDependencyVersionsPinsADeclaredModuleOnly(t *testing.T) {
 	}
 }
 
-// The manifest overrides whatever rev a block declares — that override is the
-// whole point, so verify it actually rewrites rather than passing through.
-func TestApplyRevsOverridesBlockRev(t *testing.T) {
-	manifest := &Toolchain{Version: 9}
-	manifest.Hooks = append(manifest.Hooks, Hook{Repo: "https://github.com/jdx/jactionlint", Rev: "v9.9.9"})
+// A third-party hook runs at the commit its tag names, with the tag beside it.
+// A line forge froze earlier is read again, so a bump moves both. A
+// first-party hook stays on its tag.
+func TestApplyRevsFreezesAThirdPartyHookAtItsCommit(t *testing.T) {
+	commit := strings.Repeat("e", 40)
+	manifest := &Toolchain{Version: 9, Hooks: []Hook{
+		{Repo: "https://github.com/jdx/jactionlint", Rev: "v9.9.9", Sha: commit},
+		{Repo: "https://github.com/datapointchris/refcheck", Rev: "v2.7.4"},
+	}}
+	block := "  - repo: https://github.com/jdx/jactionlint\n    rev: " + strings.Repeat("0", 40) + "  # frozen: v1.0.0\n    hooks:\n      - id: jactionlint\n" +
+		"  - repo: https://github.com/datapointchris/refcheck\n    rev: v0.2.1\n    hooks:\n      - id: refcheck\n"
 
-	block := "  - repo: https://github.com/jdx/jactionlint\n    rev: v1.0.0\n    hooks:\n      - id: jactionlint\n"
 	got := manifest.ApplyRevs(block)
 
-	if !strings.Contains(got, "rev: v9.9.9") {
-		t.Errorf("manifest rev not applied: %q", got)
+	for _, want := range []string{"    rev: " + commit + "  # frozen: v9.9.9\n", "    rev: v2.7.4\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ApplyRevs does not write %q:\n%s", want, got)
+		}
 	}
-	if strings.Contains(got, "rev: v1.0.0") {
-		t.Errorf("block rev survived the override: %q", got)
+	if strings.Contains(got, "v1.0.0") || strings.Contains(got, "v0.2.1") {
+		t.Errorf("a block rev survived the override:\n%s", got)
 	}
 }
 

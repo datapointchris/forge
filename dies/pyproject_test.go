@@ -306,7 +306,7 @@ func TestPyprojectLocksWithTheUvItsHookPins(t *testing.T) {
 		t.Fatalf("outcomes = %v, want one done", outcomes)
 	}
 
-	if got := strings.TrimSpace(readFile(t, record)); got != "uv@fixture-uv-pre-commit lock" {
+	if got := strings.TrimSpace(readFile(t, record)); got != "uv@0.0.0-fixture-uv-pre-commit lock" {
 		t.Errorf("uvx ran %q, want the hook's uv locking", got)
 	}
 }
