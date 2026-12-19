@@ -288,12 +288,26 @@ func TestAHookPastItsDeadlineIsStoppedWithEverythingItStarted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Second); running(pid); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 			t.Fatalf("the hook's tool, pid %d, outlived the run", pid)
 		}
 	}
+}
+
+// running says whether pid names a process that has not exited. A zombie has
+// exited and waits only to be reaped, which a PID 1 that never reaps leaves it
+// waiting for.
+func running(pid int) bool {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return syscall.Kill(pid, 0) == nil
+	}
+	// The state follows the command name, which ends at the last ')'.
+	line := string(stat)
+	state := strings.Fields(line[strings.LastIndexByte(line, ')')+1:])
+	return len(state) == 0 || state[0] != "Z"
 }
 
 // An interrupted sweep left its clone in the cache, holding links into the
