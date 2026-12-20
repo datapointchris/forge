@@ -181,6 +181,51 @@ type ShellcheckException struct {
 type Component struct {
 	Stack string `json:"stack" yaml:"stack"`
 	Dir   string `json:"dir"   yaml:"dir"`
+	// TerraformCLI names the binary a terraform component's hooks and CI run in
+	// place of terraform. OpenTofu is the one value, because Terraform's validate
+	// refuses OpenTofu's state encryption block. The stack stays terraform,
+	// since the standards and the fleet's audits select a repo by its stack.
+	TerraformCLI string `json:"terraform_cli,omitempty" yaml:"terraform_cli,omitempty"`
+}
+
+// OpenTofu is the TerraformCLI that runs a terraform component on OpenTofu.
+const OpenTofu = "tofu"
+
+// TerraformBinary is the binary a terraform component's checks run. It refuses
+// a TerraformCLI that no setup block installs, and one on another stack.
+func (c Component) TerraformBinary() (string, error) {
+	switch {
+	case c.TerraformCLI == "":
+		return "terraform", nil
+	case c.Stack != "terraform":
+		return "", fmt.Errorf("terraform_cli is declared on a %s component, and only a terraform component runs one", c.Stack)
+	case c.TerraformCLI != OpenTofu:
+		return "", fmt.Errorf("terraform_cli %q names no binary forge installs; it takes %q", c.TerraformCLI, OpenTofu)
+	}
+	return OpenTofu, nil
+}
+
+// TerraformCLIError refuses a component whose TerraformBinary refuses, and two
+// terraform components that run different binaries. pre-commit-terraform's
+// hooks cover the whole repo, so one repo's terraform components share one.
+func TerraformCLIError(components []Component) error {
+	var first *Component
+	for i, component := range components {
+		if _, err := component.TerraformBinary(); err != nil {
+			return err
+		}
+		if component.Stack != "terraform" {
+			continue
+		}
+		if first == nil {
+			first = &components[i]
+			continue
+		}
+		if component.TerraformCLI != first.TerraformCLI {
+			return fmt.Errorf("the terraform components in %q and %q declare different terraform_cli values, and pre-commit-terraform's hooks cover the whole repo with one binary", first.Dir, component.Dir)
+		}
+	}
+	return nil
 }
 
 // Stacks returns the distinct stacks across a repo's components.

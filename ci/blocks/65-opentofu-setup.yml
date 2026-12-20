@@ -1,0 +1,10 @@
+# OpenTofu setup
+      # A terraform component whose terraform_cli is tofu takes this in place of
+      # the Terraform setup. Shared by its terraform job and the hooks job, whose
+      # terraform_fmt and terraform_validate hooks call the tofu on PATH, as
+      # their --tf-path names it.
+      - name: Install OpenTofu
+        uses: opentofu/setup-opentofu@{{pin}}
+        with:
+          tofu_version: "{{pin}}"
+          tofu_wrapper: false

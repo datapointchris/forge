@@ -224,16 +224,20 @@ func dirsByCategory(components []config.Component) map[string][]string {
 // directory as a suffix — pre-commit reports failures by hook, and two hooks
 // called vue-eslint would leave no way to tell which app broke. A root
 // component's hooks keep their ids, which withDirSuffixes accepts as standard.
-func renderForDirs(b block, dirs []string) string {
+//
+// clis maps a terraform component's directory to the binary its hooks run in
+// place of terraform, as terraformCLIs builds it.
+func renderForDirs(b block, dirs []string, clis map[string]string) string {
 	if len(dirs) == 0 {
 		return b.Content
 	}
 
-	var renders []string
+	var renders, renderDirs []string
 	for _, dir := range dirs {
-		render := applyDir(b.Content, dir)
+		render := withTerraformCLI(applyDir(b.Content, dir), clis[dir])
 		if !slices.Contains(renders, render) {
 			renders = append(renders, render)
+			renderDirs = append(renderDirs, dir)
 		}
 	}
 	if len(renders) == 1 {
@@ -242,11 +246,11 @@ func renderForDirs(b block, dirs []string) string {
 
 	var suffixed []string
 	for index, render := range renders {
-		if dirs[index] == "." {
+		if renderDirs[index] == "." {
 			suffixed = append(suffixed, render)
 			continue
 		}
-		suffix := "-" + strings.NewReplacer("/", "-", "_", "-").Replace(dirs[index])
+		suffix := "-" + strings.NewReplacer("/", "-", "_", "-").Replace(renderDirs[index])
 		suffixed = append(suffixed, suffixHookNames(render, suffix))
 	}
 	return strings.Join(suffixed, "\n")
@@ -261,6 +265,59 @@ func applyDir(content, dir string) string {
 		prefix = ""
 	}
 	return strings.NewReplacer("{{dir}}", dir, "{{dirprefix}}", prefix).Replace(content)
+}
+
+// preCommitTerraform is the hook repo whose hooks read --hook-config=--tf-path.
+const preCommitTerraform = "https://github.com/antonbabenko/pre-commit-terraform"
+
+// terraformCLIs maps each terraform component's directory to the binary its
+// hooks run, where that is not terraform. It refuses what
+// config.TerraformCLIError refuses.
+func terraformCLIs(components []config.Component) (map[string]string, error) {
+	if err := config.TerraformCLIError(components); err != nil {
+		return nil, err
+	}
+	clis := make(map[string]string)
+	for _, component := range components {
+		binary, err := component.TerraformBinary()
+		if err != nil {
+			return nil, err
+		}
+		if component.TerraformCLI == "" {
+			continue
+		}
+		dir := component.Dir
+		if dir == "" {
+			dir = "."
+		}
+		clis[dir] = binary
+	}
+	return clis, nil
+}
+
+// withTerraformCLI points every pre-commit-terraform hook in content at cli.
+// Left alone, those hooks run the terraform on PATH ahead of any tofu, and
+// terraform refuses OpenTofu's encryption block. Hooks under any other repo
+// entry, such as tflint, never call either binary and are left as they are.
+func withTerraformCLI(content, cli string) string {
+	if cli == "" {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	out := make([]string, 0, len(lines))
+	inPreCommitTerraform := false
+	for _, line := range lines {
+		out = append(out, line)
+		if m := repoLineRE.FindStringSubmatch(line); m != nil {
+			inPreCommitTerraform = m[1] == preCommitTerraform
+			continue
+		}
+		if inPreCommitTerraform && hookIDRE.MatchString(line) {
+			keys := strings.Repeat(" ", strings.Index(line, "id:"))
+			out = append(out, keys+"args: [--hook-config=--tf-path="+cli+"]")
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func suffixHookNames(content, suffix string) string {
@@ -464,6 +521,10 @@ func Generate(
 	observed Observed,
 ) (string, error) {
 	dirs := dirsByCategory(declared.Components)
+	clis, err := terraformCLIs(declared.Components)
+	if err != nil {
+		return "", err
+	}
 	// The SQL block is gated by a declared dialect rather than by a component:
 	// a repo's .sql files are not a build surface with a directory of their own,
 	// and no probe can tell postgres from sqlite by looking at them.
@@ -517,7 +578,7 @@ func Generate(
 			"{{scripts}}", scriptsPattern,
 			"{{compose_projects}}", composeArgs,
 			"{{compose_project_files}}", composeFiles,
-		).Replace(renderForDirs(b, dirs[categoryMap[b.Name]]))
+		).Replace(renderForDirs(b, dirs[categoryMap[b.Name]], clis))
 		content := manifest.ApplyPreCommitPins(StripHooksFromBlock(rendered, customIDs))
 		content = dropEmptyRepoEntries(content)
 		desc := BlockDescription(content)

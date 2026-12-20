@@ -81,6 +81,9 @@ actions:
   - uses: hashicorp/setup-terraform
     version: v0.0.2
     sha: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  - uses: opentofu/setup-opentofu
+    version: v0.0.3
+    sha: cccccccccccccccccccccccccccccccccccccccc
 
 tools:
   - module: github.com/golangci/golangci-lint/v2/cmd/golangci-lint
@@ -140,6 +143,8 @@ binaries:
     sha256: "7777777777777777777777777777777777777777777777777777777777777777"
   - name: terraform
     version: fixture-terraform
+  - name: tofu
+    version: fixture-tofu
   - name: docker_compose
     version: fixture-docker-compose
     sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

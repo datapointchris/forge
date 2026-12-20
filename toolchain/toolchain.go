@@ -115,11 +115,12 @@ type releaseInput struct{ input, binary string }
 
 // downloadingActions maps an action that downloads its tool when it runs to
 // the input naming that tool's release. A commit fixes the action's code and
-// nothing it downloads: left empty, setup-uv installs the newest uv and
-// setup-terraform the newest terraform.
+// nothing it downloads: left empty, setup-uv installs the newest uv,
+// setup-terraform the newest terraform, and setup-opentofu the newest tofu.
 var downloadingActions = map[string]releaseInput{
 	"astral-sh/setup-uv":        {input: "version", binary: "uv"},
 	"hashicorp/setup-terraform": {input: "terraform_version", binary: "terraform"},
+	"opentofu/setup-opentofu":   {input: "tofu_version", binary: "tofu"},
 }
 
 // Toolchain is the manifest of pinned tool versions shared by every generated
