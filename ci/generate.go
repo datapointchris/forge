@@ -580,7 +580,11 @@ func Generate(
 	lines = append(
 		lines,
 		"",
+		"# actions: write lets a failed job cancel the rest of its run. A workflow",
+		"# that calls this one grants it to the calling job, as GrantValidateCallers",
+		"# writes.",
 		"permissions:",
+		"  actions: write",
 		"  contents: read",
 		"",
 	)
@@ -837,8 +841,28 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if section, ok := customSections["after:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	return lines
+	return append(lines, "", cancelRunOnFailure)
 }
+
+// cancelRunOnFailure is every job's last step. GitHub cancels the other jobs of
+// a run only inside one matrix, so without it a failed job leaves its siblings
+// holding runners until they finish. In a called workflow the run id is the
+// caller's, so a release ends before any job that waits on this one starts.
+// Every release workflow's tagging job waits on validate, so no tag is left
+// without its release. GitHub then concludes the run as canceled. fleet's CI
+// reader counts a canceled run that holds a failed job as failed. Its marker
+// ends the job's after: section, so a regeneration reads that section back
+// without this step.
+const cancelRunOnFailure = `      # generated:cancel-run-on-failure
+      - name: Cancel the rest of this run, since this job failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          curl -fsS -X POST
+          -H "Authorization: Bearer $GH_TOKEN"
+          -H "Accept: application/vnd.github+json"
+          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"`
 
 // HooksJob names the job running the repo's pre-commit hooks, and the block it
 // is built from.

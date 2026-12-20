@@ -306,12 +306,13 @@ func committedPreCommit(t reconcile.Target) string {
 }
 
 // repinnedWorkflows is every workflow forge did not write, each with the
-// declared pins applied.
+// declared pins applied and each job calling the generated workflow granted
+// what it asks for.
 //
 // A version bump has to reach these too, or a release job runs an older action
-// than the validation it gates on. Only the pin lines change: the rest of the
-// file is the repo's own, which is why a hand-written workflow is otherwise
-// never touched.
+// than the validation it gates on. Only the pin lines and a calling job's
+// permissions change. The rest of the file is the repo's own, so a hand-written
+// workflow is otherwise never touched.
 func repinnedWorkflows(root string, manifest *toolchain.Toolchain) []generatedFile {
 	dir := filepath.Dir(ci.WorkflowPath)
 	entries, err := os.ReadDir(filepath.Join(root, dir))
@@ -330,7 +331,7 @@ func repinnedWorkflows(root string, manifest *toolchain.Toolchain) []generatedFi
 			continue
 		}
 		have := string(data)
-		files = append(files, generatedFile{rel: rel, want: manifest.ApplyWorkflowPins(have), have: have, exists: true})
+		files = append(files, generatedFile{rel: rel, want: ci.GrantValidateCallers(manifest.ApplyWorkflowPins(have)), have: have, exists: true})
 	}
 	return files
 }
