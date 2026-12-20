@@ -43,8 +43,24 @@ type ImageSite struct {
 	// Text is the whole line, which holds a templated reference whole where
 	// Name stops at its first space.
 	Text string
+	// Generated is true where the file's header says DO NOT EDIT, as a
+	// generator writes it.
+	Generated bool
 
 	prefix, rest string
+}
+
+// generatedHeaderLines is how many of a file's first lines a generator's DO
+// NOT EDIT marker may sit in. Flux writes it on line 2 of gotk-components.yaml.
+const generatedHeaderLines = 5
+
+func generatedFile(lines []string) bool {
+	for _, line := range lines[:min(len(lines), generatedHeaderLines)] {
+		if strings.Contains(line, "DO NOT EDIT") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s ImageSite) reference() string { return imageRef{s.Name, s.Tag, s.Digest}.reference() }
@@ -73,7 +89,9 @@ func ImageSites(root string, files []string) ([]ImageSite, error) {
 			re = fromRE
 		}
 		stages := map[string]bool{}
-		for i, line := range strings.Split(string(body), "\n") {
+		lines := strings.Split(string(body), "\n")
+		generated := generatedFile(lines)
+		for i, line := range lines {
 			m := re.FindStringSubmatch(line)
 			fromStage := len(m) == 4 && stages[strings.ToLower(m[2])]
 			if stage := stageRE.FindStringSubmatch(line); dockerfile && len(stage) == 2 {
@@ -85,7 +103,7 @@ func ImageSites(root string, files []string) ([]ImageSite, error) {
 			ref := splitImageRef(m[2])
 			sites = append(sites, ImageSite{
 				Path: rel, Line: i + 1, Dockerfile: dockerfile,
-				Name: ref.name, Tag: ref.tag, Digest: ref.digest, Text: line,
+				Name: ref.name, Tag: ref.tag, Digest: ref.digest, Text: line, Generated: generated,
 				prefix: m[1], rest: m[3],
 			})
 		}
@@ -124,6 +142,8 @@ func sitesNaming(sites []ImageSite, name string, owned map[dies.GoModLine]bool) 
 			refusals = append(refusals, Refusal{Path: site.Path, Line: site.Line, Reason: "the gomod die sets this FROM line's Go release from the declaration's languages.go, so its next run reverts the bump or reports it as drift; raise languages.go instead"})
 		case templated(site.Tag):
 			refusals = append(refusals, Refusal{Path: site.Path, Line: site.Line, Reason: fmt.Sprintf("the tag is %s, which whatever fills it decides; write a literal tag here, or bump what fills it", site.Tag)})
+		case site.Generated:
+			refusals = append(refusals, Refusal{Path: site.Path, Line: site.Line, Reason: "the file's header says DO NOT EDIT, so its generator decides this image beside the rest of what it writes, and its next run reverts a bump; move the generator's version instead"})
 		}
 	}
 	return matched, refusals
