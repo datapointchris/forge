@@ -232,11 +232,12 @@ func renderForDirs(b block, dirs []string, clis map[string]string) string {
 		return b.Content
 	}
 
-	var renders []string
+	var renders, renderDirs []string
 	for _, dir := range dirs {
 		render := withTerraformCLI(applyDir(b.Content, dir), clis[dir])
 		if !slices.Contains(renders, render) {
 			renders = append(renders, render)
+			renderDirs = append(renderDirs, dir)
 		}
 	}
 	if len(renders) == 1 {
@@ -245,11 +246,11 @@ func renderForDirs(b block, dirs []string, clis map[string]string) string {
 
 	var suffixed []string
 	for index, render := range renders {
-		if dirs[index] == "." {
+		if renderDirs[index] == "." {
 			suffixed = append(suffixed, render)
 			continue
 		}
-		suffix := "-" + strings.NewReplacer("/", "-", "_", "-").Replace(dirs[index])
+		suffix := "-" + strings.NewReplacer("/", "-", "_", "-").Replace(renderDirs[index])
 		suffixed = append(suffixed, suffixHookNames(render, suffix))
 	}
 	return strings.Join(suffixed, "\n")
@@ -270,9 +271,12 @@ func applyDir(content, dir string) string {
 const preCommitTerraform = "https://github.com/antonbabenko/pre-commit-terraform"
 
 // terraformCLIs maps each terraform component's directory to the binary its
-// hooks run, where that is not terraform. It refuses a component whose
-// terraform_cli no setup block installs.
+// hooks run, where that is not terraform. It refuses what
+// config.TerraformCLIError refuses.
 func terraformCLIs(components []config.Component) (map[string]string, error) {
+	if err := config.TerraformCLIError(components); err != nil {
+		return nil, err
+	}
 	clis := make(map[string]string)
 	for _, component := range components {
 		binary, err := component.TerraformBinary()

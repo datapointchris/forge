@@ -544,6 +544,9 @@ func Generate(
 	pythonFloors map[string]string,
 	runners Runners,
 ) (string, error) {
+	if err := config.TerraformCLIError(components); err != nil {
+		return "", err
+	}
 	checkout, err := loadBlock(blocksFS, "checkout")
 	if err != nil {
 		return "", err

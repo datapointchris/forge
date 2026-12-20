@@ -205,6 +205,29 @@ func (c Component) TerraformBinary() (string, error) {
 	return OpenTofu, nil
 }
 
+// TerraformCLIError refuses a component whose TerraformBinary refuses, and two
+// terraform components that run different binaries. pre-commit-terraform's
+// hooks cover the whole repo, so one repo's terraform components share one.
+func TerraformCLIError(components []Component) error {
+	var first *Component
+	for i, component := range components {
+		if _, err := component.TerraformBinary(); err != nil {
+			return err
+		}
+		if component.Stack != "terraform" {
+			continue
+		}
+		if first == nil {
+			first = &components[i]
+			continue
+		}
+		if component.TerraformCLI != first.TerraformCLI {
+			return fmt.Errorf("the terraform components in %q and %q declare different terraform_cli values, and pre-commit-terraform's hooks cover the whole repo with one binary", first.Dir, component.Dir)
+		}
+	}
+	return nil
+}
+
 // Stacks returns the distinct stacks across a repo's components.
 func (t *Toolchain) Stacks() []string {
 	if t == nil {

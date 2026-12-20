@@ -385,6 +385,9 @@ pre-commit-terraform hook rendered for its directory gains `--hook-config=--tf-p
 `withTerraformCLI` writes. tflint and terraform-docs parse the block, so they stay as they are. The
 stack keeps its name because the standards and the fleet's audits select a repo by it.
 `Component.TerraformBinary` refuses any other value, and the field on another stack.
+`config.TerraformCLIError` also refuses two terraform components that declare different values. The
+pre-commit-terraform hooks select every `.tf` file in the repo, so one repo runs one binary. A
+second render would also suffix hook ids that pre-commit-terraform does not define.
 
 **One more job, `hooks`, runs every hook a standard block put in the repo's config.**
 `ci.HooksToRun` reads them from the committed `.pre-commit-config.yaml`, never from the config the
