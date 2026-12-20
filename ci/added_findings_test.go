@@ -32,44 +32,63 @@ func gateScript(t *testing.T, runner Runner) string {
 		t.Fatalf("the workflow does not parse: %v", err)
 	}
 	for _, step := range parsed.Jobs[AddedFindingsJob].Steps {
-		if step.Env["PUSH_BEFORE"] == "${{ github.event.before }}" &&
-			step.Env["PULL_REQUEST_BASE"] == "${{ github.event.pull_request.base.sha }}" {
+		if step.Env["PUSH_BEFORE"] == "${{ github.event.before }}" {
 			return step.Run
 		}
 	}
-	t.Fatalf("no %s step reads the push's before and the pull request's base:\n%s", AddedFindingsJob, workflow)
+	t.Fatalf("no %s step reads the push's before:\n%s", AddedFindingsJob, workflow)
 	return ""
 }
 
+// origin stands in for the repo on GitHub, holding the commits a test builds.
+type origin struct {
+	t   *testing.T
+	dir string
+}
+
+func newOrigin(t *testing.T) origin {
+	t.Helper()
+	dir := t.TempDir()
+	gitRun(t, dir, "init", "-q", "-b", "main")
+	gitRun(t, dir, "config", "uploadpack.allowAnySHA1InWant", "true")
+	return origin{t: t, dir: dir}
+}
+
+// commit makes files the whole tree of a commit on the current branch.
+func (o origin) commit(files map[string]string) string {
+	o.t.Helper()
+	entries, _ := os.ReadDir(o.dir)
+	for _, entry := range entries {
+		if entry.Name() != ".git" {
+			_ = os.RemoveAll(filepath.Join(o.dir, entry.Name()))
+		}
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(o.dir, name), []byte(body), 0o644); err != nil {
+			o.t.Fatal(err)
+		}
+	}
+	gitRun(o.t, o.dir, "add", "-A")
+	gitRun(o.t, o.dir, "commit", "-q", "--allow-empty", "-m", "tree")
+	return strings.TrimSpace(gitRun(o.t, o.dir, "rev-parse", "HEAD"))
+}
+
+// cloned is origin's HEAD, cloned one commit deep as actions/checkout leaves it.
+func (o origin) cloned() string {
+	o.t.Helper()
+	work := filepath.Join(o.t.TempDir(), "work")
+	gitRun(o.t, "", "clone", "-q", "--depth", "1", "file://"+o.dir, work)
+	return work
+}
+
 // checkedOut is a repo whose origin holds base and then head, cloned one commit
-// deep as actions/checkout leaves it. It returns the clone and base's commit.
+// deep. It returns the clone and base's commit.
 func checkedOut(t *testing.T, base, head map[string]string) (string, string) {
 	t.Helper()
-	origin := t.TempDir()
-	gitRun(t, origin, "init", "-q", "-b", "main")
-	gitRun(t, origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-	commitTree := func(files map[string]string) string {
-		entries, _ := os.ReadDir(origin)
-		for _, entry := range entries {
-			if entry.Name() != ".git" {
-				_ = os.RemoveAll(filepath.Join(origin, entry.Name()))
-			}
-		}
-		for name, body := range files {
-			if err := os.WriteFile(filepath.Join(origin, name), []byte(body), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		gitRun(t, origin, "add", "-A")
-		gitRun(t, origin, "commit", "-q", "--allow-empty", "-m", "tree")
-		return strings.TrimSpace(gitRun(t, origin, "rev-parse", "HEAD"))
-	}
-	from := commitTree(base)
-	commitTree(head)
-
-	work := filepath.Join(t.TempDir(), "work")
-	gitRun(t, "", "clone", "-q", "--depth", "1", "file://"+origin, work)
-	return work, from
+	o := newOrigin(t)
+	from := o.commit(base)
+	o.commit(head)
+	return o.cloned(), from
 }
 
 func gitRun(t *testing.T, dir string, args ...string) string {
@@ -96,7 +115,7 @@ type gateRun struct {
 }
 
 // runGate runs script in work as the runner runs a step, with the stand-in
-// trivy on PATH and env over an event naming no base.
+// trivy on PATH and env over a push naming no base.
 func runGate(t *testing.T, script, work string, env ...string) gateRun {
 	t.Helper()
 	if _, err := exec.LookPath("jq"); err != nil {
@@ -122,8 +141,8 @@ func runGate(t *testing.T, script, work string, env ...string) gateRun {
 		"FAKE_TRIVY_CALLS="+calls,
 		"FAKE_TRIVY_READING="+filepath.Join(stand, "trivy-0.77.0-fs.json"),
 		"FAKE_TRIVY_DB_UNREACHABLE=",
+		"GITHUB_EVENT_NAME=push",
 		"PUSH_BEFORE=",
-		"PULL_REQUEST_BASE=",
 		"TRIVY_DB_KEPT_DIR=",
 	)
 	cmd.Env = append(cmd.Env, env...)
@@ -140,7 +159,7 @@ var (
 
 // jinja2 2.10's CVE stands for one published after the base pinned it: both
 // readings hold it. pyyaml 5.3 and a Dockerfile running as root are what the
-// head adds, on a direct push and on a pull request alike.
+// head adds.
 func TestTheAddedFindingsJobFailsOnlyOnAFindingTheBaseLacks(t *testing.T) {
 	script := gateScript(t, hostedRunner(t))
 
@@ -150,9 +169,6 @@ func TestTheAddedFindingsJobFailsOnlyOnAFindingTheBaseLacks(t *testing.T) {
 		fails bool
 	}{
 		"a direct push adding a pin": {addedPin, func(base string) []string { return []string{"PUSH_BEFORE=" + base} }, true},
-		"a pull request adding a pin": {addedPin, func(base string) []string {
-			return []string{"PULL_REQUEST_BASE=" + base, "PUSH_BEFORE=0000000000000000000000000000000000000000"}
-		}, true},
 		"a push changing nothing a scan reads": {
 			map[string]string{"requirements.txt": "jinja2==2.10\n", "README.md": "two\n"},
 			func(base string) []string { return []string{"PUSH_BEFORE=" + base} }, false,
@@ -179,6 +195,27 @@ func TestTheAddedFindingsJobFailsOnlyOnAFindingTheBaseLacks(t *testing.T) {
 				t.Errorf("the run's summary does not list the added findings:\n%s", run.summary)
 			}
 		})
+	}
+}
+
+// The base branch can move past a pull request's base.sha before its run.
+// GitHub's merge ref then holds the base branch's later Dockerfile, which the
+// gate must not count as the pull request's. The pull request adds pyyaml.
+func TestAPullRequestsGateComparesWithTheBaseItMergedOnto(t *testing.T) {
+	o := newOrigin(t)
+	stale := o.commit(heldPin)
+	gitRun(t, o.dir, "switch", "-q", "-c", "pull")
+	o.commit(map[string]string{"requirements.txt": addedPin["requirements.txt"], "README.md": "one\n"})
+	gitRun(t, o.dir, "switch", "-q", "main")
+	o.commit(map[string]string{"requirements.txt": heldPin["requirements.txt"], "README.md": "one\n", "Dockerfile": addedPin["Dockerfile"]})
+	gitRun(t, o.dir, "merge", "-q", "--no-ff", "-m", "merge", "pull")
+
+	run := runGate(t, gateScript(t, hostedRunner(t)), o.cloned(), "GITHUB_EVENT_NAME=pull_request", "PUSH_BEFORE="+stale)
+	if !run.failed || !strings.Contains(run.output, "::error file=requirements.txt::CVE-2020-14343") {
+		t.Fatalf("the gate did not fail on the pull request's own pin:\n%s", run.output)
+	}
+	if strings.Contains(run.output, "DS-0002") {
+		t.Errorf("the base branch's Dockerfile counted as the pull request's:\n%s", run.output)
 	}
 }
 

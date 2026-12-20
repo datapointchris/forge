@@ -410,7 +410,10 @@ A new ruff rule or linter release matches no source file's type filter. Scoped t
 would grade nothing, and its findings would land on the next author to touch the code. A change to
 `validate.yml` checks every file too. A new hook joins this job only in that change, one apply
 after the config that added it, so no other run would check a whole tree with it. The run
-script names each file that widens the scope. The checkout stays one commit deep and the job
+script names each file that widens the scope. A push's base is its `before`. A pull request's run
+checks out GitHub's merge ref, and its base is that commit's first parent, read from the commit
+object. The pull request's `base.sha` can sit behind that parent, and a diff against it would count
+the base branch's later changes as the pull request's. The checkout stays one commit deep and the job
 fetches only the base commit. pre-commit falls back to a two-dot diff where two commits share no
 history on disk, and refcheck's `--moves` reads the range as one. Where no earlier commit can be
 fetched, as on a repo's first push, the job checks every file and says so in a notice.
@@ -422,8 +425,8 @@ file, its id, and its package or misconfigured resource. Where the head holds a 
 the base, each extra one counts as added. So the job never fails on a finding that the base already
 holds. The job gates every stack that has no advisory check of its own. Trivy reads every lock,
 Dockerfile, Terraform module and manifest in one pass. govulncheck and cargo-audit stay in their
-stack jobs. The base is the hooks job's: the pull request's base, or the push's
-`before`. Trivy and jq install as `binaries` entries checked by `sha256`, never through an action.
+stack jobs. The base is the hooks job's: the merge ref's first parent on a pull request, or the
+push's `before`. Trivy and jq install as `binaries` entries checked by `sha256`, never through an action.
 `aquasecurity/trivy-action` below 0.35.0 was compromised.
 
 **The runner names where Trivy's database comes from, never the workflow.** Trivy reads
