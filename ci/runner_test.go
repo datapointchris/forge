@@ -401,12 +401,13 @@ func TestARunnerSetMovesEveryGeneratedJob(t *testing.T) {
 }
 
 // A repo keeping release sets sends each job's runs on main to the release twin
-// of its own set, and keeps every other run on its own runner.
+// of its own set, its Docker one under the name the repo declares, and keeps
+// every other run on its own runner.
 func TestEachJobTakesItsReleaseSetOnMainAndItsOwnRunnerElsewhere(t *testing.T) {
 	manifest := testManifest(t)
 	runners, err := RunnersFor(true, []string{DockerLabel}, "", "ci-runners-app", manifest)
 	if err == nil {
-		runners, err = runners.WithReleaseSets("app")
+		runners, err = runners.WithReleaseSets("app", "docker-ci-runners-short-release")
 	}
 	if err != nil {
 		t.Fatalf("runners: %v", err)
@@ -418,7 +419,7 @@ func TestEachJobTakesItsReleaseSetOnMainAndItsOwnRunnerElsewhere(t *testing.T) {
 	}
 	daemonFree := `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","ci-runners-app-release"]') || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`
 	want := []string{
-		`${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-app-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`,
+		`${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-short-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`,
 		daemonFree,
 		daemonFree,
 	}
@@ -428,13 +429,13 @@ func TestEachJobTakesItsReleaseSetOnMainAndItsOwnRunnerElsewhere(t *testing.T) {
 	if foreign := ForeignRunners(workflow, runners.Jobs); len(foreign) > 0 {
 		t.Errorf("a generated job read as foreign: %q", foreign)
 	}
-	config := ActionlintConfig(manifest, runners.Jobs, append([]string{"", "ci-runners-app"}, ReleaseSetLabels("app")...)...)
-	for _, label := range []string{"ci-runners-app-release", "docker-ci-runners-app-release"} {
+	config := ActionlintConfig(manifest, runners.Jobs, append([]string{"", "ci-runners-app"}, runners.ReleaseSetLabels()...)...)
+	for _, label := range []string{"ci-runners-app-release", "docker-ci-runners-short-release"} {
 		if !strings.Contains(config, "    - "+label+"\n") {
 			t.Errorf("jactionlint would report %s as a typo:\n%s", label, config)
 		}
 	}
-	if _, err := Everywhere(Hosted(manifest)).WithReleaseSets("app"); err == nil {
+	if _, err := Everywhere(Hosted(manifest)).WithReleaseSets("app", ""); err == nil {
 		t.Error("release sets were accepted on a hosted runner, where the job would queue for a day")
 	}
 }

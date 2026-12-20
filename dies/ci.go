@@ -108,11 +108,13 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 		jobsSet      string
 		hooksSet     string
 		releaseRepo  string
+		dockerSet    string
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
 		jobsSet = t.Repo.Toolchain.RunnerSet
 		hooksSet = t.Repo.Toolchain.HooksRunnerSet
+		dockerSet = t.Repo.Toolchain.DockerReleaseRunnerSet
 		if t.Repo.Toolchain.ReleaseRunnerSets {
 			releaseRepo = t.Repo.Name
 		}
@@ -121,7 +123,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	if err != nil {
 		return nil, err
 	}
-	if runners, err = runners.WithReleaseSets(releaseRepo); err != nil {
+	if runners, err = runners.WithReleaseSets(releaseRepo, dockerSet); err != nil {
 		return nil, err
 	}
 	runner := runners.Jobs
@@ -138,7 +140,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	// Its content depends on the runner, so a repo that stops being private
 	// sees the pool come out of it as a change to this file.
-	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, append([]string{jobsSet, hooksSet}, ci.ReleaseSetLabels(releaseRepo)...)...)
+	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, append([]string{jobsSet, hooksSet}, runners.ReleaseSetLabels()...)...)
 	state := ciState{
 		applicable: true,
 		runner:     runner,

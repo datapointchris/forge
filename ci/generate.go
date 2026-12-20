@@ -148,6 +148,10 @@ type Runners struct {
 	// main, "" where it keeps none. Where set, each generated job asks for its
 	// release set on main and its own runner everywhere else.
 	ReleaseRepo string
+	// DockerReleaseSet names the repo's Docker release set in place of
+	// docker-ci-runners-<repo>-release, "" where that name stands. ARC refuses a
+	// scale set name past 45 characters, which a long repo name reaches.
+	DockerReleaseSet string
 }
 
 // DockerSetPrefix opens the name of a scale set whose runners carry a Docker
@@ -160,42 +164,53 @@ const DockerSetPrefix = "docker-" + DaemonFreeSetPrefix
 const ReleaseSetSuffix = "-release"
 
 // WithReleaseSets sends each generated job's runs on main to repo's -release
-// sets. A hosted image has no such set, so it is refused off the self-hosted
-// pool.
-func (r Runners) WithReleaseSets(repo string) (Runners, error) {
+// sets, its Docker one named dockerSet where that is not "". A hosted image
+// has no such set, so it is refused off the self-hosted pool.
+func (r Runners) WithReleaseSets(repo, dockerSet string) (Runners, error) {
 	if repo == "" {
+		if dockerSet != "" {
+			return Runners{}, fmt.Errorf("a Docker release runner set, %s, is declared on a repo that keeps no release runner sets", dockerSet)
+		}
 		return r, nil
 	}
 	if !r.Jobs.IsSelfHosted() {
 		return Runners{}, fmt.Errorf("release runner sets are declared on %s, a repo not declared private; a hosted image has no scale set", repo)
 	}
 	r.ReleaseRepo = repo
+	r.DockerReleaseSet = dockerSet
 	return r, nil
 }
 
-// ReleaseSetLabels names repo's two release sets, for actionlint.yaml, "" where
-// the repo keeps none.
-func ReleaseSetLabels(repo string) []string {
-	if repo == "" {
+// ReleaseSetLabels names the repo's two release sets, for actionlint.yaml, and
+// none where it keeps no release sets.
+func (r Runners) ReleaseSetLabels() []string {
+	if r.ReleaseRepo == "" {
 		return nil
 	}
-	return []string{DaemonFreeSetPrefix + repo + ReleaseSetSuffix, DockerSetPrefix + repo + ReleaseSetSuffix}
+	return []string{DaemonFreeSetPrefix + r.ReleaseRepo + ReleaseSetSuffix, r.dockerReleaseSet()}
+}
+
+func (r Runners) dockerReleaseSet() string {
+	if r.DockerReleaseSet != "" {
+		return r.DockerReleaseSet
+	}
+	return DockerSetPrefix + r.ReleaseRepo + ReleaseSetSuffix
 }
 
 // releaseSet is the runner own's runs on main take: the release twin of the
-// scale set own names, of the repo's Docker set where own asks for the Docker
-// label, and of its daemon-free set otherwise.
-func releaseSet(own Runner, repo string) Runner {
-	set := DaemonFreeSetPrefix + repo
+// scale set own names, the repo's Docker release set where own asks for the
+// Docker label, and its daemon-free release set otherwise.
+func (r Runners) releaseSet(own Runner) Runner {
+	set := DaemonFreeSetPrefix + r.ReleaseRepo + ReleaseSetSuffix
 	for _, label := range own.labels() {
 		switch {
 		case strings.HasPrefix(label, DaemonFreeSetPrefix):
-			set = label
+			set = label + ReleaseSetSuffix
 		case label == DockerLabel:
-			set = DockerSetPrefix + repo
+			set = r.dockerReleaseSet()
 		}
 	}
-	return Runner("[self-hosted, " + set + ReleaseSetSuffix + "]")
+	return Runner("[self-hosted, " + set + "]")
 }
 
 // labels is the pool runner's labels, and none for a hosted image.
@@ -219,7 +234,7 @@ func (r Runners) runsOn(own Runner) Runner {
 		return own
 	}
 	return Runner(fmt.Sprintf("${{ github.ref == 'refs/heads/main' && fromJSON('%s') || fromJSON('%s') }}",
-		releaseSet(own, r.ReleaseRepo).JSON(), own.JSON()))
+		r.releaseSet(own).JSON(), own.JSON()))
 }
 
 // overridableRE matches the runs-on runsOn writes, capturing the job's own
