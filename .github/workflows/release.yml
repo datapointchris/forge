@@ -21,6 +21,9 @@ jobs:
   # on main, tested or not.
   validate:
     uses: ./.github/workflows/validate.yml
+    permissions:
+      actions: write
+      contents: read
 
   release:
     needs: [validate]
