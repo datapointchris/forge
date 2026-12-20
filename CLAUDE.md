@@ -375,6 +375,17 @@ line. So the hooks job exports `auto` before running anything. Only a job's firs
 the module cache, keyed on every module's go.sum, and only on a hosted runner. A second restore
 untars over the files the first wrote and fails on each, as `applyGoCache` says.
 
+**A terraform component declaring `"terraform_cli": "tofu"` runs on OpenTofu, and its stack stays
+`terraform`.** Terraform's validate refuses OpenTofu's state encryption block. So that component
+takes `65-opentofu-setup.yml` in place of the terraform setup, in its job and the hooks job.
+`withTerraformBinary` rewrites each step of the terraform block that runs `terraform` to run `tofu`.
+The block keeps the word `terraform`, because check-yaml refuses a value that opens on a
+placeholder, and quoting one would change every Terraform repo's workflow. Each
+pre-commit-terraform hook rendered for its directory gains `--hook-config=--tf-path=tofu`, which
+`withTerraformCLI` writes. tflint and terraform-docs parse the block, so they stay as they are. The
+stack keeps its name because the standards and the fleet's audits select a repo by it.
+`Component.TerraformBinary` refuses any other value, and the field on another stack.
+
 **One more job, `hooks`, runs every hook a standard block put in the repo's config.**
 `ci.HooksToRun` reads them from the committed `.pre-commit-config.yaml`, never from the config the
 precommit die would write. CI runs the committed file, and the two differ wherever that die is
@@ -528,12 +539,12 @@ is a hand-updated hash on a first-party tool for no gain. Load refuses a third-p
 full commit, and a commit beside a tag naming no single release, such as `v7`. A release comment
 already on the line is replaced, and any other note after the ref is kept whole.
 
-**A commit pins an action's code and nothing it downloads.** setup-uv installs the newest uv, and
-setup-terraform the newest terraform, unless an input names one. `downloadingActions` maps each to
-that input and to the binary its release resolves as, and `ApplyActionReleaseInputs` fills it on
-every step naming the action, in a generated workflow or a hand-written one. uv takes the uv-lock
-hook's rev. terraform is a `binaries` entry, so a declaration without one refuses every Terraform
-repo. A hand-written step without the input gains it, with a `with:` block where it had none. Left
+**A commit pins an action's code and nothing it downloads.** setup-uv installs the newest uv,
+setup-terraform the newest terraform, and setup-opentofu the newest tofu, unless an input names one.
+`downloadingActions` maps each to that input and to the binary its release resolves as, and
+`ApplyActionReleaseInputs` fills it on every step naming the action, in a generated workflow or a
+hand-written one. uv takes the uv-lock hook's rev. terraform and tofu are `binaries` entries, so a
+declaration without one refuses every repo whose setup installs it. A hand-written step without the input gains it, with a `with:` block where it had none. Left
 out, the release job builds with a newer tool than the validation it gates on ran. A `with:` written
 as a flow mapping is left alone, because a second `with:` key would make the step invalid.
 

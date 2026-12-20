@@ -426,6 +426,38 @@ func TestEveryJobInstallsTheDeclaredUvAndTerraform(t *testing.T) {
 	}
 }
 
+// Terraform's validate refuses OpenTofu's encryption block, so a component
+// declaring terraform_cli as tofu runs its hooks, init and test on tofu, which
+// both jobs install. tflint and terraform-docs parse the block and stay put.
+func TestATofuComponentRunsItsHooksAndTestsOnOpenTofu(t *testing.T) {
+	components := []config.Component{{Stack: "terraform", Dir: "terraform/router", TerraformCLI: config.OpenTofu}}
+
+	hooks := owedConfig(t, components)
+	wantHooks := "    hooks:\n" +
+		"      - id: terraform_validate\n" +
+		"        args: [--hook-config=--tf-path=tofu]\n" +
+		"      - id: terraform_fmt\n" +
+		"        args: [--hook-config=--tf-path=tofu]\n"
+	if !strings.Contains(hooks, wantHooks) || strings.Count(hooks, "--tf-path") != 2 {
+		t.Errorf("want --tf-path=tofu on the two pre-commit-terraform hooks alone:\n%s", hooks)
+	}
+
+	workflow := generateFor(t, components)
+	wantSetup := "      - name: Install OpenTofu\n" +
+		"        uses: opentofu/setup-opentofu@" + strings.Repeat("c", 40) + " # v0.0.3\n" +
+		"        with:\n" +
+		"          tofu_version: \"fixture-tofu\"\n" +
+		"          tofu_wrapper: false\n"
+	for _, job := range []string{"terraform-terraform-router", HooksJob} {
+		if steps := jobSteps(workflow, job); !strings.Contains(steps, wantSetup) || strings.Contains(steps, "setup-terraform") {
+			t.Errorf("the %s job does not install the declared OpenTofu in place of Terraform:\n%s", job, steps)
+		}
+	}
+	if steps := jobSteps(workflow, "terraform-terraform-router"); !strings.Contains(steps, "run: tofu init -backend=false\n") || !strings.Contains(steps, "run: tofu test\n") {
+		t.Errorf("the terraform job does not init and test with tofu:\n%s", steps)
+	}
+}
+
 // A block's pin the versions file cannot fill would reach the runner as a
 // literal `{{pin}}` and fail at dispatch, so generation refuses it instead.
 func TestGenerateRefusesAPinTheManifestCannotFill(t *testing.T) {

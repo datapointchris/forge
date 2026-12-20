@@ -607,7 +607,11 @@ func Generate(
 		// By the category that lints the stack, as its pre-commit hooks are: a
 		// node component carries the vue block's hooks, and needs node for them.
 		category := precommit.StackToCategory(component.Stack)
-		setup, err := loadBlock(blocksFS, category+SetupSuffix)
+		terraformBinary, err := component.TerraformBinary()
+		if err != nil {
+			return "", err
+		}
+		setup, err := loadBlock(blocksFS, setupBlockFor(category, terraformBinary))
 		if err != nil {
 			return "", err
 		}
@@ -615,6 +619,7 @@ func Generate(
 		if err != nil {
 			return "", err
 		}
+		checks = withTerraformBinary(checks, terraformBinary)
 		// Rendered for its directory here, because the hooks job carries one
 		// for every component and has no directory of its own. Two components
 		// rendering the same setup need it once.
@@ -871,6 +876,34 @@ const HooksJob = "hooks"
 // SetupSuffix names a stack's setup block after its category: go-setup is the
 // go stack's.
 const SetupSuffix = "-setup"
+
+// openTofuSetup names the block that installs OpenTofu, which a terraform
+// component declaring terraform_cli as tofu takes in place of terraform-setup.
+const openTofuSetup = "opentofu" + SetupSuffix
+
+// terraformCommandRE matches a step's name or run line that opens on the
+// terraform binary.
+var terraformCommandRE = regexp.MustCompile(`(?m)^(\s+(?:- )?(?:name|run): )terraform\b`)
+
+// withTerraformBinary runs each terraform command a block's steps name on the
+// binary the component's TerraformBinary names. The block spells the command
+// terraform: a placeholder opening a value is invalid YAML to check-yaml, and
+// quoting it would change every Terraform repo's workflow.
+func withTerraformBinary(content, binary string) string {
+	if binary == "terraform" {
+		return content
+	}
+	return terraformCommandRE.ReplaceAllString(content, "${1}"+binary)
+}
+
+// setupBlockFor names the block that puts on PATH what a component's checks
+// and hooks call: its category's setup, or OpenTofu's where it runs tofu.
+func setupBlockFor(category, terraformBinary string) string {
+	if terraformBinary == config.OpenTofu {
+		return openTofuSetup
+	}
+	return category + SetupSuffix
+}
 
 // AddedFindingsJob names the job failing a change on a high or critical
 // finding its base lacks, and the block it is built from. Every generated
