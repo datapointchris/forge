@@ -144,39 +144,87 @@ func RunnerFor(private bool, labels []string, manifest *toolchain.Toolchain) (Ru
 type Runners struct {
 	Jobs  Runner
 	Hooks Runner
-	// Release is the runner a release workflow keeps for itself, "" where the
-	// repo keeps none. Where set, every generated job takes a runs-on input,
-	// so a release calling this workflow runs it there.
-	Release Runner
+	// ReleaseRepo names the repo whose -release scale sets take its runs on
+	// main, "" where it keeps none. Where set, each generated job asks for its
+	// release set on main and its own runner everywhere else.
+	ReleaseRepo string
 }
 
-// WithRelease adds the runner a release workflow keeps for itself, named by its
-// one custom label. A hosted image carries no custom label, so the label is
-// refused off the self-hosted pool.
-func (r Runners) WithRelease(label string) (Runners, error) {
-	if label == "" {
+// DockerSetPrefix opens the name of a scale set whose runners carry a Docker
+// daemon.
+const DockerSetPrefix = "docker-" + DaemonFreeSetPrefix
+
+// ReleaseSetSuffix closes the name of a scale set that takes only runs on main.
+// It carries self-hosted and its own name, and no RunnerLabel, so no pull
+// request's job matches it.
+const ReleaseSetSuffix = "-release"
+
+// WithReleaseSets sends each generated job's runs on main to repo's -release
+// sets. A hosted image has no such set, so it is refused off the self-hosted
+// pool.
+func (r Runners) WithReleaseSets(repo string) (Runners, error) {
+	if repo == "" {
 		return r, nil
 	}
 	if !r.Jobs.IsSelfHosted() {
-		return Runners{}, fmt.Errorf("release runner label %q is declared on a repo not declared private; a hosted image carries no custom label", label)
+		return Runners{}, fmt.Errorf("release runner sets are declared on %s, a repo not declared private; a hosted image has no scale set", repo)
 	}
-	r.Release = Runner("[self-hosted, " + label + "]")
+	r.ReleaseRepo = repo
 	return r, nil
 }
 
+// ReleaseSetLabels names repo's two release sets, for actionlint.yaml, "" where
+// the repo keeps none.
+func ReleaseSetLabels(repo string) []string {
+	if repo == "" {
+		return nil
+	}
+	return []string{DaemonFreeSetPrefix + repo + ReleaseSetSuffix, DockerSetPrefix + repo + ReleaseSetSuffix}
+}
+
+// releaseSet is the runner own's runs on main take: the release twin of the
+// scale set own names, of the repo's Docker set where own asks for the Docker
+// label, and of its daemon-free set otherwise.
+func releaseSet(own Runner, repo string) Runner {
+	set := DaemonFreeSetPrefix + repo
+	for _, label := range own.labels() {
+		switch {
+		case strings.HasPrefix(label, DaemonFreeSetPrefix):
+			set = label
+		case label == DockerLabel:
+			set = DockerSetPrefix + repo
+		}
+	}
+	return Runner("[self-hosted, " + set + ReleaseSetSuffix + "]")
+}
+
+// labels is the pool runner's labels, and none for a hosted image.
+func (r Runner) labels() []string {
+	inner, ok := strings.CutPrefix(string(r), "[")
+	if !ok {
+		return nil
+	}
+	labels := strings.Split(strings.TrimSuffix(inner, "]"), ",")
+	for i := range labels {
+		labels[i] = strings.TrimSpace(labels[i])
+	}
+	return labels
+}
+
 // runsOn is what a generated job's runs-on says: its own runner, or, where the
-// repo keeps a release runner, whatever runner a caller passes, falling back to
-// its own.
+// repo keeps release sets, its release set on main and its own runner
+// everywhere else.
 func (r Runners) runsOn(own Runner) Runner {
-	if r.Release == "" {
+	if r.ReleaseRepo == "" {
 		return own
 	}
-	return Runner(fmt.Sprintf("${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('%s') }}", own.JSON()))
+	return Runner(fmt.Sprintf("${{ github.ref == 'refs/heads/main' && fromJSON('%s') || fromJSON('%s') }}",
+		releaseSet(own, r.ReleaseRepo).JSON(), own.JSON()))
 }
 
 // overridableRE matches the runs-on runsOn writes, capturing the job's own
 // runner as JSON.
-var overridableRE = regexp.MustCompile(`^\$\{\{ inputs\.runs-on && fromJSON\(inputs\.runs-on\) \|\| fromJSON\('(.+)'\) \}\}$`)
+var overridableRE = regexp.MustCompile(`^\$\{\{ github\.ref == 'refs/heads/main' && fromJSON\('[^']+'\) \|\| fromJSON\('(.+)'\) \}\}$`)
 
 // ownRunner is the runner a runs-on falls back to when it is the one runsOn
 // writes, and false for any other value.
@@ -514,16 +562,6 @@ func Generate(
 	}
 
 	lines = append(lines, "  pull_request:", "  workflow_call:")
-	if runners.Release != "" {
-		lines = append(lines,
-			"    inputs:",
-			"      # The runner every job takes, as JSON. The release passes the one it",
-			"      # keeps for itself. Unset, as on a pull request, each job takes its own.",
-			"      runs-on:",
-			"        type: string",
-			`        default: ""`,
-		)
-	}
 	lines = append(
 		lines,
 		"",

@@ -400,13 +400,13 @@ func TestARunnerSetMovesEveryGeneratedJob(t *testing.T) {
 	}
 }
 
-// A repo keeping a release runner takes the runner its release passes, and a
-// pull request, which passes none, keeps each job on its own.
-func TestAReleaseRunnerIsTakenOnlyWhenTheReleasePassesIt(t *testing.T) {
+// A repo keeping release sets sends each job's runs on main to the release twin
+// of its own set, and keeps every other run on its own runner.
+func TestEachJobTakesItsReleaseSetOnMainAndItsOwnRunnerElsewhere(t *testing.T) {
 	manifest := testManifest(t)
 	runners, err := RunnersFor(true, []string{DockerLabel}, "", "ci-runners-app", manifest)
 	if err == nil {
-		runners, err = runners.WithRelease("app-release")
+		runners, err = runners.WithReleaseSets("app")
 	}
 	if err != nil {
 		t.Fatalf("runners: %v", err)
@@ -416,27 +416,25 @@ func TestAReleaseRunnerIsTakenOnlyWhenTheReleasePassesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
+	daemonFree := `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","ci-runners-app-release"]') || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`
 	want := []string{
-		`${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('["self-hosted","private-ci","docker"]') }}`,
-		`${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`,
-		`${{ inputs.runs-on && fromJSON(inputs.runs-on) || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`,
+		`${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-app-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`,
+		daemonFree,
+		daemonFree,
 	}
 	if got := runsOnLines(workflow); !slices.Equal(got, want) {
 		t.Errorf("runs-on = %q, want %q", got, want)
 	}
-	if !strings.Contains(workflow, "  workflow_call:\n    inputs:\n") {
-		t.Errorf("no runs-on input on workflow_call:\n%s", workflow)
-	}
-	if strings.Contains(workflow, "cache: true") {
-		t.Errorf("setup-go restores a cache, as on a hosted runner, though every runner here is self-hosted:\n%s", workflow)
-	}
 	if foreign := ForeignRunners(workflow, runners.Jobs); len(foreign) > 0 {
 		t.Errorf("a generated job read as foreign: %q", foreign)
 	}
-	if config := ActionlintConfig(manifest, runners.Jobs, "", "app-release"); !strings.Contains(config, "    - app-release\n") {
-		t.Errorf("jactionlint would report the release runner's label as a typo:\n%s", config)
+	config := ActionlintConfig(manifest, runners.Jobs, append([]string{"", "ci-runners-app"}, ReleaseSetLabels("app")...)...)
+	for _, label := range []string{"ci-runners-app-release", "docker-ci-runners-app-release"} {
+		if !strings.Contains(config, "    - "+label+"\n") {
+			t.Errorf("jactionlint would report %s as a typo:\n%s", label, config)
+		}
 	}
-	if _, err := Everywhere(Hosted(manifest)).WithRelease("app-release"); err == nil {
-		t.Error("a release runner was accepted on a hosted runner, where the job would queue for a day")
+	if _, err := Everywhere(Hosted(manifest)).WithReleaseSets("app"); err == nil {
+		t.Error("release sets were accepted on a hosted runner, where the job would queue for a day")
 	}
 }

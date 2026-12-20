@@ -130,12 +130,11 @@ type Toolchain struct {
 	// a Docker daemon and the hooks job does not. A repo with both kinds of set
 	// otherwise spends its Docker slots on a job that starts no container.
 	HooksRunnerSet string `json:"hooks_runner_set,omitempty" yaml:"hooks_runner_set,omitempty"`
-	// ReleaseRunnerLabel names a self-hosted runner the repo's release workflow
-	// keeps for itself, such as "app-release", so a release never waits
-	// behind pull request CI. The generated workflow takes a runs-on input the
-	// release passes it, and actionlint.yaml declares the label. Declared on a
-	// private repo only.
-	ReleaseRunnerLabel string `json:"release_runner_label,omitempty" yaml:"release_runner_label,omitempty"`
+	// ReleaseRunnerSets says each of the repo's scale sets has a -release twin
+	// that takes only runs on main, so a release never waits behind pull
+	// request CI. Each generated job then asks for its twin on main, and
+	// actionlint.yaml declares the twins. Declared on a private repo only.
+	ReleaseRunnerSets bool `json:"release_runner_sets,omitempty" yaml:"release_runner_sets,omitempty"`
 	// OpenBaoLogin says a job in this repo logs in to OpenBao, so the
 	// openbao-login die writes release/with-openbao-login into it. Nothing in a
 	// workflow reliably says so: the login may sit in a script it calls.
