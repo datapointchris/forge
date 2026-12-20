@@ -135,6 +135,11 @@ type Toolchain struct {
 	// request CI. Each generated job then asks for its twin on main, and
 	// actionlint.yaml declares the twins. Declared on a private repo only.
 	ReleaseRunnerSets bool `json:"release_runner_sets,omitempty" yaml:"release_runner_sets,omitempty"`
+	// DockerReleaseRunnerSet names the repo's Docker release set in place of
+	// docker-ci-runners-<repo>-release, such as "docker-ci-runners-fdw-release".
+	// ARC refuses a scale set name past 45 characters, which that name passes
+	// for a long repo name. Declared beside ReleaseRunnerSets only.
+	DockerReleaseRunnerSet string `json:"docker_release_runner_set,omitempty" yaml:"docker_release_runner_set,omitempty"`
 	// OpenBaoLogin says a job in this repo logs in to OpenBao, so the
 	// openbao-login die writes release/with-openbao-login into it. Nothing in a
 	// workflow reliably says so: the login may sit in a script it calls.
