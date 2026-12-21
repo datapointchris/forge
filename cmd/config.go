@@ -126,23 +126,13 @@ func runConfig(cmd *cobra.Command, _ []string) error {
 }
 
 // resolveReposPath answers where the registry comes from, in the order
-// LoadRepos resolves it. The layer is the whole point of this command: a
-// registry read from somewhere unexpected is indistinguishable from an empty
-// one until something says which file was opened.
+// LoadRepos resolves it. The --config flag beats every layer config resolves,
+// and is this command's to apply.
 func resolveReposPath() (string, string) {
 	if cfgPath != "" {
 		return cfgPath, "--config flag"
 	}
-	if os.Getenv("FORGE_REPOS_REGISTRY") != "" {
-		return config.ReposPath(), "$FORGE_REPOS_REGISTRY"
-	}
-	if cfg, err := config.LoadConfig(config.DefaultConfigPath()); err == nil && cfg.ReposRegistry != "" {
-		return config.ReposPath(), "repos_registry in " + config.DefaultConfigPath()
-	}
-	if os.Getenv("XDG_DATA_HOME") != "" {
-		return config.DefaultReposPath(), "$XDG_DATA_HOME"
-	}
-	return config.DefaultReposPath(), "default"
+	return config.ReposPathWithLayer()
 }
 
 // resolveVersionsPath answers the same question for the version declaration,
@@ -150,13 +140,11 @@ func resolveReposPath() (string, string) {
 // machine forge refuses to generate for, so this screen has to say so — it is
 // where the error about it points, and a reader arrives here already stuck.
 func resolveVersionsPath() (string, string) {
-	if os.Getenv("FORGE_VERSIONS_FILE") != "" {
-		return config.VersionsPath(), "$FORGE_VERSIONS_FILE"
+	path, layer := config.VersionsPathWithLayer()
+	if path == "" {
+		return "", "not declared — set `versions_file` in forge's config"
 	}
-	if cfg, err := config.LoadConfig(config.DefaultConfigPath()); err == nil && cfg.VersionsFile != "" {
-		return config.VersionsPath(), "versions_file in " + config.DefaultConfigPath()
-	}
-	return "", "not declared — set `versions_file` in forge's config"
+	return path, layer
 }
 
 func resolveConfigPath() (string, string) {

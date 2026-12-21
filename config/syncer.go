@@ -346,40 +346,58 @@ func LoadRepos() (*SyncerConfig, error) {
 // report a file that is there as missing, which is the one question that
 // command exists to answer.
 func ReposPath() string {
-	declared := os.Getenv("FORGE_REPOS_REGISTRY")
-	if declared == "" {
-		cfg, err := LoadConfig(DefaultConfigPath())
-		if err == nil {
-			declared = cfg.ReposRegistry
-		}
+	path, _ := ReposPathWithLayer()
+	return path
+}
+
+// ReposPathWithLayer is ReposPath together with the layer that answered:
+// "$FORGE_REPOS_REGISTRY", "repos_registry in <config>", "$XDG_DATA_HOME" or
+// "default". `forge config` prints the pair, because a registry read from
+// somewhere unexpected looks like an empty one until something names the layer.
+func ReposPathWithLayer() (path, layer string) {
+	declared, layer := declaredPath("FORGE_REPOS_REGISTRY", "repos_registry",
+		func(cfg *Config) string { return cfg.ReposRegistry })
+	if declared != "" {
+		return declared, layer
 	}
-	if declared == "" {
-		return DefaultReposPath()
+	if os.Getenv("XDG_DATA_HOME") != "" {
+		return DefaultReposPath(), "$XDG_DATA_HOME"
 	}
-	expanded, err := ExpandTilde(declared)
-	if err != nil {
-		return declared
-	}
-	return expanded
+	return DefaultReposPath(), "default"
 }
 
 // VersionsPath is where this machine keeps the version declaration:
 // $FORGE_VERSIONS_FILE, then versions_file in forge's config, then "" when
 // neither names one. forge ships no pins, so callers refuse the empty answer.
 func VersionsPath() string {
-	declared := os.Getenv("FORGE_VERSIONS_FILE")
+	path, _ := VersionsPathWithLayer()
+	return path
+}
+
+// VersionsPathWithLayer is VersionsPath together with the layer that answered:
+// "$FORGE_VERSIONS_FILE" or "versions_file in <config>", and "" for both where
+// neither names a file.
+func VersionsPathWithLayer() (path, layer string) {
+	return declaredPath("FORGE_VERSIONS_FILE", "versions_file",
+		func(cfg *Config) string { return cfg.VersionsFile })
+}
+
+// declaredPath reads a path the machine declares: the variable first, then the
+// key in forge's config. A config that cannot be read declares nothing. The
+// path comes back expanded, and "" with no layer where neither declares one.
+func declaredPath(variable, key string, fromConfig func(*Config) string) (path, layer string) {
+	declared, layer := os.Getenv(variable), "$"+variable
 	if declared == "" {
-		cfg, err := LoadConfig(DefaultConfigPath())
-		if err == nil {
-			declared = cfg.VersionsFile
+		if cfg, err := LoadConfig(DefaultConfigPath()); err == nil {
+			declared, layer = fromConfig(cfg), key+" in "+DefaultConfigPath()
 		}
 	}
 	if declared == "" {
-		return ""
+		return "", ""
 	}
 	expanded, err := ExpandTilde(declared)
 	if err != nil {
-		return declared
+		return declared, layer
 	}
-	return expanded
+	return expanded, layer
 }
