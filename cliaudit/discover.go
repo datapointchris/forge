@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/datapointchris/forge/config"
+	"github.com/datapointchris/forge/runner"
 )
 
 // Candidate is a repo that ships a CLI, resolved to the binary on PATH.
@@ -35,7 +36,9 @@ var (
 	goBinaryRe  = regexp.MustCompile(`(?m)^\s*(?:binary|project_name):\s*["']?([\w.-]+)["']?`)
 )
 
-// Discover resolves active repos to installed binaries.
+// Discover resolves the repos an implicit sweep selects to installed binaries:
+// the active ones the registry owns, as runner.SelectRepos picks them with no
+// names.
 //
 // Binary names are what each repo declares: the registry's binary, then a
 // pyproject.toml [project.scripts] key or a goreleaser binary: in its
@@ -43,10 +46,7 @@ var (
 // declares binary on every entry that has one. Its own name is never tried:
 // the claude config repo would read Claude Code's binary.
 func Discover(repos []config.Repo) (found []Candidate, unresolved []Unresolved) {
-	for _, r := range repos {
-		if r.Reference || r.Status != "active" {
-			continue
-		}
+	for _, r := range runner.SelectRepos(repos, nil) {
 		names := candidateNames(r)
 		var hit bool
 		for _, n := range names {
