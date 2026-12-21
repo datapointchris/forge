@@ -27,11 +27,17 @@
       #
       # The directory is named on the step because the hooks job has no
       # working-directory of its own, and installs for every component.
+      #
+      # A dependency runs its install scripts only where allowScripts in the
+      # package.json that owns the lock approves it. The strict flag fails the
+      # install on a dependency with scripts that the field does not name, so
+      # a new one is approved or denied before it runs. The package's own
+      # lifecycle is not a dependency's, so Nuxt's postinstall still runs.
       - name: npm ci in {{dir}}
         working-directory: "{{dir}}"
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --strict-allow-scripts
           else
-            cd "$GITHUB_WORKSPACE" && npm ci
+            cd "$GITHUB_WORKSPACE" && npm ci --strict-allow-scripts
           fi
