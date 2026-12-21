@@ -1001,10 +1001,7 @@ func blockTitle(content string) string {
 // JobName is the workflow job id for a component: the stack, plus the directory
 // when the repo holds more than one component of that stack.
 func JobName(component config.Component) string {
-	if component.Dir == "" || component.Dir == "." {
-		return component.Stack
-	}
-	return component.Stack + "-" + strings.NewReplacer("/", "-", "_", "-").Replace(component.Dir)
+	return component.Stack + precommit.DirSuffix(component.Dir)
 }
 
 // loadBlock returns the block whose name matches, or "" when none does.

@@ -246,14 +246,24 @@ func renderForDirs(b block, dirs []string, clis map[string]string) string {
 
 	var suffixed []string
 	for index, render := range renders {
-		if renderDirs[index] == "." {
+		suffix := DirSuffix(renderDirs[index])
+		if suffix == "" {
 			suffixed = append(suffixed, render)
 			continue
 		}
-		suffix := "-" + strings.NewReplacer("/", "-", "_", "-").Replace(renderDirs[index])
 		suffixed = append(suffixed, suffixHookNames(render, suffix))
 	}
 	return strings.Join(suffixed, "\n")
+}
+
+// DirSuffix is what a component's directory adds to a name derived from its
+// stack: a hook id here, and a CI job id in ci.JobName. A root component adds
+// nothing. Below the root it is "-" and the directory, with / and _ as -.
+func DirSuffix(dir string) string {
+	if dir == "" || dir == "." {
+		return ""
+	}
+	return "-" + strings.NewReplacer("/", "-", "_", "-").Replace(dir)
 }
 
 // applyDir resolves {{dir}} for a `cd` target and {{dirprefix}} for a path
@@ -760,12 +770,11 @@ func withDirSuffixes(standard map[string]bool, declared *config.Toolchain) map[s
 	for id := range standard {
 		widened[id] = true
 	}
-	replacer := strings.NewReplacer("/", "-", "_", "-")
 	for _, component := range declared.Components {
-		if component.Dir == "" || component.Dir == "." {
+		suffix := DirSuffix(component.Dir)
+		if suffix == "" {
 			continue
 		}
-		suffix := "-" + replacer.Replace(component.Dir)
 		for id := range standard {
 			widened[id+suffix] = true
 		}
