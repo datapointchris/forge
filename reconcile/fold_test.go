@@ -74,6 +74,17 @@ func TestPlanAndCheckKeepDifferentChanges(t *testing.T) {
 	}
 }
 
+func TestConvergedRowUsesTheObservationSummary(t *testing.T) {
+	result := Fold("forge", "gitignore", []Change{{Verdict: Matched, Repair: NoRepair}}, "gitignore current (12 entries)", LensPlan)
+
+	if result.Status != Converged {
+		t.Fatalf("status = %q, want converged", result.Status)
+	}
+	if result.Detail != "gitignore current (12 entries)" {
+		t.Errorf("detail = %q, want the observation's own sentence", result.Detail)
+	}
+}
+
 // The die's summary describes a repo with nothing to change, so a row holding
 // a change, under either lens, must never print it.
 func TestARowNamesWhatItHoldsRatherThanTheSummary(t *testing.T) {
