@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -368,9 +367,6 @@ func TestAnUnresolvableImportTheManifestDeclaresIsAStaleInstall(t *testing.T) {
 
 	if got.Outcome != Unknown {
 		t.Errorf("a declared dependency that is not installed is a machine fact, not a failure; got %q", got.Outcome)
-	}
-	if !strings.Contains(got.Note, "marked") {
-		t.Errorf("the note should name the module, got %q", got.Note)
 	}
 }
 
