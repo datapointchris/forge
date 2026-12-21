@@ -92,14 +92,8 @@ func resolveGitHubRepo(ctx context.Context, dir string) (ghRepo, error) {
 // a combined capture would fold a 404 body into the value being parsed — the
 // bug that made a repo with no branch protection look like it had some.
 func runIn(ctx context.Context, dir, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
+	if err := runProcess(ctx, dir, nil, &stdout, &stderr, name, args...); err != nil {
 		return "", fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
@@ -166,13 +160,8 @@ func observeGitHub(ctx context.Context, t reconcile.Target, item string) (ghRepo
 // pipeTo runs a command with a body on stdin, for the API calls that take a
 // JSON document rather than fields.
 func pipeTo(ctx context.Context, dir, body, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(body)
-
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := runProcess(ctx, dir, strings.NewReader(body), nil, &stderr, name, args...); err != nil {
 		return fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
 	}
 	return nil

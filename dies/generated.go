@@ -1,6 +1,7 @@
 package dies
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -230,13 +231,12 @@ func runValidator(ctx context.Context, dir, tool string, args ...string) string 
 	if _, err := exec.LookPath(tool); err != nil {
 		return ""
 	}
-	cmd := exec.CommandContext(ctx, tool, args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	var out bytes.Buffer
+	err := runProcess(ctx, dir, nil, &out, &out, tool, args...)
 	if err == nil {
 		return ""
 	}
-	if line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); line != "" {
+	if line, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\n"); line != "" {
 		return line
 	}
 	return err.Error()

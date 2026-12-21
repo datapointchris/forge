@@ -151,6 +151,20 @@ plan. `plan` and `check` still show ci against the config on disk.
 
 **The property test is the point.** `dies/property_test.go` runs `Observe` + `Diff` for every registered die against a fixture sandbox and fails if anything changed. A new die is safe by default rather than safe by declaration.
 
+**Every process a die starts goes through `runProcess` in `dies/command.go`.** The dies reach git,
+`gh`, uv, pre-commit and jactionlint, and a timeout or an environment change for those belongs in one
+place. Callers use one of its three shapes. `runIn` returns stdout and puts stderr in the error,
+because `gh` prints API errors to stdout. `pipeTo` sends a request body on stdin. `runValidator`
+reads stdout and stderr as one stream and returns the first line of complaint. Outside `dies`, these
+files start processes of their own, each for its package's purpose:
+
+- `pins/pins.go`: `gitApply` and `workspace.output`, for a bump's clone
+- `runner/runner.go`: `ExecuteInRepo`, for `repos exec`
+- `directory/index.go`: the throwaway index's git calls, hook setup and `Run`
+- `lint/lint.go`: `bounded`, which puts each hook in its own process group
+- `headclone/headclone.go`: `Git`, for the clone `lint` and `pins` take
+- `suites/suites.go`: `execute`, for `forge test`
+
 ## Pre-commit Standardization System
 
 `precommit/generate.go` composes `.pre-commit-config.yaml` from the numbered fragments in
