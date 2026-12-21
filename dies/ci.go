@@ -27,9 +27,8 @@ import (
 // pipeline takes by default, and generating over one would destroy work
 // nothing could recover.
 //
-// Absorbs the CI half of can-generate, which existed only because the generator
-// could not be run across the portfolio. It can now, so the pre-rollout gate is
-// simply `forge repos check ci` — same coverage, no separate die.
+// The generator runs across the portfolio, so the pre-rollout gate is
+// `forge repos check ci` rather than a separate die.
 type CI struct{}
 
 func (CI) Name() string { return "ci" }

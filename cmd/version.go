@@ -67,10 +67,9 @@ var versionCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(versionCmd)
 
-	// `forge version` alone made this the one tool in the fleet where --version
-	// was an "unknown flag" error, which is the reflex reach for a version and
-	// what a script tries first. The subcommand stays: it prints commit and
-	// build date, which the flag's one line does not.
+	// --version is the reflex reach for a version and what a script tries
+	// first, so the root answers it. The subcommand prints commit and build
+	// date as well, which the flag's one line does not.
 	rootCmd.Version = buildVersion()
 	rootCmd.SetVersionTemplate("forge {{.Version}}\n")
 

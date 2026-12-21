@@ -26,19 +26,16 @@ import (
 // generated hooks read.
 //
 // Which blocks apply, and where each one runs, come from the repo's declared
-// components — the same source CI reads, never a filesystem probe. Detection
-// was wrong in both directions: `-f frontend/package.json` missed every repo
-// whose frontend is in web/ or client/, and it cannot say which directory a
-// stack lives in.
+// components — the same source CI reads, never a filesystem probe. A probe
+// such as `-f frontend/package.json` misses a frontend in web/ or client/, and
+// cannot say which directory a stack lives in.
 //
 // It does not merge pyproject.toml. That is the `pyproject` die, kept separate
 // because coupling a cheap settings change to a whole toolchain rollout is what
 // stops the cheap change being made.
 //
-// Absorbs has-pre-commit, checks/pre-commit-config and `precommit check`. The
-// default_stages finding the last of those made is structural now: the
-// generated config sets it, so a repo missing it is simply drift against the
-// generated text.
+// The generated config sets default_stages, so a repo missing it is drift
+// against the generated text rather than a finding of its own.
 type PreCommit struct{}
 
 func (PreCommit) Name() string { return "precommit" }

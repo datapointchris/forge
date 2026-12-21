@@ -26,9 +26,8 @@ var (
 // diesCmd is the library, and it executes nothing.
 //
 // Scope is structural: `forge dies` answers what exists, `forge repos` acts on
-// repos. `dies run` was the one verb crossing that line, and it is
-// `forge repos apply` now — a die is what gets applied, not what does the
-// applying.
+// repos. So running a die is `forge repos apply <die>`: a die is what gets
+// applied, not what does the applying.
 var diesCmd = goclikit.AsNamespace(&cobra.Command{
 	Use:   "dies",
 	Short: "Browse the reusable repo operations",

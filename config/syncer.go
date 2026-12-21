@@ -318,13 +318,11 @@ func ExpandTilde(path string) (string, error) {
 // LoadRepos reads the registry from wherever this machine keeps it: the
 // config's repos_registry, else DefaultReposPath. --config still beats both.
 //
-// The key exists because the alternative was a symlink from forge's data
-// directory to the real registry, made by hand on every machine and reported by
-// nothing. That was the documented answer here, on the grounds that a tool
-// resolving its own data directory needs no config key — which conflates
-// carrying a path with accepting one. A path compiled in is what would make
-// this tool fleet-specific; a path it is told is what keeps it generic, and it
-// is the answer the other readers of this registry already give.
+// The path is a config key rather than a symlink into forge's data directory,
+// because a link made by hand on each machine is reported by nothing. A path
+// compiled in would make this tool specific to one deployment; a path it is
+// told keeps it generic, and it is the answer the other readers of this
+// registry give.
 //
 // A config that cannot be read is not an error. It is optional by design, and
 // failing here would break every machine that keeps its registry exactly where
@@ -337,17 +335,16 @@ func LoadRepos() (*SyncerConfig, error) {
 // which is the caller's to apply. The order is $FORGE_REPOS_REGISTRY, then the
 // config's repos_registry, then DefaultReposPath.
 //
-// A rung below the config read $REPOS_JSON, on the reasoning that a machine
-// should declare the path once for every reader. It came out because that
-// variable lives in ~/.env and a process sourcing no profile never sees it, so
-// the rung was empty in every unattended run. The config file is the machine
-// layer already and it reaches every process. A file more than one tool reads
-// is named in config; only a tool's own default belongs in its binary.
+// No rung reads a variable a shell profile sets, because a process that
+// sources no profile never sees it, so the rung would be empty in every
+// unattended run. The config file is the machine layer and it reaches every
+// process. A file more than one tool reads is named in config; only a tool's
+// own default belongs in its binary.
 //
-// Expanded here rather than left to the loader. LoadSyncerConfig expands too, so
-// reading worked either way — but `forge config` stats what this returns to say
-// whether the registry is present, and a literal ~ made it report a file that
-// was there as missing, which is the one question that command exists to answer.
+// Expanded here as well as in LoadSyncerConfig, because `forge config` stats
+// what this returns to say whether the registry is present. A literal ~ would
+// report a file that is there as missing, which is the one question that
+// command exists to answer.
 func ReposPath() string {
 	declared := os.Getenv("FORGE_REPOS_REGISTRY")
 	if declared == "" {
