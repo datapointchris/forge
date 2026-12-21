@@ -305,22 +305,29 @@ func Load(assetsFS fs.FS) (*Toolchain, error) {
 	if manifest.Version < 1 {
 		return nil, fmt.Errorf("%s: version must be >= 1, got %d", File, manifest.Version)
 	}
-	if err := manifest.refuseDerivedBinaries(); err != nil {
-		return nil, fmt.Errorf("%s: %w", File, err)
-	}
-	if err := manifest.refuseFloatingSchemas(); err != nil {
-		return nil, fmt.Errorf("%s: %w", File, err)
-	}
-	if err := manifest.refuseFloatingRunner(); err != nil {
-		return nil, fmt.Errorf("%s: hosted_runner: %w", File, err)
-	}
-	if err := manifest.refuseUnpinnedActions(); err != nil {
-		return nil, fmt.Errorf("%s: %w", File, err)
-	}
-	if err := manifest.refuseUnpinnedHooks(); err != nil {
+	if err := manifest.refuseUnusablePins("hosted_runner"); err != nil {
 		return nil, fmt.Errorf("%s: %w", File, err)
 	}
 	return &manifest, nil
+}
+
+// refuseUnusablePins is every refusal both loaders apply to a manifest once it is
+// read. runnerField is where the loader's file spells the hosted runner, which
+// a refused runner's error names.
+func (t *Toolchain) refuseUnusablePins(runnerField string) error {
+	if err := t.refuseDerivedBinaries(); err != nil {
+		return err
+	}
+	if err := t.refuseFloatingSchemas(); err != nil {
+		return err
+	}
+	if err := t.refuseFloatingRunner(); err != nil {
+		return fmt.Errorf("%s: %w", runnerField, err)
+	}
+	if err := t.refuseUnpinnedActions(); err != nil {
+		return err
+	}
+	return t.refuseUnpinnedHooks()
 }
 
 // refuseFloatingRunner rejects a hosted runner that is not one image release.
