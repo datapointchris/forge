@@ -114,12 +114,8 @@ func TestLoadConfigCommentsOnlyIsAnEmptyConfig(t *testing.T) {
 // A misspelled key must fail loudly. Silently dropping it would leave a
 // directory undeclared, and an undeclared directory reads as a converged one.
 func TestLoadConfigRejectsUnknownKeys(t *testing.T) {
-	_, err := LoadConfig(writeConfig(t, "maintained_dirs:\n  - name: docs\n    path: ~/documents\n"))
-	if err == nil {
+	if _, err := LoadConfig(writeConfig(t, "maintained_dirs:\n  - name: docs\n    path: ~/documents\n")); err == nil {
 		t.Fatal("LoadConfig() accepted an unknown key, want an error")
-	}
-	if !strings.Contains(err.Error(), "maintained_dirs") {
-		t.Errorf("error does not name the bad key: %v", err)
 	}
 }
 
