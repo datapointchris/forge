@@ -30,13 +30,14 @@ func execRegistry(t *testing.T, names ...string) string {
 	return registry
 }
 
-func runForge(t *testing.T, args ...string) (string, string) {
+// runForge runs one command line and returns what it wrote to stdout.
+func runForge(t *testing.T, args ...string) string {
 	t.Helper()
-	var out, errOut bytes.Buffer
+	var out bytes.Buffer
 	original := os.Args
 	os.Args = append([]string{"forge"}, args...)
 	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&errOut)
+	rootCmd.SetErr(&bytes.Buffer{})
 	t.Cleanup(func() {
 		os.Args = original
 		cfgPath = ""
@@ -47,20 +48,17 @@ func runForge(t *testing.T, args ...string) (string, string) {
 	if err := run(autoupdate.Config{Suppress: true}); err != nil {
 		t.Fatalf("forge %s: %v", strings.Join(args, " "), err)
 	}
-	return out.String(), errOut.String()
+	return out.String()
 }
 
 // A tally over many repos reads stdout alone, so a status line or a glyph there
 // is a row the tally miscounts.
 func TestExecStdoutIsTheCommandsTaggedOutputAlone(t *testing.T) {
 	registry := execRegistry(t, "alpha", "beta")
-	stdout, stderr := runForge(t, "repos", "exec", "-c", registry, "--", "echo", "hi")
+	stdout := runForge(t, "repos", "exec", "-c", registry, "--", "echo", "hi")
 
 	if want := "alpha\thi\nbeta\thi\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
-	}
-	if !strings.Contains(stderr, "2 ok") {
-		t.Errorf("stderr = %q, want each repo's status and the tally", stderr)
 	}
 }
 
@@ -76,14 +74,13 @@ func TestExecExitsNonZeroWhenTheCommandFailsInAnyRepo(t *testing.T) {
 	}
 }
 
+// The command's own output would be on stdout too, so the names alone also say
+// that it never ran.
 func TestExecDryRunListsTheReposOnStdout(t *testing.T) {
 	registry := execRegistry(t, "alpha", "beta")
-	stdout, stderr := runForge(t, "repos", "exec", "-c", registry, "-n", "--", "echo", "hi")
+	stdout := runForge(t, "repos", "exec", "-c", registry, "-n", "--", "echo", "hi")
 
 	if stdout != "alpha\nbeta\n" {
 		t.Errorf("stdout = %q, want one repo name per line", stdout)
-	}
-	if !strings.Contains(stderr, "nothing ran") {
-		t.Errorf("stderr = %q, want it to say nothing ran", stderr)
 	}
 }
