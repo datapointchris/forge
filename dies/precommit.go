@@ -488,7 +488,7 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 				reconcile.Plural(len(scripts), "app", "apps"), strings.Join(scripts, ", "))))
 	}
 
-	categories := declaredCategories(declared)
+	categories := precommit.DeclaredCategories(declared)
 	for _, tool := range toolConfigs {
 		if tool.category != "" && !slices.Contains(categories, tool.category) {
 			continue
@@ -567,23 +567,6 @@ func pinToolchain(template string, manifest *toolchain.Toolchain, language strin
 			language, language, strings.Join(missing, ", "))
 	}
 	return template, nil
-}
-
-// declaredCategories is the block categories a repo's components pull in — the
-// same answer `forge precommit stacks` gave the die scripts.
-func declaredCategories(declared *config.Toolchain) []string {
-	var categories []string
-	for _, component := range declared.Components {
-		if category := precommit.StackToCategory(component.Stack); !slices.Contains(categories, category) {
-			categories = append(categories, category)
-		}
-	}
-	// Not a component: a declared dialect is what pulls in the SQL block, and
-	// its ruleset is deployed on the same signal.
-	if declared.SQLDialect != "" {
-		categories = append(categories, "sql")
-	}
-	return categories
 }
 
 // stageList matches a `stages: [...]` or `default_stages: [...]` declaration.

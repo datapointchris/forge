@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -214,6 +215,28 @@ func dirsByCategory(components []config.Component) map[string][]string {
 		dirs[category] = append(dirs[category], dir)
 	}
 	return dirs
+}
+
+// declaredDirs is dirsByCategory plus the SQL block at the root where a dialect
+// is declared. The SQL block is gated by the dialect rather than by a
+// component: a repo's .sql files are not a build surface with a directory of
+// their own, and no probe can tell postgres from sqlite by looking at them.
+//
+// Generate seeds the rest, from compose_projects once it has checked them and
+// from what it observes in the target.
+func declaredDirs(declared *config.Toolchain) map[string][]string {
+	dirs := dirsByCategory(declared.Components)
+	if declared.SQLDialect != "" {
+		dirs["sql"] = []string{"."}
+	}
+	return dirs
+}
+
+// DeclaredCategories is the block categories that the components and the SQL
+// dialect of a declaration pull in, sorted. The precommit die deploys a tool
+// config only where its category is among them.
+func DeclaredCategories(declared *config.Toolchain) []string {
+	return slices.Sorted(maps.Keys(declaredDirs(declared)))
 }
 
 // renderForDirs resolves a block's directory placeholders, once per directory the
@@ -530,16 +553,10 @@ func Generate(
 	customSections map[string]string,
 	observed Observed,
 ) (string, error) {
-	dirs := dirsByCategory(declared.Components)
+	dirs := declaredDirs(declared)
 	clis, err := terraformCLIs(declared.Components)
 	if err != nil {
 		return "", err
-	}
-	// The SQL block is gated by a declared dialect rather than by a component:
-	// a repo's .sql files are not a build surface with a directory of their own,
-	// and no probe can tell postgres from sqlite by looking at them.
-	if declared.SQLDialect != "" {
-		dirs["sql"] = []string{"."}
 	}
 	composeArgs, composeFiles, err := composeProjects(declared)
 	if err != nil {
