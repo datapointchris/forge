@@ -159,12 +159,22 @@ gets plan, check and apply.
 ## What a repo gets — generated from blocks, stamped, and never written over a hand-written file
 
 The `precommit` die composes `.pre-commit-config.yaml` from the numbered blocks in
-`pre-commit/blocks/`. Which blocks apply, and the directory each runs in, come from the repo's
-declared `toolchain.components`, never a filesystem probe. The portfolio has several layouts for
-where a Go module lives, and no layout reveals a SQL dialect. The same die deploys the tool configs those
-hooks read, from `pre-commit/configs/`. Where the registry declares the repo, it installs the git
-hooks for every stage the config names, because an uninstalled stage is hooks that silently never
-run.
+`pre-commit/blocks/`. Some blocks go to every repo. The rest follow what the registry declares under
+`toolchain`: a stack's blocks run in each directory that `components` gives it, and SQL and compose
+projects have keys of their own. forge never guesses a stack from the files. The portfolio has
+several layouts for where a Go module lives, and no layout reveals a SQL dialect.
+
+Three groups of hooks also depend on what forge reads in the repo, because a declaration of any of
+them would go stale:
+
+- The commit-message hooks go to a repo that git versions.
+- The hooks for uv scripts with no file extension go to a Python repo that tracks one.
+- The hook that refuses a major-release marker goes to a versioned Go repo when one of its workflows
+  runs go-semantic-release.
+
+The same die deploys the tool configs those hooks read, from `pre-commit/configs/`. Where the
+registry declares the repo, it installs the git hooks for every stage the config names, because an
+uninstalled stage is hooks that silently never run.
 
 The `ci` die composes `.github/workflows/validate.yml` from `ci/blocks/`. It runs on pull requests
 and is callable through `workflow_call`, so a release workflow can `needs:` it. Each declared

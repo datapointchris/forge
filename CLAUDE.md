@@ -170,8 +170,9 @@ files start processes of their own, each for its package's purpose:
 
 `precommit/generate.go` composes `.pre-commit-config.yaml` from the numbered fragments in
 `pre-commit/blocks/`, as pure functions over text, so the `precommit` die's `Observe` cannot write.
-Which blocks apply, and **where each runs**, come from the repo's declared `toolchain.components`,
-never a filesystem probe. Stack blocks carry `{{dir}}` and `{{dirprefix}}`. Identical renders
+Which stack blocks apply, and **where each runs**, come from the repo's declared
+`toolchain.components`, never a filesystem probe. Three of the categories listed below do follow
+what the die reads in the repo: `git`, `python-scripts` and `go-release`. Stack blocks carry `{{dir}}` and `{{dirprefix}}`. Identical renders
 collapse; differing ones get their hook ids suffixed with the directory. A block must appear in
 `categoryMap` or `genericBlocks`, and one in neither is an error rather than a silent default.
 
