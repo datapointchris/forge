@@ -26,8 +26,8 @@ something.
 - **`directories` targets live in forge's own config, never the registry.** The registry is read by
   other tools, and each takes an entry there to be a git repo with a GitHub remote. Both nouns come
   from one `reconcileNoun` factory, and `TestBothNounsSpellTheSharedVerbsIdentically` keeps them level.
-- **`-c` is declared on `repos`, `directories`, `cli`, `config`, `test` and `lint`, never on the root.** A root
-  persistent flag is advertised on every subcommand, including ones that never open the registry.
+- **`-c` is declared on each command that opens the registry and on `config`, never on the root.** A
+  root persistent flag is advertised on every subcommand, including ones that never open the registry.
   `loadRepos` refuses a command that has not declared it, and `cmd/flagscope_test.go` pins the set.
 - **`cli` reads installed CLIs from the outside only** — `--help`, plus cobra's `__complete` where a
   tool has one. It never runs a bare subcommand, because a noun that performs a read with no verb

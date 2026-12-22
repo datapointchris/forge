@@ -474,13 +474,15 @@ top-level `owner`.
 }
 ```
 
-`-c <path>` overrides the registry for one run. It is declared on `repos`, `directories`, `cli`,
-`config`, `test` and `lint`, the commands that open the registry, and on no others.
+`-c <path>` overrides the registry for one run. Each command that opens the registry takes it, and so
+does `config`, which prints the registry in use. No other command does.
 
-Beyond the repos and directories it acts on, forge keeps three things on the machine:
+Beyond the repos and directories it acts on, forge keeps these on the machine:
 
-- `$XDG_CACHE_HOME/forge/` holds what a run rebuilds: the throwaway clones `lint` makes, and the
-  bare index for each maintained directory.
+- `$XDG_CACHE_HOME/forge/` holds what a run rebuilds: the throwaway clones that `lint` and `pins`
+  make, and the bare index for each maintained directory.
 - `$XDG_DATA_HOME/forge/cli-surface/` holds each `cli snapshot`, numbered. Nothing is pruned.
 - `$XDG_DATA_HOME/forge/stats.jsonl` gets one line per die each time `check`, `plan` or `apply`
   runs, under either noun. `forge dies stats` reads it.
+- `$XDG_STATE_HOME/forge/autoupdate-<machine>.json` records the last update check: when it ran, the
+  latest version it found, and any error.
