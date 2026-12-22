@@ -57,13 +57,13 @@ func TestNothingIsGlobalOnTheRoot(t *testing.T) {
 }
 
 func TestTheRegistryFlagIsOnEveryCommandThatReadsTheRegistryAndNoOther(t *testing.T) {
-	// Four namespaces own it, so every command under one carries it: repos and
-	// directories resolve their targets from the registry, cli discovers its
-	// tools there when none is named, and config show answers which registry
-	// was resolved. test and lint have no subtree and declare it alone.
+	// Where a namespace declares it, every command under that namespace carries
+	// it. Each command here resolves its targets from the registry, apart from
+	// cli, which discovers its tools there when none is named, and config show,
+	// which answers which registry was resolved.
 	//
-	// dies, toolchain, version and update are the commands that never open one,
-	// and their absence here is the point.
+	// The commands missing from this list never open one, and their absence is
+	// the point.
 	want := []string{
 		"cli",
 		"cli audit",
