@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/datapointchris/forge/config"
-	"github.com/datapointchris/forge/runner"
 )
 
 // directories are the targets forge maintains that git does not version,
@@ -46,7 +45,8 @@ Exit codes: 0 converged, 1 changes pending (plan only), 3 something is wrong.`,
 		if err != nil {
 			return nil, nil, err
 		}
-		return runner.SelectRepos(cfg.MaintainedDirectories, names), registry, nil
+		selected, err := selectRepos("directories", cfg.MaintainedDirectories, names)
+		return selected, registry, err
 	},
 	only: directoriesOnly,
 }

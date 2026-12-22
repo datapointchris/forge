@@ -39,7 +39,9 @@ type reconcileNoun struct {
 	// member is one target's name, as the verbs' examples pass it to -F.
 	member string
 	// resolve answers which targets this noun addresses, and the registry the
-	// dies read fleet-level facts from.
+	// dies read fleet-level facts from. It selects through selectRepos, so a
+	// name that matches nothing gets one refusal whichever verb it was typed
+	// under.
 	//
 	// It takes the command because the registry is read through it: loadRepos
 	// refuses one that has not declared -c, which is what keeps the flag on the
@@ -190,26 +192,12 @@ would change", which is ` + "`plan`" + `.`,
 	return root
 }
 
-// resolveFilter answers which of this noun's members the filter names, and
-// refuses any name that matched nothing. Every verb taking -F resolves through
-// it, so a typo gets one answer whichever verb it was typed under.
-func (n *reconcileNoun) resolveFilter(cmd *cobra.Command) ([]config.Repo, *config.SyncerConfig, error) {
-	selected, cfg, err := n.resolve(cmd, n.filterNames)
-	if err != nil {
-		return nil, nil, err
-	}
-	if missing := unmatched(selected, n.filterNames); len(missing) > 0 {
-		return nil, nil, noneMatched(n.many, missing)
-	}
-	return selected, cfg, nil
-}
-
-// selected is resolveFilter for a verb that acts, where an empty selection is
-// an error. Separate from targets because the verbs that need no die — `run`
-// and `exec` — must answer a typo the same way the ones that do already answer
-// it, and they would otherwise pay for assets they never read.
+// selected is resolve for a verb that acts, where an empty selection is an
+// error. Separate from targets because the verbs that need no die — `run` and
+// `exec` — must answer a typo the same way the ones that do already answer it,
+// and they would otherwise pay for assets they never read.
 func (n *reconcileNoun) selected(cmd *cobra.Command) ([]config.Repo, *config.SyncerConfig, error) {
-	selected, cfg, err := n.resolveFilter(cmd)
+	selected, cfg, err := n.resolve(cmd, n.filterNames)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -428,7 +416,7 @@ func (n *reconcileNoun) confirmApply(cmd *cobra.Command, args []string, planned 
 }
 
 func (n *reconcileNoun) runList(cmd *cobra.Command, _ []string) error {
-	selected, cfg, err := n.resolveFilter(cmd)
+	selected, cfg, err := n.resolve(cmd, n.filterNames)
 	if err != nil {
 		return err
 	}

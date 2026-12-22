@@ -173,8 +173,13 @@ func TestANameMatchingNothingExits2OnEveryCommandTakingFilter(t *testing.T) {
 			line = append(line, "--", "true")
 		}
 		err := runLine(t, line...)
-		if !errors.Is(err, goclikit.ErrUsage) || !strings.HasSuffix(err.Error(), "matched: no-such-name") {
+		var refusal *unmatchedNamesError
+		if !errors.Is(err, goclikit.ErrUsage) || !errors.As(err, &refusal) || !slices.Equal(refusal.Missing, []string{"no-such-name"}) {
 			t.Errorf("forge %s = %v, want a usage error naming no-such-name alone", strings.Join(line, " "), err)
+			continue
+		}
+		if !slices.Equal(refusal.Valid, []string{"sample"}) {
+			t.Errorf("forge %s offers %v, want the one name it takes", strings.Join(line, " "), refusal.Valid)
 		}
 	}
 }

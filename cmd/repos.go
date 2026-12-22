@@ -10,7 +10,6 @@ import (
 
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/reconcile"
-	"github.com/datapointchris/forge/runner"
 	"github.com/datapointchris/forge/toolchain"
 )
 
@@ -50,7 +49,8 @@ Exit codes: 0 converged, 1 changes pending (plan only), 3 something is wrong.`,
 		if err != nil {
 			return nil, nil, err
 		}
-		return runner.SelectRepos(cfg.Repos, names), cfg, nil
+		selected, err := selectRepos("repos", cfg.Repos, names)
+		return selected, cfg, err
 	},
 	only:  func(n *reconcileNoun) []*cobra.Command { return []*cobra.Command{newExecCmd(n)} },
 	scope: reposScope,

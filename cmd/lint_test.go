@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/datapointchris/goclikit"
@@ -31,10 +31,9 @@ func TestANamedDormantRepoIsLintedAndANameMatchingNothingExits2(t *testing.T) {
 
 	for _, verb := range []string{"lint", "test"} {
 		err := runLine(t, verb, "-c", registry, "awake", "no-such-repo")
-		if !errors.Is(err, goclikit.ErrUsage) {
-			t.Errorf("%s awake no-such-repo = %v, want a usage error, which exits 2", verb, err)
-		} else if !strings.HasSuffix(err.Error(), "no repos matched: no-such-repo") {
-			t.Errorf("%s answered %q, want it to name the one name that matched nothing", verb, err)
+		var refusal *unmatchedNamesError
+		if !errors.Is(err, goclikit.ErrUsage) || !errors.As(err, &refusal) || !slices.Equal(refusal.Missing, []string{"no-such-repo"}) {
+			t.Errorf("%s awake no-such-repo = %v, want a usage error naming no-such-repo alone", verb, err)
 		}
 	}
 
