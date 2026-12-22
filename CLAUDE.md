@@ -125,6 +125,10 @@ idle. A repo's own dies still run in turn. A repo's rows print once it and every
 measured. Where stderr is a terminal, a status line under the rows counts the measured repos and
 names the ones still running. `apply` performs serially, after the whole plan has printed.
 
+**`repos exec` runs one repo per CPU at once too.** The first repo still running writes straight
+through, and `runner.heldOutput` keeps each later repo's lines in memory until its turn. So the output
+is in registry order, and a long command in one repo still prints as it goes.
+
 `repos exec` requires a `.git/` and skips anything without one. The reconcile verbs do not:
 `Target.Versioned()` reads the filesystem, and the dies needing a remote report themselves not-applicable.
 

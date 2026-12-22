@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/fatih/color"
 
@@ -165,6 +166,95 @@ func ExecuteInRepo(ctx context.Context, repo config.Repo, opts Opts, stdout, std
 	}
 
 	return Result{Name: repo.Name, Status: "OK"}
+}
+
+// ExecuteInRepos runs the command in each repo, at most jobs at a time, and
+// writes each repo's lines and then its status line in the order given.
+//
+// The first repo still running writes straight through, so a long command in
+// one repo prints as it goes. A repo further down writes into memory until
+// every repo above it has finished.
+func ExecuteInRepos(ctx context.Context, repos []config.Repo, opts Opts, jobs int, stdout, stderr io.Writer) []Result {
+	results := make([]Result, len(repos))
+	outputs := make([]*heldOutput, len(repos))
+	finished := make([]chan struct{}, len(repos))
+	for i := range repos {
+		outputs[i] = &heldOutput{}
+		finished[i] = make(chan struct{})
+	}
+
+	queue := make(chan int)
+	var wg sync.WaitGroup
+	for range min(max(jobs, 1), len(repos)) {
+		wg.Go(func() {
+			for i := range queue {
+				results[i] = ExecuteInRepo(ctx, repos[i], opts, outputs[i].stream(stdout), outputs[i].stream(stderr))
+				close(finished[i])
+			}
+		})
+	}
+	wg.Go(func() {
+		for i := range repos {
+			queue <- i
+		}
+		close(queue)
+	})
+
+	for i := range repos {
+		outputs[i].release()
+		<-finished[i]
+		PrintResult(stderr, results[i])
+	}
+	wg.Wait()
+	return results
+}
+
+// heldOutput keeps what one repo's command writes until release, and passes
+// every later write straight through. Both of the command's streams share one,
+// so what it held comes out in the order it was written.
+type heldOutput struct {
+	mu       sync.Mutex
+	released bool
+	held     []heldWrite
+}
+
+type heldWrite struct {
+	to   *heldStream
+	text []byte
+}
+
+// heldStream is one stream of a heldOutput.
+type heldStream struct {
+	output *heldOutput
+	out    io.Writer
+}
+
+func (o *heldOutput) stream(out io.Writer) *heldStream { return &heldStream{output: o, out: out} }
+
+func (s *heldStream) Write(p []byte) (int, error) {
+	o := s.output
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.released {
+		return s.out.Write(p)
+	}
+	if last := len(o.held) - 1; last >= 0 && o.held[last].to == s {
+		o.held[last].text = append(o.held[last].text, p...)
+	} else {
+		o.held = append(o.held, heldWrite{to: s, text: bytes.Clone(p)})
+	}
+	return len(p), nil
+}
+
+// release writes what was held. A failed write is dropped, as it is for a
+// status line, because the command that wrote the text may already have ended.
+func (o *heldOutput) release() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, write := range o.held {
+		_, _ = write.to.out.Write(write.text)
+	}
+	o.held, o.released = nil, true
 }
 
 // taggedLines writes what it is given with a tag at the start of every line. A

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -248,6 +249,55 @@ func TestEveryOutputLineCarriesTheRepoName(t *testing.T) {
 	}
 	if want := "alpha\toops\n"; stderr.String() != want {
 		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+// onFirstWrite is a buffer that calls back when its first write arrives.
+type onFirstWrite struct {
+	bytes.Buffer
+	call func()
+}
+
+func (w *onFirstWrite) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		w.call()
+	}
+	return w.Buffer.Write(p)
+}
+
+// A sweep waits on its slowest repo rather than on all of them in turn, and a
+// reader still gets the repos in order with the first one's lines as they come.
+// alpha ends only once beta has run and alpha's own first line has been read,
+// so running the repos in turn or holding alpha's output fails it.
+func TestReposRunAtOnceAndPrintInOrderAsTheyGo(t *testing.T) {
+	signals := t.TempDir()
+	t.Setenv("SIGNALS", signals)
+	script := filepath.Join(t.TempDir(), "meet.sh")
+	body := `if [ "$FORGE_REPO_NAME" = beta ]; then echo ran; : > "$SIGNALS/beta-ran"; exit 0; fi
+echo waiting
+for _ in $(seq 100); do
+  [ -e "$SIGNALS/beta-ran" ] && [ -e "$SIGNALS/line-read" ] && echo met && exit 0
+  sleep 0.05
+done
+exit 1
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stdout := &onFirstWrite{call: func() {
+		if err := os.WriteFile(filepath.Join(signals, "line-read"), nil, 0o644); err != nil {
+			t.Error(err)
+		}
+	}}
+
+	repos := []config.Repo{{Name: "alpha", Path: gitDir(t)}, {Name: "beta", Path: gitDir(t)}}
+	results := ExecuteInRepos(t.Context(), repos, Opts{ScriptFile: script}, 2, stdout, io.Discard)
+
+	if want := []Result{{Name: "alpha", Status: "OK"}, {Name: "beta", Status: "OK"}}; !slices.Equal(results, want) {
+		t.Errorf("results = %v, want %v", results, want)
+	}
+	if want := "alpha\twaiting\nalpha\tmet\nbeta\tran\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
 	}
 }
 

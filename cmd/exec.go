@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -41,6 +42,10 @@ Every line the command prints is tagged with the repo's registry name and a
 tab, on the stream it was written to. Each repo's status and the closing tally
 go to stderr, so stdout is the commands' output alone:
   forge repos exec -- git log --oneline --since=14.days | cut -f1 | sort | uniq -c
+
+The command runs in one repo per CPU at once, and the output stays in registry
+order. So a script that writes to a file outside its repo has to expect other
+copies of itself writing there too.
 
 For anything reusable, write a die instead — it gets plan, check and apply.`,
 		Example: `  # Which repos have uncommitted work
@@ -102,13 +107,7 @@ func runExec(n *reconcileNoun, cmd *cobra.Command, args []string) error {
 		InlineArgs: args,
 	}
 
-	var results []runner.Result
-	for _, repo := range repos {
-		r := runner.ExecuteInRepo(ctx, repo, opts, stdout, stderr)
-		results = append(results, r)
-		runner.PrintResult(stderr, r)
-	}
-
+	results := runner.ExecuteInRepos(ctx, repos, opts, runtime.NumCPU(), stdout, stderr)
 	runner.PrintSummary(stderr, results)
 	// The summary already names each failed repo, so the error adds only the exit code.
 	if slices.ContainsFunc(results, func(r runner.Result) bool { return strings.HasPrefix(r.Status, "FAIL") }) {
