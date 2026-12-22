@@ -252,13 +252,13 @@ func (n *reconcileNoun) runReconcile(cmd *cobra.Command, args []string, lens rec
 		if err := reconcile.EmitJSON(cmd.OutOrStdout(), results); err != nil {
 			return err
 		}
-		recordReconcileRun(chosen, results)
+		recordReconcileRun(cmd, chosen, results)
 		return reconcile.ExitFor(results)
 	}
 
 	reconcile.RenderSummary(cmd.OutOrStdout(), results, n.coverage(results))
 	n.renderLeftOut(cmd, args, lens, results)
-	recordReconcileRun(chosen, results)
+	recordReconcileRun(cmd, chosen, results)
 	return reconcile.ExitFor(results)
 }
 
@@ -362,7 +362,7 @@ func (n *reconcileNoun) runApply(cmd *cobra.Command, args []string) error {
 	} else {
 		reconcile.RenderSummary(cmd.OutOrStdout(), results, n.coverage(results))
 	}
-	recordReconcileRun(chosen, results)
+	recordReconcileRun(cmd, chosen, results)
 
 	// Drift is not a failure of apply — it is what apply just repaired — so only
 	// an Issue reaches the exit code here.
@@ -515,7 +515,12 @@ func render(cmd *cobra.Command, result reconcile.Result, width int) {
 
 // recordReconcileRun files one record per die, so `forge dies stats` keeps
 // answering which operations are used even when a walk covered several at once.
-func recordReconcileRun(chosen []reconcile.Die, results []reconcile.Result) {
+//
+// A record that cannot be written is named on stderr and leaves the exit code
+// alone, because the verb's own work is already done and reported.
+func recordReconcileRun(cmd *cobra.Command, chosen []reconcile.Die, results []reconcile.Result) {
+	var unrecorded []string
+	var cause error
 	for _, die := range chosen {
 		var mine []reconcile.Result
 		for _, result := range results {
@@ -523,9 +528,15 @@ func recordReconcileRun(chosen []reconcile.Die, results []reconcile.Result) {
 				mine = append(mine, result)
 			}
 		}
-		if len(mine) > 0 {
-			recordRun(die.Name(), mine)
+		if len(mine) == 0 {
+			continue
 		}
+		if err := recordRun(die.Name(), mine); err != nil {
+			unrecorded, cause = append(unrecorded, die.Name()), err
+		}
+	}
+	if cause != nil {
+		row(cmd.ErrOrStderr(), "not added to the run history (%s): %s\n", strings.Join(unrecorded, ", "), cause)
 	}
 }
 

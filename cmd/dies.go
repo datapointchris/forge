@@ -135,11 +135,7 @@ type dieJSON struct {
 // diesAsJSON pairs each die with its run history. An unreadable history is an
 // error here, because a count of zero would say the die has never run.
 func diesAsJSON(selected []reconcile.Die) ([]dieJSON, error) {
-	statsPath, err := dies.StatsPath()
-	if err != nil {
-		return nil, fmt.Errorf("resolve stats path: %w", err)
-	}
-	summaries, err := dies.LoadSummaries(statsPath)
+	summaries, err := dieSummaries()
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +170,7 @@ func runDiesList(cmd *cobra.Command, _ []string) error {
 		return emitDiesJSON(cmd, dies.Builtin())
 	}
 
-	summaries := dieSummaries()
+	summaries, unread := dieSummaries()
 	dim := color.New(color.Faint)
 
 	out := cmd.OutOrStdout()
@@ -186,6 +182,7 @@ func runDiesList(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	row(out, "\n")
+	noteUnreadHistory(cmd, unread)
 	return nil
 }
 
@@ -211,10 +208,12 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 	row(out, "  %s %s\n", yellow.Sprint("Description:"), wrapCell(die.Description(), len("  Description: ")))
 	row(out, "  %s        %s\n", yellow.Sprint("Tags:"), strings.Join(die.Tags(), ", "))
 
-	if s, ok := dieSummaries()[die.Name()]; ok {
+	summaries, unread := dieSummaries()
+	if s, ok := summaries[die.Name()]; ok {
 		row(out, "  %s        %d (last %s)\n", yellow.Sprint("Runs:"), s.RunCount, s.LastRun.Format("2006-01-02 15:04"))
 	}
 	row(out, "\n")
+	noteUnreadHistory(cmd, unread)
 	return nil
 }
 
@@ -249,16 +248,24 @@ func row(w io.Writer, format string, a ...any) {
 	_, _ = fmt.Fprintf(w, format, a...)
 }
 
-func dieSummaries() map[string]dies.DieSummary {
+// dieSummaries is each die's run count and last run. A die missing from it has
+// never run, so a history that cannot be read is an error rather than an empty
+// map.
+func dieSummaries() (map[string]dies.DieSummary, error) {
 	statsPath, err := dies.StatsPath()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("resolve stats path: %w", err)
 	}
-	summaries, err := dies.LoadSummaries(statsPath)
+	return dies.LoadSummaries(statsPath)
+}
+
+// noteUnreadHistory says that the run counts are missing because the history
+// could not be read. The dies themselves are compiled in, so a console listing
+// still prints them.
+func noteUnreadHistory(cmd *cobra.Command, err error) {
 	if err != nil {
-		return nil
+		row(cmd.ErrOrStderr(), "run history not read, so no run counts are shown: %s\n", err)
 	}
-	return summaries
 }
 
 // recordRun appends what a reconcile run did, so `dies stats` answers which
@@ -267,10 +274,10 @@ func dieSummaries() map[string]dies.DieSummary {
 // The ok/skip/fail field names do not match the verdicts they count —
 // Converged, Drift and Issue. Renaming them orphans every record already in the
 // JSONL log, which has no migration step.
-func recordRun(dieName string, results []reconcile.Result) {
+func recordRun(dieName string, results []reconcile.Result) error {
 	statsPath, err := dies.StatsPath()
 	if err != nil {
-		return
+		return fmt.Errorf("resolve stats path: %w", err)
 	}
 
 	record := dies.RunRecord{Die: dieName, Timestamp: time.Now().UTC(), Results: map[string]string{}}
@@ -286,7 +293,7 @@ func recordRun(dieName string, results []reconcile.Result) {
 		}
 	}
 
-	_ = dies.RecordRun(statsPath, record)
+	return dies.RecordRun(statsPath, record)
 }
 
 func runDiesStats(cmd *cobra.Command, args []string) error {
