@@ -424,8 +424,11 @@ its diff was planned from HEAD.
 
 A bump never moves a pin down. A lock copy at the version or later stays as it is. Where an image
 site holds a later tag than the request, the site keeps its tag. Where it holds the same tag, it
-takes the new digest. A tag with no version number in it, such as `latest`, takes the version. With
-nothing left to move, the bump answers `unchanged`.
+takes the new digest. With nothing left to move, the bump answers `unchanged`.
+
+Where one site names the image, a tag with no version number in it, such as `latest`, takes the
+version. Where several do, such a tag sits on no release line, so a numbered version leaves it as it
+is, and the output lists it as `left`.
 
 `npm update` takes no version. It moves a transitive copy to the newest release that its parent's
 range admits. Its result stands only where it lands on the version and leaves every other copy as
