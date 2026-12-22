@@ -55,14 +55,15 @@ var toolchainShowJSON bool
 // declaredPins is what show prints for a caller. A kind with no pins is an
 // empty list.
 type declaredPins struct {
-	Version      int                `json:"version"`
-	DeclaredIn   string             `json:"declared_in"`
-	Hooks        []toolchain.Hook   `json:"hooks"`
-	Actions      []toolchain.Action `json:"actions"`
-	Tools        []toolchain.Tool   `json:"tools"`
-	Binaries     []toolchain.Binary `json:"binaries"`
-	Schemas      []toolchain.Schema `json:"schemas"`
-	HostedRunner string             `json:"hosted_runner"`
+	Version      int                    `json:"version"`
+	DeclaredIn   string                 `json:"declared_in"`
+	Hooks        []toolchain.Hook       `json:"hooks"`
+	Actions      []toolchain.Action     `json:"actions"`
+	Tools        []toolchain.Tool       `json:"tools"`
+	PythonTools  []toolchain.PythonTool `json:"python_tools"`
+	Binaries     []toolchain.Binary     `json:"binaries"`
+	Schemas      []toolchain.Schema     `json:"schemas"`
+	HostedRunner string                 `json:"hosted_runner"`
 }
 
 func init() {
@@ -85,6 +86,7 @@ func runToolchainShow(cmd *cobra.Command, _ []string) error {
 			Hooks:        append([]toolchain.Hook{}, manifest.Hooks...),
 			Actions:      append([]toolchain.Action{}, manifest.Actions...),
 			Tools:        append([]toolchain.Tool{}, manifest.Tools...),
+			PythonTools:  append([]toolchain.PythonTool{}, manifest.PythonTools...),
 			Binaries:     append([]toolchain.Binary{}, manifest.Binaries...),
 			Schemas:      append([]toolchain.Schema{}, manifest.Schemas...),
 			HostedRunner: manifest.HostedRunner,
@@ -116,6 +118,9 @@ func runToolchainShow(cmd *cobra.Command, _ []string) error {
 	}
 	for _, tool := range manifest.Tools {
 		row(out, "  %s %s\n", cyan.Sprintf("%-52s", tool.Module), tool.Version)
+	}
+	for _, tool := range manifest.PythonTools {
+		row(out, "  %s %s %s\n", cyan.Sprintf("%-52s", tool.Name), tool.Version, dim.Sprint("excluding newer than "+tool.ExcludeNewer))
 	}
 	for _, binary := range manifest.Binaries {
 		row(out, "  %s %s\n", cyan.Sprintf("%-52s", binary.Name), binary.Version)

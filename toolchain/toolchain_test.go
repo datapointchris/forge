@@ -25,7 +25,7 @@ func loadManifest(t *testing.T) *Toolchain {
 // as an action's version input, is a copy no substitution updates at all.
 func TestBlocksNameNoVersion(t *testing.T) {
 	literal := regexp.MustCompile(`\bv?\d+\.\d+\.\d+\b`)
-	versioned := []*regexp.Regexp{revLineRE, usesLineRE, goInstallRE, runtimeLineRE, binaryLineRE, uvxLineRE, dependencyLineRE, literal}
+	versioned := []*regexp.Regexp{revLineRE, usesLineRE, goInstallRE, runtimeLineRE, binaryLineRE, uvxLineRE, uvxDatedRE, dependencyLineRE, literal}
 	for _, dir := range []string{"../pre-commit/blocks", "../ci/blocks"} {
 		err := fs.WalkDir(os.DirFS(dir), ".", func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
@@ -250,6 +250,26 @@ func TestApplyUvxVersionsTracksTheHookRev(t *testing.T) {
 	unmapped := "      - run: uvx somethingelse@1.2.3 --help\n"
 	if got := manifest.ApplyUvxVersions(unmapped); got != unmapped {
 		t.Errorf("unmapped tool rewritten: %q", got)
+	}
+}
+
+// The hooks job names an interpreter, a date and a version on one line, and a
+// value left behind is a dependency tree that moves under CI.
+func TestADatedUvxLineTakesTheDeclaredDateAndVersion(t *testing.T) {
+	manifest := &Toolchain{
+		Version:     1,
+		Runtimes:    []Runtime{{Name: "python", Version: "3.13"}},
+		PythonTools: []PythonTool{{Name: "pre-commit", Version: "4.7.0", ExcludeNewer: "2026-12-08T00:00:00Z"}},
+	}
+	want := `uvx --python 3.13 --exclude-newer 2026-12-08T00:00:00Z pre-commit@4.7.0 run "$hook"`
+
+	for name, line := range map[string]string{
+		"the block's pins": `uvx --python {{pin}} --exclude-newer {{pin}} pre-commit@{{pin}} run "$hook"`,
+		"an older pin":     `uvx --python 3.13 --exclude-newer 2026-01-01T00:00:00Z pre-commit@4.0.0 run "$hook"`,
+	} {
+		if got := manifest.ApplyAll(line); got != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
 	}
 }
 

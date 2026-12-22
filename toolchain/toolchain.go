@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -57,6 +58,10 @@ var (
 	uvxLineRE    = regexp.MustCompile(`^(.*\buvx\s+)([a-z0-9-]+)@(\S+)(.*)$`)
 	// uvx naming the interpreter its tool runs on.
 	uvxPythonRE = regexp.MustCompile(`^(.*\buvx\s+--python\s+)(\S+)(.*)$`)
+	// uvx naming the date its tool's dependencies resolve at, and the tool.
+	uvxDatedRE = regexp.MustCompile(`^(.*\buvx\s+(?:--python\s+\S+\s+)?--exclude-newer\s+)(\S+)(\s+)([a-z0-9-]+)@(\S+)(.*)$`)
+	// One release of a Python package, never a range or a `latest`.
+	pythonReleaseRE = regexp.MustCompile(`^\d+(\.\d+)+$`)
 	// A YAML list item naming a Go module at a version, which is how a
 	// `language: golang` hook's additional_dependencies spells what it installs.
 	dependencyLineRE = regexp.MustCompile(`^(\s*-\s+)([A-Za-z0-9._~/-]+)@(\S+)\s*$`)
@@ -136,6 +141,8 @@ type Toolchain struct {
 	// `go install`, and a `language: golang` hook installs the same version from
 	// its additional_dependencies.
 	Tools []Tool `yaml:"tools"`
+	// PythonTools pins the PyPI tools generated CI runs with uvx.
+	PythonTools []PythonTool `yaml:"python_tools"`
 	// Runtimes pins language runtimes generated CI sets up.
 	Runtimes []Runtime `yaml:"runtimes"`
 	// Binaries pins tools generated CI downloads from a release, for tools with
@@ -190,6 +197,16 @@ type Runtime struct {
 type Tool struct {
 	Module  string `yaml:"module" json:"module"`
 	Version string `yaml:"version" json:"version"`
+}
+
+// PythonTool is a PyPI tool pinned to a version, and to the newest upload its
+// dependencies may resolve to. The version alone fixes no dependency: uvx
+// resolves the tool's ranges afresh on every runner.
+type PythonTool struct {
+	Name    string `yaml:"name" json:"name"`
+	Version string `yaml:"version" json:"version"`
+	// ExcludeNewer is a UTC instant, and uv ignores every file uploaded after it.
+	ExcludeNewer string `yaml:"exclude_newer" json:"exclude_newer"`
 }
 
 // Hook is a pre-commit repo pinned to a rev.
@@ -321,6 +338,9 @@ func (t *Toolchain) refuseUnusablePins(runnerField string) error {
 	if err := t.refuseFloatingSchemas(); err != nil {
 		return err
 	}
+	if err := t.refuseFloatingPythonTools(); err != nil {
+		return err
+	}
 	if err := t.refuseFloatingRunner(); err != nil {
 		return fmt.Errorf("%s: %w", runnerField, err)
 	}
@@ -365,6 +385,20 @@ func (t *Toolchain) refuseFloatingSchemas() error {
 	for _, schema := range t.Schemas {
 		if !commitRE.MatchString(schema.Commit) {
 			return fmt.Errorf("schemas pins %s to commit %q, which is not a full 40-character commit id", schema.Name, schema.Commit)
+		}
+	}
+	return nil
+}
+
+// refuseFloatingPythonTools rejects a Python tool pinned to anything but one
+// release at one instant. uv also reads a span such as `7 days`, which moves.
+func (t *Toolchain) refuseFloatingPythonTools() error {
+	for _, tool := range t.PythonTools {
+		if !pythonReleaseRE.MatchString(tool.Version) {
+			return fmt.Errorf("python_tools pins %s to version %q, which is not one release such as 4.7.0", tool.Name, tool.Version)
+		}
+		if _, err := time.Parse(time.RFC3339, tool.ExcludeNewer); err != nil {
+			return fmt.Errorf("python_tools pins %s to exclude_newer %q, which is not an instant such as 2026-12-08T00:00:00Z", tool.Name, tool.ExcludeNewer)
 		}
 	}
 	return nil
@@ -621,6 +655,25 @@ func (t *Toolchain) ApplyUvxVersions(content string) string {
 	return strings.Join(lines, "\n")
 }
 
+// ApplyPythonToolPins rewrites the date and the version of each
+// `uvx --exclude-newer <date> <tool>@<version>` to the tool's declared pin. A
+// tool the manifest does not pin is left alone.
+func (t *Toolchain) ApplyPythonToolPins(content string) string {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		m := uvxDatedRE.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		for _, tool := range t.PythonTools {
+			if tool.Name == m[4] {
+				lines[i] = m[1] + tool.ExcludeNewer + m[3] + tool.Name + "@" + tool.Version + m[6]
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // ApplyActionReleaseInputs sets the input naming the tool's release on each
 // step whose action downloads that tool, to the release the tool's binary
 // resolves as. Only an input inside that step's `with:` is read, so another
@@ -746,7 +799,7 @@ func leadingSpaces(line string) int {
 // tools, uvx tools, binaries and the hosted runner image. A runtime version is
 // left alone, because a hand-written matrix may test several on purpose.
 func (t *Toolchain) ApplyWorkflowPins(content string) string {
-	return t.ApplyRunnerLabels(t.ApplyUvxVersions(t.ApplyBinaryVersions(t.ApplyToolVersions(t.ApplyActionReleaseInputs(t.ApplyActionVersions(content))))))
+	return t.ApplyRunnerLabels(t.ApplyPythonToolPins(t.ApplyUvxVersions(t.ApplyBinaryVersions(t.ApplyToolVersions(t.ApplyActionReleaseInputs(t.ApplyActionVersions(content)))))))
 }
 
 var (
@@ -879,7 +932,7 @@ func (t *Toolchain) ApplyUvxPython(content string) string {
 
 // ApplyAll runs every substitution a generated file may need.
 func (t *Toolchain) ApplyAll(content string) string {
-	return t.ApplyUvxPython(t.ApplyUvxVersions(t.ApplyBinaryVersions(t.ApplyRuntimeVersions(t.ApplyToolVersions(t.ApplyActionReleaseInputs(t.ApplyActionVersions(t.ApplyPreCommitPins(content))))))))
+	return t.ApplyUvxPython(t.ApplyPythonToolPins(t.ApplyUvxVersions(t.ApplyBinaryVersions(t.ApplyRuntimeVersions(t.ApplyToolVersions(t.ApplyActionReleaseInputs(t.ApplyActionVersions(t.ApplyPreCommitPins(content)))))))))
 }
 
 // HookPinnedVersion is the upstream release a tool's hook rev wraps, and whether

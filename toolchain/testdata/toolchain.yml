@@ -105,6 +105,12 @@ tools:
   - module: github.com/zricethezav/gitleaks/v8
     version: fixture-gitleaks
 
+# Load takes only a release and an instant, so these are placeholders of that shape.
+python_tools:
+  - name: pre-commit
+    version: 0.0.4
+    exclude_newer: "2000-01-01T00:00:00Z"
+
 # A commit must have its real shape, so each is a placeholder of one repeated
 # digit.
 schemas:

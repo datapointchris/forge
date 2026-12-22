@@ -239,7 +239,8 @@ with `dies.StampedFiles`, which a reader takes at run time instead of keeping a 
 `TestStampedFilesAreExactlyTheFilesTheDiesStamp` holds that list to what the dies write. A tool
 forge runs outside its hook takes the release that hook pins, as `hookPinnedTools` maps them: a uvx
 line in a workflow, a Python repo's dev pin, the uv that writes a lock. A `binaries` entry for one is
-refused as a second copy.
+refused as a second copy. pre-commit itself has no hook, so it is a `python_tools` entry. Its
+`exclude_newer` date fixes the dependencies that uvx resolves, because its version fixes only itself.
 `toolchain/testdata/toolchain.yml` is the test fixture, read by no command. Its values cannot pass
 for real pins: each names its tool. Load holds a third-party action or hook to an exact release
 beside a full commit. Each third-party hook's rev carries its tool's name as a prerelease suffix.

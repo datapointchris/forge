@@ -40,6 +40,9 @@ type declaration struct {
 	Tools struct {
 		Pins []Tool `json:"pins"`
 	} `json:"tools"`
+	PythonTools struct {
+		Pins []PythonTool `json:"pins"`
+	} `json:"python_tools"`
 	Binaries struct {
 		Pins []Binary `json:"pins"`
 	} `json:"binaries"`
@@ -72,6 +75,7 @@ func LoadFile(path string) (*Toolchain, error) {
 		Hooks:        d.Hooks.Pins,
 		Actions:      d.Actions.Pins,
 		Tools:        d.Tools.Pins,
+		PythonTools:  d.PythonTools.Pins,
 		Binaries:     d.Binaries.Pins,
 		Schemas:      d.Schemas.Pins,
 		HostedRunner: d.Runners.Hosted,
