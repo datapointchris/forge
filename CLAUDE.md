@@ -566,7 +566,9 @@ setup-terraform the newest terraform, and setup-opentofu the newest tofu, unless
 hand-written one. uv takes the uv-lock hook's rev. terraform and tofu are `binaries` entries, so a
 declaration without one refuses every repo whose setup installs it. A hand-written step without the input gains it, with a `with:` block where it had none. Left
 out, the release job builds with a newer tool than the validation it gates on ran. A `with:` written
-as a flow mapping is left alone, because a second `with:` key would make the step invalid.
+as a flow mapping is left alone, because a second `with:` key would make the step invalid. So is an
+input whose value opens with a `${{ }}` expression, because its author chose where the release comes
+from, such as a version read from a Dockerfile.
 
 **The `gomod` die writes both Go directives, from that declaration.** `go` is a floor a consumer
 must clear, and `toolchain` is what this build switches up to. A fixed standard library arrives
