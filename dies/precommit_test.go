@@ -548,16 +548,16 @@ func TestPrecommitStaysQuietAboutAnEditorconfigItDidNotDeploy(t *testing.T) {
 func TestEveryDeployedToolConfigCarriesTheManagedMarker(t *testing.T) {
 	assets := fixture(t, nil, nil).Assets
 
-	for _, tool := range toolConfigs {
-		content, err := fs.ReadFile(assets.PreCommit, tool.asset)
+	for _, tool := range precommit.ToolConfigs {
+		content, err := fs.ReadFile(assets.PreCommit, tool.Asset)
 		if err != nil {
-			t.Errorf("%s: %s", tool.asset, err)
+			t.Errorf("%s: %s", tool.Asset, err)
 			continue
 		}
 		if !strings.HasPrefix(string(content), managedMark) {
 			first, _, _ := strings.Cut(string(content), "\n")
 			t.Errorf("%s deploys to %s without %q on its first line; got %q",
-				tool.asset, tool.rel, managedMark, first)
+				tool.Asset, tool.Rel, managedMark, first)
 		}
 	}
 }
@@ -584,25 +584,25 @@ func TestNoDeployedYAMLConfigIsBothUnignoredAndReformattedByPrettier(t *testing.
 	}
 	ignored := strings.Split(string(ignoreList), "\n")
 
-	for _, tool := range toolConfigs {
-		if !strings.HasSuffix(tool.rel, ".yaml") && !strings.HasSuffix(tool.rel, ".yml") {
+	for _, tool := range precommit.ToolConfigs {
+		if !strings.HasSuffix(tool.Rel, ".yaml") && !strings.HasSuffix(tool.Rel, ".yml") {
 			continue
 		}
-		if slices.Contains(ignored, tool.rel) {
+		if slices.Contains(ignored, tool.Rel) {
 			continue
 		}
 
-		content, err := fs.ReadFile(assets.PreCommit, tool.asset)
+		content, err := fs.ReadFile(assets.PreCommit, tool.Asset)
 		if err != nil {
 			t.Fatal(err)
 		}
 		dir := t.TempDir()
-		path := filepath.Join(dir, filepath.Base(tool.rel))
+		path := filepath.Join(dir, filepath.Base(tool.Rel))
 		if err := os.WriteFile(path, content, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := runIn(ctx, dir, "prettier", "--write", path); err != nil {
-			t.Fatalf("%s: %s", tool.rel, err)
+			t.Fatalf("%s: %s", tool.Rel, err)
 		}
 
 		after, err := os.ReadFile(path)
@@ -611,7 +611,7 @@ func TestNoDeployedYAMLConfigIsBothUnignoredAndReformattedByPrettier(t *testing.
 		}
 		if string(after) != string(content) {
 			t.Errorf("%s is not in the prettierignore and prettier rewrites it, so prettier and "+
-				"forge would each undo the other on every run", tool.rel)
+				"forge would each undo the other on every run", tool.Rel)
 		}
 	}
 }

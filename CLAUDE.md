@@ -298,7 +298,7 @@ config has learned:
 
 - **markdownlint and prettier are YAML, not JSON**, because JSON cannot carry the marker and prettier
   warns on an unknown key every run. Both tools prefer the JSON file when both exist, so
-  `toolConfig.supersedes` removes the old spelling when its content matches and reports it otherwise.
+  `ToolConfig.Supersedes` removes the old spelling when its content matches and reports it otherwise.
 - **`.shellcheckrc` disables only SC1091/SC1090.** Never add another `disable=` line: the config this
   replaced turned off SC2155 fleetwide and hid real findings. A repo needing an exception declares
   `toolchain.shellcheck_disable` in the registry.
@@ -448,7 +448,8 @@ A new ruff rule or linter release matches no source file's type filter. Scoped t
 would grade nothing, and its findings would land on the next author to touch the code. A change to
 `validate.yml` checks every file too. A new hook joins this job only in that change, one apply
 after the config that added it, so no other run would check a whole tree with it. The run
-script names each file that widens the scope. A push's base is its `before`. A pull request's run
+script names each file that widens the scope. `applyForgeFiles` fills in the names forge declares,
+each of `precommit.ToolConfigs` among them, and the block lists only the rest. A push's base is its `before`. A pull request's run
 checks out GitHub's merge ref, and its base is that commit's first parent, read from the commit
 object. The pull request's `base.sha` can sit behind that parent, and a diff against it would count
 the base branch's later changes as the pull request's. The checkout stays one commit deep and the job

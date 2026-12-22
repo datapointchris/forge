@@ -48,57 +48,6 @@ func (PreCommit) Tags() []string {
 	return []string{"pre-commit", "standardization", "golden-path"}
 }
 
-// toolConfig is one file deployed whole beside the generated config.
-type toolConfig struct {
-	// asset is the path within the embedded pre-commit tree.
-	asset string
-	// rel is where it lands in the repo.
-	rel string
-	// category gates it; empty means every repo.
-	category string
-	// supersedes are the spellings of this config that the tool reading it
-	// resolves ahead of rel, nearest first, or empty where there are none.
-	//
-	// A list rather than one name, because these tools search an ordered list
-	// of filenames rather than a single one. Any higher-ranked file left in
-	// place governs, and forge's config then sits unread with every verb
-	// reporting the repo converged. Two active repos hold such a file: one a
-	// .markdownlint.jsonc, one a bare .prettierrc.
-	supersedes []string
-	// toolchainOf names the declared language whose toolchain release fills
-	// the template's toolchain.Pin, or is empty where the template names no
-	// version.
-	toolchainOf string
-}
-
-// Deployed to every repo, or gated on a declared category. The three generic
-// ones are generic because the shell block is: a repo that got the hook without
-// .editorconfig would be formatted at shfmt's tab default, and one without
-// .shellcheckrc would follow sourced files it cannot resolve.
-//
-// Every one is a format with a comment syntax, so every one carries managedMark
-// on its first line. markdownlint and prettier are configured in YAML rather
-// than JSON for that reason alone: JSON has no comment, and a marker key is not
-// a substitute — markdownlint ignores an unknown key silently but prettier
-// prints `Ignored unknown option` to stderr on every run.
-var toolConfigs = []toolConfig{
-	{
-		asset: "configs/markdownlint.yml", rel: ".markdownlint.yaml",
-		supersedes: []string{".markdownlint.jsonc", ".markdownlint.json"},
-	},
-	{asset: "configs/editorconfig.ini", rel: ".editorconfig"},
-	{asset: "configs/shellcheckrc.ini", rel: ".shellcheckrc"},
-	{asset: "configs/golangci.yml", rel: ".golangci.yml", category: config.StackGo},
-	{asset: "configs/rustfmt.toml", rel: "rustfmt.toml", category: config.StackRust},
-	{asset: "configs/rust-toolchain.toml", rel: "rust-toolchain.toml", category: config.StackRust, toolchainOf: "rust"},
-	{
-		asset: "configs/prettierrc.yml", rel: ".prettierrc.yaml", category: config.StackVue,
-		supersedes: []string{".prettierrc", ".prettierrc.json"},
-	},
-	{asset: "configs/prettierignore.txt", rel: ".prettierignore", category: config.StackVue},
-	{asset: "configs/sqlfluff.ini", rel: ".sqlfluff", category: "sql"},
-}
-
 type preCommitState struct {
 	basis        maintenance
 	config       generatedFile
@@ -232,12 +181,12 @@ func strandedToolConfigs(root string, basis maintenance) []reconcile.Change {
 	// in the portfolio still holds a superseded spelling, and looking only for
 	// the current one would take this finding silent across all of them.
 	var generic []string
-	for _, tool := range toolConfigs {
-		if tool.category != "" {
+	for _, tool := range precommit.ToolConfigs {
+		if tool.Category != "" {
 			continue
 		}
 		found := ""
-		for _, rel := range append([]string{tool.rel}, tool.supersedes...) {
+		for _, rel := range append([]string{tool.Rel}, tool.Supersedes...) {
 			if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
 				found = rel
 				break
@@ -357,13 +306,13 @@ func supersededSpelling(root, spelling, rel, want string) (generatedFile, *recon
 // Read from disk here rather than trusted from the plan, for the same reason
 // every other Perform precondition is: the plan was printed before apply ran.
 func replacementInPlace(root string, state preCommitState, spelling string) bool {
-	for _, tool := range toolConfigs {
-		if !slices.Contains(tool.supersedes, spelling) {
+	for _, tool := range precommit.ToolConfigs {
+		if !slices.Contains(tool.Supersedes, spelling) {
 			continue
 		}
 		for _, file := range state.configs {
-			if file.rel == tool.rel {
-				return readGenerated(root, tool.rel, file.want).matches()
+			if file.rel == tool.Rel {
+				return readGenerated(root, tool.Rel, file.want).matches()
 			}
 		}
 	}
@@ -480,21 +429,21 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 	}
 
 	categories := precommit.DeclaredCategories(declared)
-	for _, tool := range toolConfigs {
-		if tool.category != "" && !slices.Contains(categories, tool.category) {
+	for _, tool := range precommit.ToolConfigs {
+		if tool.Category != "" && !slices.Contains(categories, tool.Category) {
 			continue
 		}
-		content, err := fs.ReadFile(t.Assets.PreCommit, tool.asset)
+		content, err := fs.ReadFile(t.Assets.PreCommit, tool.Asset)
 		if err != nil {
-			return nil, fmt.Errorf("reading embedded %s: %w", tool.asset, err)
+			return nil, fmt.Errorf("reading embedded %s: %w", tool.Asset, err)
 		}
 		want := string(content)
-		if tool.rel == ".shellcheckrc" {
+		if tool.Rel == ".shellcheckrc" {
 			want += precommit.ShellcheckDisables(declared)
 		}
-		if tool.toolchainOf != "" {
-			if want, err = pinToolchain(want, t.Assets.Manifest, tool.toolchainOf); err != nil {
-				return nil, fmt.Errorf("%s: %w", tool.rel, err)
+		if tool.ToolchainOf != "" {
+			if want, err = pinToolchain(want, t.Assets.Manifest, tool.ToolchainOf); err != nil {
+				return nil, fmt.Errorf("%s: %w", tool.Rel, err)
 			}
 		}
 
@@ -503,16 +452,16 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 		// were marked. Reported rather than repaired, so check names it and
 		// apply cannot reach it. Asked per file: one hand-written config is no
 		// reason to stop deploying the others.
-		if unattributable(root, tool.rel, want) {
-			state.blockers = append(state.blockers, blockerWithFix(tool.rel,
-				fmt.Sprintf("%s has no %s marker and differs from forge's template; expected the template", tool.rel, managedMark),
-				fmt.Sprintf("delete %s and run apply to take the template", tool.rel)))
+		if unattributable(root, tool.Rel, want) {
+			state.blockers = append(state.blockers, blockerWithFix(tool.Rel,
+				fmt.Sprintf("%s has no %s marker and differs from forge's template; expected the template", tool.Rel, managedMark),
+				fmt.Sprintf("delete %s and run apply to take the template", tool.Rel)))
 			continue
 		}
-		state.configs = append(state.configs, readGenerated(root, tool.rel, want))
+		state.configs = append(state.configs, readGenerated(root, tool.Rel, want))
 
-		for _, spelling := range tool.supersedes {
-			old, finding := supersededSpelling(root, spelling, tool.rel, want)
+		for _, spelling := range tool.Supersedes {
+			old, finding := supersededSpelling(root, spelling, tool.Rel, want)
 			if finding != nil {
 				state.blockers = append(state.blockers, *finding)
 			}

@@ -661,7 +661,7 @@ func Generate(
 		if block == "" {
 			return "", fmt.Errorf("no %s block to run %s in", HooksJob, strings.Join(hooks, ", "))
 		}
-		hookSteps, err := applyHooks(stripDescription(block), hooks)
+		hookSteps, err := applyHooks(applyForgeFiles(stripDescription(block)), hooks)
 		if err != nil {
 			return "", err
 		}
@@ -976,6 +976,18 @@ func applyHooks(block string, hooks []string) (string, error) {
 		steps[i] = strings.ReplaceAll(template, hookPlaceholder, hook)
 	}
 	return strings.Join(slices.Concat(lines[:start], []string{strings.Join(steps, "\n\n")}, lines[end:]), "\n"), nil
+}
+
+// applyForgeFiles resolves the hooks block's {{forgefiles}} placeholder to a
+// shell case pattern matching each file that forge writes or requires and a
+// hook's result depends on. A change to one makes the job check every file. The
+// block itself names only the files that forge declares nowhere else.
+func applyForgeFiles(content string) string {
+	names := []string{precommit.ConfigPath, NodeVersionFile, filepath.Base(WorkflowPath)}
+	for _, tool := range precommit.ToolConfigs {
+		names = append(names, filepath.Base(tool.Rel))
+	}
+	return strings.ReplaceAll(content, "{{forgefiles}}", strings.Join(names, " | "))
 }
 
 // jobTitle is a component job's name in the run's listing: its block's title,
