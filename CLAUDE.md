@@ -412,8 +412,8 @@ second render would also suffix hook ids that pre-commit-terraform does not defi
 precommit die would write. CI runs the committed file, and the two differ wherever that die is
 blocked or not yet applied. A list taken from the owed config would name hooks the file lacks.
 `apply` measures the ci die again on a repo where the precommit die wrote, so one apply lands a new
-block's hook and the step that runs it. A repo declaring no components gets a workflow holding this
-job alone, wherever forge maintains its pre-commit config. The job runs hooks by id, so a custom
+block's hook and the step that runs it. When a repo declares no components and forge maintains its
+pre-commit config, its workflow holds this job and `added-findings`. The hooks job runs hooks by id, so a custom
 alias sharing an id runs with it. It drops a hook off the `pre-commit` stage, and every hook in a
 custom section: several need a workstation, such as a running dev stack or a local editor install.
 It also drops refcheck, which runs only at commit. refcheck tests a `~` path against the box. A desk
