@@ -617,9 +617,9 @@ retraction. `uv run --no-project` stops uv building the repo being edited just t
 
 **The `precommit` die installs the git hooks for every stage the config declares**, where the registry
 declares the repo; an uninstalled stage means those hooks silently never run. On a repo maintained by
-the stamp alone, the same stages are measured and reported `ByHand` rather than installed. Stages are
-parsed from the `stages:` lists, never substring-matched, because `commit-msg` is a substring of
-`prepare-commit-msg`.
+the stamp alone, the same stages are measured and reported `ByHand` rather than installed.
+`installableStages` reads them from the parsed config, custom sections included, and leaves out
+`manual`, which git has no hook for.
 
 **The `openbao-login` die writes `release/with-openbao-login` whole, from `ci/scripts/`, into every
 repo declaring `toolchain.openbao_login`.** A CI job logs in to OpenBao before it installs anything,

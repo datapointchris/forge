@@ -82,6 +82,9 @@ func testAssets(t *testing.T) reconcile.Assets {
 	}
 }
 
+// blockStages are the stages the shipped pre-commit blocks run at.
+var blockStages = []string{"pre-commit", "commit-msg"}
+
 // fixture builds a repo in a temp directory and the Target that addresses it.
 //
 // The .git directory is what makes this a repo rather than a directory, which
@@ -92,8 +95,7 @@ func testAssets(t *testing.T) reconcile.Assets {
 // declared stage as uninstalled, and applying that runs `pre-commit install
 // --install-hooks` — an external tool and a network fetch, in a suite that must
 // stay runnable with neither. An installed repo is also the steady state the
-// other assertions are about. Written from hookStages so the fixture cannot
-// drift from the die that reads them.
+// other assertions are about.
 func fixture(t *testing.T, declared *config.Toolchain, files map[string]string) reconcile.Target {
 	t.Helper()
 
@@ -102,7 +104,7 @@ func fixture(t *testing.T, declared *config.Toolchain, files map[string]string) 
 	if err := os.MkdirAll(hooks, 0o755); err != nil {
 		t.Fatalf("mkdir .git/hooks: %s", err)
 	}
-	for _, stage := range hookStages {
+	for _, stage := range blockStages {
 		stub := "#!/usr/bin/env bash\n# installed by pre-commit\n"
 		if err := os.WriteFile(filepath.Join(hooks, stage), []byte(stub), 0o755); err != nil {
 			t.Fatalf("write hook %s: %s", stage, err)

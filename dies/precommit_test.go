@@ -221,16 +221,26 @@ func TestPreCommitIgnoresARepoDeclaringNoToolchain(t *testing.T) {
 	}
 }
 
-func TestDeclaredStagesParsesEachListEntry(t *testing.T) {
-	// commit-msg is a substring of prepare-commit-msg, which is why this is
-	// parsed rather than substring-matched.
-	got := declaredStages("default_stages: [pre-commit]\n  stages: [prepare-commit-msg]\n")
+// The fixture installs only the stages the blocks use, so what is left to
+// install is what the custom section names. git has no hook for manual.
+func TestPreCommitInstallsTheStagesACustomHookNames(t *testing.T) {
+	custom := "# > custom:after:all - our own hooks\n" +
+		"  - repo: local\n    hooks:\n" +
+		"      - id: collect\n        name: collect\n        entry: \"true\"\n        language: system\n" +
+		"        stages: [post-commit, manual]\n" +
+		"      - id: suite\n        name: suite\n        entry: \"true\"\n        language: system\n" +
+		"        stages:\n          - pre-push\n"
+	target := fixture(t, stacks("shell"), map[string]string{precommit.ConfigPath: strandedStamp + "\n" + custom})
 
-	if has(got, "commit-msg") {
-		t.Errorf("commit-msg matched inside prepare-commit-msg: %v", got)
+	var installs []string
+	for _, item := range plannedItems(reconcile.Assess(t.Context(), target, PreCommit{})) {
+		if stage, ok := strings.CutPrefix(item, ".git/hooks/"); ok {
+			installs = append(installs, stage)
+		}
 	}
-	if !has(got, "prepare-commit-msg") || !has(got, "pre-commit") {
-		t.Errorf("stages = %v, want both declared entries", got)
+
+	if want := []string{"post-commit", "pre-push"}; !slices.Equal(installs, want) {
+		t.Errorf("plan installs %v, want %v", installs, want)
 	}
 }
 
@@ -350,7 +360,7 @@ func TestPrecommitLeavesAnUnstampedConfigAlone(t *testing.T) {
 func TestPrecommitDoesNotInstallHooksInARepoItOnlyStamped(t *testing.T) {
 	ctx := t.Context()
 	target := fixture(t, nil, map[string]string{precommit.ConfigPath: strandedStamp})
-	for _, stage := range hookStages {
+	for _, stage := range blockStages {
 		if err := os.Remove(target.Path(".git", "hooks", stage)); err != nil {
 			t.Fatalf("remove hook %s: %s", stage, err)
 		}
@@ -381,7 +391,7 @@ func TestPrecommitFindsTheHooksOfALinkedWorktree(t *testing.T) {
 		t.Fatalf("git worktree add: %s", err)
 	}
 
-	config := "default_stages: [" + strings.Join(hookStages, ", ") + "]\n"
+	config := "default_stages: [" + strings.Join(blockStages, ", ") + "]\n"
 	if missing := uninstalledHooks(ctx, linked, config); len(missing) != 0 {
 		t.Errorf("the worktree reports %v uninstalled, and the main checkout holds all of them", missing)
 	}
@@ -392,7 +402,7 @@ func TestPrecommitFindsTheHooksOfALinkedWorktree(t *testing.T) {
 func TestPrecommitStillInstallsHooksWhereTheRegistryDeclaresTheRepo(t *testing.T) {
 	ctx := t.Context()
 	target := fixture(t, stacks("shell"), map[string]string{precommit.ConfigPath: strandedStamp})
-	for _, stage := range hookStages {
+	for _, stage := range blockStages {
 		if err := os.Remove(target.Path(".git", "hooks", stage)); err != nil {
 			t.Fatalf("remove hook %s: %s", stage, err)
 		}
@@ -413,12 +423,12 @@ func TestPrecommitStillInstallsHooksWhereTheRegistryDeclaresTheRepo(t *testing.T
 
 // A stamped repo's config names hook stages, and forge does not install them
 // there. Dropping the finding as well let apply write that config and plan then
-// report converged over a state the die's own hookStages comment defines as
-// broken — a commit gate declared in the config and absent from .git/hooks.
+// report converged over a broken state — a commit gate declared in the config
+// and absent from .git/hooks.
 func TestPrecommitReportsUninstalledHooksItMayNotInstallInAStampedRepo(t *testing.T) {
 	ctx := t.Context()
 	target := fixture(t, nil, map[string]string{precommit.ConfigPath: strandedStamp})
-	for _, stage := range hookStages {
+	for _, stage := range blockStages {
 		if err := os.Remove(target.Path(".git", "hooks", stage)); err != nil {
 			t.Fatalf("remove hook %s: %s", stage, err)
 		}

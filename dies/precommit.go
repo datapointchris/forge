@@ -99,15 +99,6 @@ var toolConfigs = []toolConfig{
 	{asset: "configs/sqlfluff.ini", rel: ".sqlfluff", category: "sql"},
 }
 
-// hookStages are the stages a generated config can use. Every one it names has
-// to be installed, or those hooks silently never run — a config declaring
-// commit-msg without the git hook in place looks correct and does nothing.
-//
-// A stage no block declares does not belong here: installHooks passes the whole
-// list to `pre-commit install -t`, so an entry nothing can reach still writes a
-// git hook into every repo.
-var hookStages = []string{"pre-commit", "commit-msg"}
-
 type preCommitState struct {
 	basis        maintenance
 	config       generatedFile
@@ -535,7 +526,7 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 	// hook forge never installed, and it does not make an uninstalled stage
 	// stop mattering either: the config names the stage, so the hooks it names
 	// silently never run. Not measuring it let apply write that config and plan
-	// then report converged over the state hookStages above defines as broken.
+	// then report converged over a config whose hooks do nothing.
 	// Diff decides who may fix it; this decides whether anyone is told.
 	state.missingHooks = uninstalledHooks(ctx, root, wanted)
 
@@ -569,22 +560,40 @@ func pinToolchain(template string, manifest *toolchain.Toolchain, language strin
 	return template, nil
 }
 
-// stageList matches a `stages: [...]` or `default_stages: [...]` declaration.
-//
-// Parsed rather than substring-matched. "commit-msg" is a substring of
-// "prepare-commit-msg", so a bare Contains reported the commit-msg hook missing
-// in every repo that declared only the prepare one — a false finding in 37
-// repos, found by running this against the portfolio.
-var stageList = regexp.MustCompile(`stages:\s*\[([^\]]*)\]`)
+// manualStage is the one pre-commit stage git has no hook for. Its hooks run
+// only when a person asks for them, so there is nothing to install.
+const manualStage = "manual"
 
-// declaredStages is every stage the generated config names.
-func declaredStages(generated string) []string {
+// installableStages is every stage the config names that a git hook runs, in a
+// block or a custom section. Each has to be installed, or its hooks silently
+// never run: a config declaring commit-msg without the git hook in place looks
+// correct and does nothing.
+//
+// Read as YAML, because a custom section spells its list however its author did.
+// A config that is not YAML names no stage here, and validateConfig reports it.
+func installableStages(generated string) []string {
+	var parsed struct {
+		DefaultStages []string `yaml:"default_stages"`
+		Repos         []struct {
+			Hooks []struct {
+				Stages []string `yaml:"stages"`
+			} `yaml:"hooks"`
+		} `yaml:"repos"`
+	}
+	if err := yaml.Unmarshal([]byte(generated), &parsed); err != nil {
+		return nil
+	}
+
+	named := parsed.DefaultStages
+	for _, repo := range parsed.Repos {
+		for _, hook := range repo.Hooks {
+			named = append(named, hook.Stages...)
+		}
+	}
 	var stages []string
-	for _, match := range stageList.FindAllStringSubmatch(generated, -1) {
-		for _, name := range strings.Split(match[1], ",") {
-			if name = strings.TrimSpace(name); name != "" && !slices.Contains(stages, name) {
-				stages = append(stages, name)
-			}
+	for _, stage := range named {
+		if stage != manualStage && !slices.Contains(stages, stage) {
+			stages = append(stages, stage)
 		}
 	}
 	return stages
@@ -596,13 +605,8 @@ func uninstalledHooks(ctx context.Context, root, generated string) []string {
 		return nil
 	}
 
-	used := declaredStages(generated)
-
 	var missing []string
-	for _, stage := range hookStages {
-		if !slices.Contains(used, stage) {
-			continue
-		}
+	for _, stage := range installableStages(generated) {
 		data, err := os.ReadFile(filepath.Join(hooksDir(ctx, root), stage))
 		if err != nil || !strings.Contains(string(data), "pre-commit") {
 			missing = append(missing, stage)
@@ -751,7 +755,7 @@ func (p PreCommit) Perform(ctx context.Context, t reconcile.Target, change recon
 	state := observed.(preCommitState)
 
 	if strings.HasPrefix(change.Item, ".git/hooks/") {
-		return installHooks(ctx, t.Repo.Path, change)
+		return installHooks(ctx, t.Repo.Path, state.missingHooks, change)
 	}
 
 	if change.Item == precommit.ConfigPath {
@@ -801,17 +805,16 @@ func writeIfStale(root string, file generatedFile, change reconcile.Change) (rec
 	return reconcile.Outcome{Change: change, Status: reconcile.Done, Message: "wrote " + file.rel}, nil
 }
 
-// installHooks installs every stage at once. `pre-commit install` is not
+// installHooks installs every missing stage at once. `pre-commit install` is not
 // per-stage cheap, and the stages are decided by one config, so the first
 // change of a batch carries its siblings and they report Skipped.
-func installHooks(ctx context.Context, root string, change reconcile.Change) (reconcile.Outcome, error) {
-	stage := strings.TrimPrefix(change.Item, ".git/hooks/")
-	if data, err := os.ReadFile(filepath.Join(hooksDir(ctx, root), stage)); err == nil && strings.Contains(string(data), "pre-commit") {
+func installHooks(ctx context.Context, root string, missing []string, change reconcile.Change) (reconcile.Outcome, error) {
+	if !slices.Contains(missing, strings.TrimPrefix(change.Item, ".git/hooks/")) {
 		return reconcile.Outcome{Change: change, Status: reconcile.Skipped, Message: "already installed"}, nil
 	}
 
 	args := []string{"install", "--install-hooks"}
-	for _, name := range hookStages {
+	for _, name := range missing {
 		args = append(args, "-t", name)
 	}
 	if _, err := runIn(ctx, root, "pre-commit", args...); err != nil {
