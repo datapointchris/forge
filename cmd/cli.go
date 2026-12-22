@@ -263,7 +263,7 @@ func resolveTools(cmd *cobra.Command, args []string, opts clisurface.Options) ([
 
 	cfg, err := loadRepos(cmd)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load repo registry: %w", err)
+		return nil, nil, err
 	}
 	found, unresolved := cliaudit.Discover(cfg.Repos)
 	tools := make([]*clisurface.Tool, 0, len(found))

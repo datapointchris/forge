@@ -97,7 +97,7 @@ func runPins(cmd *cobra.Command, args []string, write bool) error {
 	}
 	cfg, err := loadRepos(cmd)
 	if err != nil {
-		return fmt.Errorf("load repo registry: %w", err)
+		return err
 	}
 	selected, err := selectRepos("repos", cfg.Repos, args[:1])
 	if err != nil {

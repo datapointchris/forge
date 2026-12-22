@@ -266,20 +266,23 @@ type SyncerConfig struct {
 	Repos       []Repo   `json:"repos"`
 }
 
+// LoadSyncerConfig reads the registry at path. It adds no sentence about the path
+// to a read error, because the caller knows which layer chose the path and says
+// both once.
 func LoadSyncerConfig(path string) (*SyncerConfig, error) {
 	expanded, err := ExpandTilde(path)
 	if err != nil {
-		return nil, fmt.Errorf("expanding config path: %w", err)
+		return nil, err
 	}
 
 	data, err := os.ReadFile(expanded)
 	if err != nil {
-		return nil, fmt.Errorf("reading config file %s: %w", expanded, err)
+		return nil, err
 	}
 
 	var cfg SyncerConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+		return nil, fmt.Errorf("parsing it as JSON: %w", err)
 	}
 
 	for i := range cfg.Repos {

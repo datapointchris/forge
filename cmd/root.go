@@ -196,6 +196,9 @@ func addRegistryFlag(cmd *cobra.Command) {
 // that opens the registry without declaring -c would silently ignore a path
 // someone typed, and this names it instead. That is the half a list of carriers
 // cannot see, since such a command is absent from both sides of the comparison.
+//
+// A registry it cannot read is a refusal, so each command exits 3 for it. 1 is
+// the answer for a failing suite or a pending change, and nothing was measured.
 func loadRepos(cmd *cobra.Command) (*config.SyncerConfig, error) {
 	// LocalFlags covers a command's own declaration, persistent or not;
 	// InheritedFlags covers the namespace form. Together they are what the help
@@ -204,8 +207,51 @@ func loadRepos(cmd *cobra.Command) (*config.SyncerConfig, error) {
 		return nil, fmt.Errorf("%s reads the repo registry without declaring -c, "+
 			"so a path passed there would be ignored", cmd.CommandPath())
 	}
+	load := config.LoadRepos
 	if cfgPath != "" {
-		return config.LoadSyncerConfig(cfgPath)
+		load = func() (*config.SyncerConfig, error) { return config.LoadSyncerConfig(cfgPath) }
 	}
-	return config.LoadRepos()
+	registry, err := load()
+	if err != nil {
+		path, layer := resolveReposPath()
+		return nil, refused(unreadableRegistry(path, layer, err))
+	}
+	return registry, nil
+}
+
+// unreadableRegistry says which registry could not be read and what chose it.
+// A missing one also names each way to choose another, because on a new machine
+// nothing has chosen one yet.
+func unreadableRegistry(path, layer string, err error) error {
+	// A layer that is a key in forge's config ends in that file's path.
+	if key, file, found := strings.Cut(layer, " in "); found {
+		layer = key + " in " + tildePath(file)
+	}
+	where := fmt.Sprintf("%s (chosen by %s)", tildePath(path), layer)
+
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("no repo registry at %s\n\n"+
+			"Set `repos_registry` in forge's config to the file that lists this machine's\n"+
+			"repos. Export FORGE_REPOS_REGISTRY or pass -c <path> to name one for a single\n"+
+			"run. `forge config show` prints where forge looks and which layer answered", where)
+	}
+	// The path is already in the sentence, so only the reason is taken from an
+	// error that names it too.
+	var failedRead *fs.PathError
+	if errors.As(err, &failedRead) {
+		err = failedRead.Err
+	}
+	return fmt.Errorf("cannot read the repo registry at %s: %w", where, err)
+}
+
+// tildePath is path with the home directory written as ~, as a person types it.
+func tildePath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if rest, inHome := strings.CutPrefix(path, strings.TrimSuffix(home, "/")+"/"); inHome {
+		return "~/" + rest
+	}
+	return path
 }

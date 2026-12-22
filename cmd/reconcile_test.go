@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +138,28 @@ func TestADeclarationThatWillNotLoadExits3AndSaysWhy(t *testing.T) {
 			if !strings.Contains(stderr.String(), "versions_file") {
 				t.Errorf("repos %s printed %q, want the reason naming versions_file", verb, stderr.String())
 			}
+		}
+	}
+}
+
+// 1 is the answer for a failing suite or a pending change, so a caller would
+// read it as one when no repo was ever looked at.
+func TestARegistryThatWillNotLoadExits3OnEveryCommandThatOpensIt(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Cleanup(func() { cfgPath = "" })
+	missing := filepath.Join(t.TempDir(), "repos.json")
+
+	for _, line := range [][]string{
+		{"test"},
+		{"lint"},
+		{"pins", "plan", "alpha", "npm:vite=7.1.11"},
+		{"cli", "spec"},
+		{"repos", "list"},
+		{"repos", "plan"},
+		{"directories", "list"},
+	} {
+		if code := exitCode(io.Discard, runLine(t, append(line, "-c", missing)...)); code != 3 {
+			t.Errorf("forge %s with no registry exits %d, want 3", strings.Join(line, " "), code)
 		}
 	}
 }

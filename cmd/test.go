@@ -55,7 +55,7 @@ func init() {
 func runTest(cmd *cobra.Command, args []string) error {
 	cfg, err := loadRepos(cmd)
 	if err != nil {
-		return fmt.Errorf("load repo registry: %w", err)
+		return err
 	}
 	selected, err := selectRepos("repos", cfg.Repos, args)
 	if err != nil {

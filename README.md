@@ -88,7 +88,8 @@ The reconcile verbs, `test`, `lint`, the `pins` verbs, the `cli` verbs, the `die
 Exit codes follow terraform's `-detailed-exitcode`: 0 converged, 1 changes pending, 2 usage, 3
 something is wrong. `plan` answers 0 or 1, and 3 only on a refusal. `check` answers 0 or 3 and never
 1, because a repo behind the standard is drift rather than a fault. `test`, `lint` and
-`directories run` exit 1 when something failed.
+`directories run` exit 1 when something failed. When forge cannot read the registry, each command
+that opens it exits 3 and names the path and what chose it.
 
 ## Which surface answers which question
 
