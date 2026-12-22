@@ -449,8 +449,9 @@ fetches only the base commit. pre-commit falls back to a two-dot diff where two 
 history on disk, and refcheck's `--moves` reads the range as one. Where no earlier commit can be
 fetched, as on a repo's first push, the job checks every file and says so in a notice.
 
-**Every generated workflow carries one more job, `added-findings`. It fails a change only on a high
-or critical finding that the base lacks.** It runs `trivy fs --scanners vuln,misconfig --severity
+**Every generated workflow carries one more job, `added-findings`. It fails a change on a high or
+critical finding that the base lacks.** It also fails when Trivy cannot read either commit, because
+a comparison with one side unread answers nothing. It runs `trivy fs --scanners vuln,misconfig --severity
 HIGH,CRITICAL` over the head commit and over the base, each read from git. It keys a finding on its
 file, its id, and its package or misconfigured resource. Where the head holds a key more often than
 the base, each extra one counts as added. So the job never fails on a finding that the base already
