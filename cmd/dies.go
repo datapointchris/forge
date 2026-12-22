@@ -139,11 +139,10 @@ func diesAsJSON(selected []reconcile.Die) ([]dieJSON, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve stats path: %w", err)
 	}
-	records, err := dies.LoadStats(statsPath)
+	summaries, err := dies.LoadSummaries(statsPath)
 	if err != nil {
 		return nil, err
 	}
-	summaries := dies.SummaryByDie(records)
 
 	entries := make([]dieJSON, 0, len(selected))
 	for _, die := range selected {
@@ -255,11 +254,11 @@ func dieSummaries() map[string]dies.DieSummary {
 	if err != nil {
 		return nil
 	}
-	records, err := dies.LoadStats(statsPath)
-	if err != nil || len(records) == 0 {
+	summaries, err := dies.LoadSummaries(statsPath)
+	if err != nil {
 		return nil
 	}
-	return dies.SummaryByDie(records)
+	return summaries
 }
 
 // recordRun appends what a reconcile run did, so `dies stats` answers which

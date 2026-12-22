@@ -57,35 +57,39 @@ func RecordRun(statsPath string, record RunRecord) error {
 }
 
 func LoadStats(statsPath string) ([]RunRecord, error) {
+	var records []RunRecord
+	err := eachRun(statsPath, func(line []byte) {
+		var rec RunRecord
+		if json.Unmarshal(line, &rec) == nil {
+			records = append(records, rec)
+		}
+	})
+	return records, err
+}
+
+// eachRun hands each line of the run log to read, in the order they were
+// written. A log that does not exist has no lines. A run cut short can leave
+// half a line, so read skips a line that will not parse.
+func eachRun(statsPath string, read func(line []byte)) error {
 	f, err := os.Open(statsPath)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("opening stats file: %w", err)
+		return fmt.Errorf("opening stats file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
-	var records []RunRecord
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+		if line := scanner.Bytes(); len(line) > 0 {
+			read(line)
 		}
-		var rec RunRecord
-		if err := json.Unmarshal(line, &rec); err != nil {
-			// Skip malformed lines (crash resilience)
-			continue
-		}
-		records = append(records, rec)
 	}
-
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("reading stats: %w", err)
+		return fmt.Errorf("reading stats: %w", err)
 	}
-
-	return records, nil
+	return nil
 }
 
 func StatsForDie(records []RunRecord, name string) []RunRecord {
@@ -166,15 +170,30 @@ type DieSummary struct {
 	LastRun  time.Time
 }
 
-func SummaryByDie(records []RunRecord) map[string]DieSummary {
+// LoadSummaries counts each die's runs in the log and finds its last one.
+//
+// It decodes two fields of each line and keeps no record. A line also holds a
+// result per repo, and the log gains a line per die on every run, so decoding
+// all of it costs more than the count is worth.
+func LoadSummaries(statsPath string) (map[string]DieSummary, error) {
 	summaries := make(map[string]DieSummary)
-	for _, r := range records {
-		s := summaries[r.Die]
-		s.RunCount++
-		if r.Timestamp.After(s.LastRun) {
-			s.LastRun = r.Timestamp
+	err := eachRun(statsPath, func(line []byte) {
+		var run struct {
+			Die       string    `json:"die"`
+			Timestamp time.Time `json:"timestamp"`
 		}
-		summaries[r.Die] = s
+		if json.Unmarshal(line, &run) != nil {
+			return
+		}
+		s := summaries[run.Die]
+		s.RunCount++
+		if run.Timestamp.After(s.LastRun) {
+			s.LastRun = run.Timestamp
+		}
+		summaries[run.Die] = s
+	})
+	if err != nil {
+		return nil, err
 	}
-	return summaries
+	return summaries, nil
 }
