@@ -19,13 +19,21 @@ import (
 var lintCmd = &cobra.Command{
 	Use:   "lint [repo...]",
 	Short: "Run each repo's standard pre-commit hooks over every file",
-	Long: `Run every hook a standard block put in each repo's committed
-.pre-commit-config.yaml, over every file the repo tracks.
+	Long: `Run the standard hooks in each repo's committed .pre-commit-config.yaml,
+over every file the repo tracks.
 
-The hooks are the ones the repo's generated CI runs, read the same way. CI
-runs them over what a push changed, and this runs them over every file, so it
-can fail where CI passes. A hook in a custom section is not run: some need a
-workstation, such as one driving an editor or a local stack.
+Three kinds of hook are not run:
+  - refcheck, whose verdict depends on what is on this machine.
+  - A hook at another stage, such as one that reads the commit message.
+  - A hook in a custom section. Some need a workstation, such as one driving
+    an editor or a local stack.
+
+The repo's generated CI chooses its hooks by the same rule, with one more left
+out. In a repo with a Go component, its Go job runs the tests that
+go-test-repo-mod would. This command still runs that hook.
+
+CI runs the hooks over what a push changed, and this runs them over every
+file, so it can fail where CI passes.
 
 Each repo is linted in a throwaway clone of its HEAD under forge's cache,
 because several hooks rewrite what they check. The checkout is never written,
