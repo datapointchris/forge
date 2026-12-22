@@ -7,10 +7,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/datapointchris/goclikit"
 	"github.com/datapointchris/goselfupdate/autoupdate"
+	"github.com/datapointchris/gotermstyle"
 	"github.com/datapointchris/gotermstyle/cobrahelp"
 	"github.com/spf13/cobra"
 
@@ -129,16 +132,31 @@ func exitCode(w io.Writer, err error) int {
 
 // wrapList joins words with commas into indented lines no wider than width.
 func wrapList(words []string, indent string, width int) string {
+	listed := slices.Clone(words)
+	for i := range len(listed) - 1 {
+		listed[i] += ","
+	}
+	return wrapWords(listed, indent, width)
+}
+
+// wrapCell is text wrapped to the terminal inside the column that starts after
+// used others, for a caller that has already printed those on the first line.
+func wrapCell(text string, used int) string {
+	indent := strings.Repeat(" ", used)
+	return strings.TrimPrefix(wrapWords(strings.Fields(text), indent, gotermstyle.Columns()), indent)
+}
+
+// wrapWords joins words with spaces into indented lines no wider than width. A
+// word wider than its line gets one of its own. Widths count characters, since
+// an em dash is one column and three bytes.
+func wrapWords(words []string, indent string, width int) string {
 	var lines []string
 	line := indent
-	for i, word := range words {
-		if i < len(words)-1 {
-			word += ","
-		}
+	for _, word := range words {
 		switch {
 		case line == indent:
 			line += word
-		case len(line)+1+len(word) > width:
+		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) > width:
 			lines = append(lines, line)
 			line = indent + word
 		default:

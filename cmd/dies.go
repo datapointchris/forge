@@ -109,13 +109,12 @@ func completeDieNames(_ *cobra.Command, args []string, _ string) ([]string, cobr
 
 func runDiesList(cmd *cobra.Command, _ []string) error {
 	summaries := dieSummaries()
-	cyan := color.New(color.FgHiCyan)
 	dim := color.New(color.Faint)
 
 	out := cmd.OutOrStdout()
 	row(out, "\n")
 	for _, die := range dies.Builtin() {
-		row(out, "  %s %s\n", cyan.Sprintf("%-20s", die.Name()), die.Description())
+		printDieRow(out, die)
 		if s, ok := summaries[die.Name()]; ok {
 			row(out, "  %-20s %s\n", "", dim.Sprintf("runs: %d │ last: %s", s.RunCount, s.LastRun.Format("2006-01-02 15:04")))
 		}
@@ -136,7 +135,7 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 
 	row(out, "\n%s\n", boldCyan.Sprint(die.Name()))
 	row(out, "%s\n", color.New(color.FgHiCyan).Sprint(strings.Repeat("─", len(die.Name()))))
-	row(out, "  %s %s\n", yellow.Sprint("Description:"), die.Description())
+	row(out, "  %s %s\n", yellow.Sprint("Description:"), wrapCell(die.Description(), len("  Description: ")))
 	row(out, "  %s        %s\n", yellow.Sprint("Tags:"), strings.Join(die.Tags(), ", "))
 
 	if s, ok := dieSummaries()[die.Name()]; ok {
@@ -154,11 +153,17 @@ func runDiesSearch(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	cyan := color.New(color.FgHiCyan)
 	for _, die := range matches {
-		row(out, "  %s %s\n", cyan.Sprintf("%-20s", die.Name()), die.Description())
+		printDieRow(out, die)
 	}
 	return nil
+}
+
+// printDieRow writes a die's name and, beside it, its description wrapped
+// inside its own column.
+func printDieRow(w io.Writer, die reconcile.Die) {
+	name := fmt.Sprintf("%-20s", die.Name())
+	row(w, "  %s %s\n", color.New(color.FgHiCyan).Sprint(name), wrapCell(die.Description(), len("  "+name+" ")))
 }
 
 // row writes one console line, discarding the write error: there is nothing a
