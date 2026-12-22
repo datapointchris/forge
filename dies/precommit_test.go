@@ -390,8 +390,10 @@ func TestPrecommitFindsTheHooksOfALinkedWorktree(t *testing.T) {
 		t.Fatalf("git worktree add: %s", err)
 	}
 
+	target := checkout
+	target.Repo.Path = linked
 	config := "default_stages: [" + strings.Join(blockStages, ", ") + "]\n"
-	if missing := uninstalledHooks(ctx, linked, config); len(missing) != 0 {
+	if missing := uninstalledHooks(ctx, target, config); len(missing) != 0 {
 		t.Errorf("the worktree reports %v uninstalled, and the main checkout holds all of them", missing)
 	}
 }

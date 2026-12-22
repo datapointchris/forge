@@ -481,7 +481,7 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 	// silently never run. Not measuring it let apply write that config and plan
 	// then report converged over a config whose hooks do nothing.
 	// Diff decides who may fix it; this decides whether anyone is told.
-	state.missingHooks = uninstalledHooks(ctx, root, wanted)
+	state.missingHooks = uninstalledHooks(ctx, t, wanted)
 
 	// A schema-valid config can still fail on the first commit, which is the
 	// check `pre-commit validate-config` cannot make.
@@ -553,14 +553,15 @@ func installableStages(generated string) []string {
 }
 
 // uninstalledHooks returns the stages the config uses whose git hook is absent.
-func uninstalledHooks(ctx context.Context, root, generated string) []string {
-	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+func uninstalledHooks(ctx context.Context, t reconcile.Target, generated string) []string {
+	if !t.Versioned() {
 		return nil
 	}
 
+	dir := hooksDir(ctx, t)
 	var missing []string
 	for _, stage := range installableStages(generated) {
-		data, err := os.ReadFile(filepath.Join(hooksDir(ctx, root), stage))
+		data, err := os.ReadFile(filepath.Join(dir, stage))
 		if err != nil || !strings.Contains(string(data), "pre-commit") {
 			missing = append(missing, stage)
 		}
@@ -568,17 +569,28 @@ func uninstalledHooks(ctx context.Context, root, generated string) []string {
 	return missing
 }
 
-// hooksDir is where git runs root's hooks from. In a linked worktree .git is a
-// file, and the hooks are the main checkout's, so .git/hooks names nothing there.
-// Where git cannot answer, the path is .git/hooks.
-func hooksDir(ctx context.Context, root string) string {
-	path, err := runIn(ctx, root, "git", "rev-parse", "--git-path", "hooks")
+// hooksDirKey is the memo key for where git runs a target's hooks from.
+type hooksDirKey struct{}
+
+// hooksDir is where git runs the target's hooks from. In a linked worktree .git
+// is a file, and the hooks are the main checkout's, so .git/hooks names nothing
+// there. Where git cannot answer, the path is .git/hooks.
+//
+// git's answer is kept on the target's memo, because every Perform observes the
+// repo again and no die moves the directory. The files in it are read live. The
+// fallback is not kept, so git is asked again next time.
+func hooksDir(ctx context.Context, t reconcile.Target) string {
+	if kept, ok := t.Memo.Load(hooksDirKey{}); ok {
+		return kept.(string)
+	}
+	path, err := runIn(ctx, t.Repo.Path, "git", "rev-parse", "--git-path", "hooks")
 	if err != nil || path == "" {
-		return filepath.Join(root, ".git", "hooks")
+		return t.Path(".git", "hooks")
 	}
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
+		path = t.Path(path)
 	}
+	t.Memo.Store(hooksDirKey{}, path)
 	return path
 }
 
