@@ -88,7 +88,7 @@ var pythonIgnores = []string{
 func rustIgnores(components []config.Component) []string {
 	var entries []string
 	for _, component := range components {
-		if component.Stack != "rust" {
+		if component.Stack != config.StackRust {
 			continue
 		}
 		line := "/target"
@@ -133,7 +133,7 @@ func (Gitignore) Diff(t reconcile.Target, observed reconcile.Observation) ([]rec
 	}
 
 	var entries []string
-	if slices.Contains(t.Repo.Toolchain.Stacks(), "python") {
+	if slices.Contains(t.Repo.Toolchain.Stacks(), config.StackPython) {
 		entries = append(entries, pythonIgnores...)
 	}
 	if t.Repo.Toolchain != nil {

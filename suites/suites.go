@@ -69,10 +69,22 @@ func (r Result) OK() bool { return r.Outcome == Passed || r.Outcome == NoSuite }
 // waiting a few minutes to be sure about rather than reporting as flaky.
 const Timeout = 5 * time.Minute
 
-// tested are the stacks that carry a suite. The rest — actions, docker,
+// suitePlan is what to run in a component's directory, or why there is nothing
+// to run. Answering before executing is what separates "this repo has no tests"
+// from "this repo's tests failed", which an exit code alone cannot distinguish
+// for every stack.
+type suitePlan func(dir string) (argv []string, outcome Outcome, note string)
+
+// suitePlans holds every stack that carries a suite. The rest — actions, docker,
 // terraform, shell and lua — are linted rather than tested, and asking them for
 // a test result would produce a row that is `no_suite` forever and says nothing.
-var tested = map[string]bool{"go": true, "python": true, "rust": true, "vue": true, "node": true}
+var suitePlans = map[string]suitePlan{
+	config.StackGo:     planGo,
+	config.StackPython: planPython,
+	config.StackRust:   planRust,
+	config.StackVue:    planPackageScript,
+	config.StackNode:   planPackageScript,
+}
 
 // Run executes every testable component of one repo, in declaration order.
 func Run(repo config.Repo) []Result {
@@ -161,15 +173,16 @@ func RunWith(repo config.Repo, run runner) []Result {
 
 	var results []Result
 	for _, component := range repo.Toolchain.Components {
-		if !tested[component.Stack] {
+		plan, carriesSuite := suitePlans[component.Stack]
+		if !carriesSuite {
 			continue
 		}
-		results = append(results, runComponent(repo.Name, root, component, run))
+		results = append(results, runComponent(repo.Name, root, component, plan, run))
 	}
 	return results
 }
 
-func runComponent(name, root string, component config.Component, run runner) Result {
+func runComponent(name, root string, component config.Component, plan suitePlan, run runner) Result {
 	result := Result{Repo: name, Stack: component.Stack, Dir: component.Dir}
 	dir := root
 	if component.Dir != "" && component.Dir != "." {
@@ -182,7 +195,7 @@ func runComponent(name, root string, component config.Component, run runner) Res
 		return result
 	}
 
-	argv, outcome, note := plan(component.Stack, dir)
+	argv, outcome, note := plan(dir)
 	if argv == nil {
 		result.Outcome, result.Note = outcome, note
 		return result
@@ -198,48 +211,46 @@ func runComponent(name, root string, component config.Component, run runner) Res
 	return result
 }
 
-// plan is what to run, or why there is nothing to run. Answering before
-// executing is what separates "this repo has no tests" from "this repo's tests
-// failed", which an exit code alone cannot distinguish for every stack.
-func plan(stack, dir string) (argv []string, outcome Outcome, note string) {
-	switch stack {
-	case "go":
-		if !exists(filepath.Join(dir, "go.mod")) {
-			return nil, NoSuite, "no go.mod"
-		}
-		return []string{"go", "test", "./..."}, "", ""
-
-	case "python":
-		if !exists(filepath.Join(dir, "pyproject.toml")) {
-			return nil, NoSuite, "no pyproject.toml"
-		}
-		// `--with pytest` for the reason ci/blocks/30-python.yml records: a repo
-		// with a real suite that never declared pytest as a dependency would
-		// otherwise silently stop being tested.
-		return []string{"uv", "run", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider"}, "", ""
-
-	case "rust":
-		if !exists(filepath.Join(dir, "Cargo.toml")) {
-			return nil, NoSuite, "no Cargo.toml"
-		}
-		return []string{"cargo", "test"}, "", ""
-
-	case "vue", "node":
-		script, ok := testScript(filepath.Join(dir, "package.json"))
-		if !ok {
-			return nil, NoSuite, "no test script in package.json"
-		}
-		// node_modules checked here rather than inferred from exit 127, because
-		// 127 is also what a genuinely broken test command produces. Measured:
-		// a component with no node_modules reported as a failure says the code is
-		// broken when the machine is simply not set up. Installing dependencies is
-		// a setup step's job, not a test runner's.
-		if !exists(filepath.Join(dir, "node_modules")) {
-			return nil, Unknown, "no node_modules — dependencies are not installed here"
-		}
-		return []string{"npm", "run", script, "--silent"}, "", ""
+func planGo(dir string) (argv []string, outcome Outcome, note string) {
+	if !exists(filepath.Join(dir, "go.mod")) {
+		return nil, NoSuite, "no go.mod"
 	}
-	return nil, NoSuite, "stack carries no suite"
+	return []string{"go", "test", "./..."}, "", ""
+}
+
+func planPython(dir string) (argv []string, outcome Outcome, note string) {
+	if !exists(filepath.Join(dir, "pyproject.toml")) {
+		return nil, NoSuite, "no pyproject.toml"
+	}
+	// `--with pytest` for the reason ci/blocks/30-python.yml records: a repo
+	// with a real suite that never declared pytest as a dependency would
+	// otherwise silently stop being tested.
+	return []string{"uv", "run", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider"}, "", ""
+}
+
+func planRust(dir string) (argv []string, outcome Outcome, note string) {
+	if !exists(filepath.Join(dir, "Cargo.toml")) {
+		return nil, NoSuite, "no Cargo.toml"
+	}
+	return []string{"cargo", "test"}, "", ""
+}
+
+// planPackageScript plans a vue or node component, whose suite is a script in
+// its package.json.
+func planPackageScript(dir string) (argv []string, outcome Outcome, note string) {
+	script, ok := testScript(filepath.Join(dir, "package.json"))
+	if !ok {
+		return nil, NoSuite, "no test script in package.json"
+	}
+	// node_modules checked here rather than inferred from exit 127, because
+	// 127 is also what a genuinely broken test command produces. Measured:
+	// a component with no node_modules reported as a failure says the code is
+	// broken when the machine is simply not set up. Installing dependencies is
+	// a setup step's job, not a test runner's.
+	if !exists(filepath.Join(dir, "node_modules")) {
+		return nil, Unknown, "no node_modules — dependencies are not installed here"
+	}
+	return []string{"npm", "run", script, "--silent"}, "", ""
 }
 
 func classify(stack, dir string, code int, output string) (Outcome, string) {
@@ -249,7 +260,7 @@ func classify(stack, dir string, code int, output string) (Outcome, string) {
 	switch {
 	case code == 124:
 		return Unknown, "timed out after " + Timeout.String()
-	case stack == "python" && code == 5:
+	case stack == config.StackPython && code == 5:
 		// pytest's "collected nothing", which ci/blocks/30-python.yml also
 		// treats as success. A repo with no tests yet is not a failing repo.
 		return NoSuite, "pytest collected no tests"

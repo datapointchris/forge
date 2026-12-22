@@ -23,7 +23,7 @@ const ScriptCategory = "python-scripts"
 // reports coverage it does not give, so a repo of uv scripts declares Python like
 // any other Python repo and the precommit die says so where it does not.
 func PythonDeclared(declared *config.Toolchain) bool {
-	return declared != nil && len(dirsByCategory(declared.Components)["python"]) > 0
+	return declared != nil && len(dirsByCategory(declared.Components)[config.StackPython]) > 0
 }
 
 // UntaggedPythonScript reports whether a file runs Python that pre-commit's

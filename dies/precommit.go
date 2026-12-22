@@ -88,14 +88,14 @@ var toolConfigs = []toolConfig{
 	},
 	{asset: "configs/editorconfig.ini", rel: ".editorconfig"},
 	{asset: "configs/shellcheckrc.ini", rel: ".shellcheckrc"},
-	{asset: "configs/golangci.yml", rel: ".golangci.yml", category: "go"},
-	{asset: "configs/rustfmt.toml", rel: "rustfmt.toml", category: "rust"},
-	{asset: "configs/rust-toolchain.toml", rel: "rust-toolchain.toml", category: "rust", toolchainOf: "rust"},
+	{asset: "configs/golangci.yml", rel: ".golangci.yml", category: config.StackGo},
+	{asset: "configs/rustfmt.toml", rel: "rustfmt.toml", category: config.StackRust},
+	{asset: "configs/rust-toolchain.toml", rel: "rust-toolchain.toml", category: config.StackRust, toolchainOf: "rust"},
 	{
-		asset: "configs/prettierrc.yml", rel: ".prettierrc.yaml", category: "vue",
+		asset: "configs/prettierrc.yml", rel: ".prettierrc.yaml", category: config.StackVue,
 		supersedes: []string{".prettierrc", ".prettierrc.json"},
 	},
-	{asset: "configs/prettierignore.txt", rel: ".prettierignore", category: "vue"},
+	{asset: "configs/prettierignore.txt", rel: ".prettierignore", category: config.StackVue},
 	{asset: "configs/sqlfluff.ini", rel: ".sqlfluff", category: "sql"},
 }
 

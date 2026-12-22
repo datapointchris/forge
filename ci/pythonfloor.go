@@ -29,7 +29,7 @@ import (
 func PythonFloors(root string, components []config.Component, fallback string) map[string]string {
 	floors := map[string]string{}
 	for _, component := range components {
-		if precommit.StackToCategory(component.Stack) != "python" {
+		if precommit.StackToCategory(component.Stack) != config.StackPython {
 			continue
 		}
 		if floor := declaredPythonFloor(filepath.Join(root, component.Dir), fallback); floor != "" {

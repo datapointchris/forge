@@ -188,6 +188,21 @@ type Component struct {
 	TerraformCLI string `json:"terraform_cli,omitempty" yaml:"terraform_cli,omitempty"`
 }
 
+// The stacks a component can declare and forge acts on. A block category that
+// lints one stack carries the stack's name, so the category tables use these too.
+const (
+	StackActions    = "actions"
+	StackDocker     = "docker"
+	StackGo         = "go"
+	StackKubernetes = "kubernetes"
+	StackLua        = "lua"
+	StackNode       = "node"
+	StackPython     = "python"
+	StackRust       = "rust"
+	StackTerraform  = "terraform"
+	StackVue        = "vue"
+)
+
 // OpenTofu is the TerraformCLI that runs a terraform component on OpenTofu.
 const OpenTofu = "tofu"
 
@@ -197,7 +212,7 @@ func (c Component) TerraformBinary() (string, error) {
 	switch {
 	case c.TerraformCLI == "":
 		return "terraform", nil
-	case c.Stack != "terraform":
+	case c.Stack != StackTerraform:
 		return "", fmt.Errorf("terraform_cli is declared on a %s component, and only a terraform component runs one", c.Stack)
 	case c.TerraformCLI != OpenTofu:
 		return "", fmt.Errorf("terraform_cli %q names no binary forge installs; it takes %q", c.TerraformCLI, OpenTofu)
@@ -214,7 +229,7 @@ func TerraformCLIError(components []Component) error {
 		if _, err := component.TerraformBinary(); err != nil {
 			return err
 		}
-		if component.Stack != "terraform" {
+		if component.Stack != StackTerraform {
 			continue
 		}
 		if first == nil {

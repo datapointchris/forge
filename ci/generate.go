@@ -642,7 +642,7 @@ func Generate(
 		jobCategories = append(jobCategories, category)
 		setupSteps := applyGoCache(stripDescription(setup), component.Dir, []string{component.Dir}, runners.Jobs)
 		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), component), dir: component.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(checks))}
-		if floor, ok := pythonFloors[component.Dir]; ok && category == "python" && floor != highest {
+		if floor, ok := pythonFloors[component.Dir]; ok && category == config.StackPython && floor != highest {
 			job.uvPython = floor
 		}
 		lines = append(lines, job.render(manifest, customSections, runners.Jobs, runners)...)
@@ -916,7 +916,7 @@ const AddedFindingsJob = "added-findings"
 // runInFullByStackJob names, per category, the hooks its own job already runs
 // in full, which the hooks job leaves out. The go job's `go test ./...` holds
 // every test the go-test hook's -short run does.
-var runInFullByStackJob = map[string][]string{"go": {"go-test-repo-mod"}}
+var runInFullByStackJob = map[string][]string{config.StackGo: {"go-test-repo-mod"}}
 
 // answersFromTheBox names the hooks whose verdict depends on what the box holds.
 // refcheck tests a `~` path against the filesystem. A desk installs other repos
@@ -1072,7 +1072,7 @@ func goModules(components []config.Component) []string {
 	var dirs []string
 	for _, component := range components {
 		dir := workspacePath(component.Dir)
-		if precommit.StackToCategory(component.Stack) == "go" && !slices.Contains(dirs, dir) {
+		if precommit.StackToCategory(component.Stack) == config.StackGo && !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}
 	}

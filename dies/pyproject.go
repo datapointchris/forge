@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/reconcile"
 	"github.com/datapointchris/forge/toolchain"
 )
@@ -129,7 +130,7 @@ func decodeMergeReport(out string) (mergeReport, error) {
 }
 
 func (Pyproject) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observation, error) {
-	if !slices.Contains(t.Repo.Toolchain.Stacks(), "python") {
+	if !slices.Contains(t.Repo.Toolchain.Stacks(), config.StackPython) {
 		return pyprojectState{reason: "declares no python component"}, nil
 	}
 	if _, err := os.Stat(t.Path("pyproject.toml")); os.IsNotExist(err) {

@@ -188,7 +188,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	// before installing anything when it is missing. A node component takes the
 	// same setup. A job that can never start reports as a red run, so the
 	// workflow is not written until the file is.
-	if declaresCategory(components, "vue") && !fileExists(filepath.Join(root, ci.NodeVersionFile)) {
+	if declaresCategory(components, config.StackVue) && !fileExists(filepath.Join(root, ci.NodeVersionFile)) {
 		state.blockers = append(state.blockers, blocker(ci.WorkflowPath, fmt.Sprintf(
 			"missing file: %s, which the vue or node setup reads; expected it at the repo root, naming the Node major the Dockerfile builds on",
 			ci.NodeVersionFile)))

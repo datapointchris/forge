@@ -75,22 +75,22 @@ const wholeScope = "after:all"
 var categoryMap = map[string]string{
 	"conventional-commits":    "git",
 	"ci-skip-marker":          "git",
-	"python-format":           "python",
-	"python-lint":             "python",
+	"python-format":           config.StackPython,
+	"python-lint":             config.StackPython,
 	"python-scripts":          ScriptCategory,
-	"go":                      "go",
-	"go-format-and-lint":      "go",
+	"go":                      config.StackGo,
+	"go-format-and-lint":      config.StackGo,
 	"go-release-major":        goReleaseCategory,
-	"vue":                     "vue",
-	"rust":                    "rust",
-	"lua":                     "lua",
-	"docker":                  "docker",
+	"vue":                     config.StackVue,
+	"rust":                    config.StackRust,
+	"lua":                     config.StackLua,
+	"docker":                  config.StackDocker,
 	"docker-compose-projects": composeCategory,
 	"sql":                     "sql",
-	"github-actions":          "actions",
-	"terraform":               "terraform",
-	"terraform-lint-and-docs": "terraform",
-	"kubernetes":              "kubernetes",
+	"github-actions":          config.StackActions,
+	"terraform":               config.StackTerraform,
+	"terraform-lint-and-docs": config.StackTerraform,
+	"kubernetes":              config.StackKubernetes,
 }
 
 // genericBlocks apply to every target regardless of stack. Membership is
@@ -192,8 +192,8 @@ func ShouldIncludeBlock(blockName string, dirs map[string][]string) (bool, error
 // maps to a category no block claims and gets the generic hooks only.
 func StackToCategory(stack string) string {
 	switch stack {
-	case "node":
-		return "vue"
+	case config.StackNode:
+		return config.StackVue
 	default:
 		return stack
 	}
@@ -570,7 +570,7 @@ func Generate(
 	// its own, so both take the root.
 	if observed.Versioning == Versioned {
 		dirs["git"] = []string{"."}
-		if _, goDeclared := dirs["go"]; goDeclared && observed.GoSemanticRelease {
+		if _, goDeclared := dirs[config.StackGo]; goDeclared && observed.GoSemanticRelease {
 			dirs[goReleaseCategory] = []string{"."}
 		}
 	}
@@ -672,7 +672,7 @@ func composeProjects(declared *config.Toolchain) (args, files string, err error)
 	if len(declared.ComposeProjects) == 0 {
 		return "", "", nil
 	}
-	if !slices.ContainsFunc(declared.Components, func(c config.Component) bool { return c.Stack == "docker" }) {
+	if !slices.ContainsFunc(declared.Components, func(c config.Component) bool { return c.Stack == config.StackDocker }) {
 		return "", "", errors.New("compose_projects needs a docker component, whose CI setup installs docker compose")
 	}
 	var projects, paths []string

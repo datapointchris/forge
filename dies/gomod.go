@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/reconcile"
 )
 
@@ -137,7 +138,7 @@ func (GoMod) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observa
 
 	seen := map[string]bool{}
 	for _, component := range t.Repo.Toolchain.Components {
-		if component.Stack != "go" {
+		if component.Stack != config.StackGo {
 			continue
 		}
 		rel := component.Dir
@@ -194,7 +195,7 @@ func GoModPinnedFromLines(t reconcile.Target) ([]GoModLine, error) {
 		if rel == "" {
 			rel = "."
 		}
-		if component.Stack != "go" || seen[rel] {
+		if component.Stack != config.StackGo || seen[rel] {
 			continue
 		}
 		seen[rel] = true
