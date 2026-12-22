@@ -18,6 +18,9 @@ import (
 )
 
 var (
+	diesListJSON   bool
+	diesShowJSON   bool
+	diesSearchJSON bool
 	diesStatsSince string
 	diesStatsUntil string
 	diesStatsJSON  bool
@@ -49,7 +52,10 @@ var diesListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List the dies",
 	Example: `  # Every die forge can apply, with its run count and last run
-  forge dies list`,
+  forge dies list
+
+  # The same, for a script
+  forge dies list --json`,
 	Args: cobra.NoArgs,
 	RunE: runDiesList,
 }
@@ -58,7 +64,10 @@ var diesShowCmd = &cobra.Command{
 	Use:   "show <die>",
 	Short: "Show one die in full",
 	Example: `  # What the pre-commit die does and how often it has run
-  forge dies show precommit`,
+  forge dies show precommit
+
+  # The same, for a script
+  forge dies show precommit --json`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completeDieNames,
 	RunE:              runDiesShow,
@@ -68,7 +77,10 @@ var diesSearchCmd = &cobra.Command{
 	Use:   "search <query>",
 	Short: "Search dies by name, description, or tags",
 	Example: `  # The dies that check a repo's git hygiene
-  forge dies search hygiene`,
+  forge dies search hygiene
+
+  # The same, for a script; no match prints an empty list
+  forge dies search hygiene --json`,
 	Args: cobra.ExactArgs(1),
 	RunE: runDiesSearch,
 }
@@ -90,6 +102,9 @@ var diesStatsCmd = &cobra.Command{
 }
 
 func init() {
+	diesListCmd.Flags().BoolVar(&diesListJSON, "json", false, "output as JSON to stdout")
+	diesShowCmd.Flags().BoolVar(&diesShowJSON, "json", false, "output as JSON to stdout")
+	diesSearchCmd.Flags().BoolVar(&diesSearchJSON, "json", false, "output as JSON to stdout")
 	diesStatsCmd.Flags().StringVar(&diesStatsSince, "since", "",
 		"only runs at or after then: a span back from now (30m, 12h, 7d, 2w), a day (2026-10-01) or an RFC 3339 instant")
 	diesStatsCmd.Flags().StringVar(&diesStatsUntil, "until", "",
@@ -107,7 +122,59 @@ func completeDieNames(_ *cobra.Command, args []string, _ string) ([]string, cobr
 	return dies.BuiltinNames(), cobra.ShellCompDirectiveNoFileComp
 }
 
+// dieJSON is one die as list, show and search print it for a caller. LastRun is
+// null for a die that has never run.
+type dieJSON struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Tags        []string   `json:"tags"`
+	Runs        int        `json:"runs"`
+	LastRun     *time.Time `json:"last_run"`
+}
+
+// diesAsJSON pairs each die with its run history. An unreadable history is an
+// error here, because a count of zero would say the die has never run.
+func diesAsJSON(selected []reconcile.Die) ([]dieJSON, error) {
+	statsPath, err := dies.StatsPath()
+	if err != nil {
+		return nil, fmt.Errorf("resolve stats path: %w", err)
+	}
+	records, err := dies.LoadStats(statsPath)
+	if err != nil {
+		return nil, err
+	}
+	summaries := dies.SummaryByDie(records)
+
+	entries := make([]dieJSON, 0, len(selected))
+	for _, die := range selected {
+		entry := dieJSON{Name: die.Name(), Description: die.Description(), Tags: die.Tags()}
+		if summary, ran := summaries[die.Name()]; ran {
+			entry.Runs, entry.LastRun = summary.RunCount, &summary.LastRun
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func emitDiesJSON(cmd *cobra.Command, selected []reconcile.Die) error {
+	entries, err := diesAsJSON(selected)
+	if err != nil {
+		return err
+	}
+	return encodeJSON(cmd.OutOrStdout(), entries)
+}
+
+func encodeJSON(w io.Writer, value any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(value)
+}
+
 func runDiesList(cmd *cobra.Command, _ []string) error {
+	if diesListJSON {
+		return emitDiesJSON(cmd, dies.Builtin())
+	}
+
 	summaries := dieSummaries()
 	dim := color.New(color.Faint)
 
@@ -128,6 +195,13 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return goclikit.UsageError(err)
 	}
+	if diesShowJSON {
+		entries, err := diesAsJSON([]reconcile.Die{die})
+		if err != nil {
+			return err
+		}
+		return encodeJSON(cmd.OutOrStdout(), entries[0])
+	}
 
 	out := cmd.OutOrStdout()
 	boldCyan := color.New(color.FgHiCyan, color.Bold)
@@ -147,6 +221,10 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 
 func runDiesSearch(cmd *cobra.Command, args []string) error {
 	matches := dies.SearchBuiltin(args[0])
+	if diesSearchJSON {
+		return emitDiesJSON(cmd, matches)
+	}
+
 	out := cmd.OutOrStdout()
 	if len(matches) == 0 {
 		row(out, "no dies match %q\n", args[0])
@@ -291,18 +369,16 @@ func windowPhrase(w timewindow.Window) string {
 // emitDiesStatsJSON keeps one schema per view: the per-die argument returns the
 // runs themselves, the default returns the aggregate the table shows.
 func emitDiesStatsJSON(cmd *cobra.Command, args []string, records []dies.RunRecord, aggregated []dies.DieStats) error {
-	enc := json.NewEncoder(cmd.OutOrStdout())
-	enc.SetIndent("", "  ")
 	if len(args) == 1 {
 		if records == nil {
 			records = []dies.RunRecord{}
 		}
-		return enc.Encode(records)
+		return encodeJSON(cmd.OutOrStdout(), records)
 	}
 	if aggregated == nil {
 		aggregated = []dies.DieStats{}
 	}
-	return enc.Encode(aggregated)
+	return encodeJSON(cmd.OutOrStdout(), aggregated)
 }
 
 func printDieStatsSummary(w io.Writer, window string, aggregated []dies.DieStats) {

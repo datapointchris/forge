@@ -42,12 +42,31 @@ var toolchainShowCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Print the manifest version and what it pins",
 	Example: `  # Which version a generated pin came from, and the file to raise it in
-  forge toolchain show`,
+  forge toolchain show
+
+  # The same, for a script
+  forge toolchain show --json`,
 	Args: cobra.NoArgs,
 	RunE: runToolchainShow,
 }
 
+var toolchainShowJSON bool
+
+// declaredPins is what show prints for a caller. A kind with no pins is an
+// empty list.
+type declaredPins struct {
+	Version      int                `json:"version"`
+	DeclaredIn   string             `json:"declared_in"`
+	Hooks        []toolchain.Hook   `json:"hooks"`
+	Actions      []toolchain.Action `json:"actions"`
+	Tools        []toolchain.Tool   `json:"tools"`
+	Binaries     []toolchain.Binary `json:"binaries"`
+	Schemas      []toolchain.Schema `json:"schemas"`
+	HostedRunner string             `json:"hosted_runner"`
+}
+
 func init() {
+	toolchainShowCmd.Flags().BoolVar(&toolchainShowJSON, "json", false, "output as JSON to stdout")
 	toolchainCmd.AddCommand(toolchainShowCmd)
 	rootCmd.AddCommand(toolchainCmd)
 }
@@ -59,6 +78,19 @@ func runToolchainShow(cmd *cobra.Command, _ []string) error {
 	}
 
 	out := cmd.OutOrStdout()
+	if toolchainShowJSON {
+		return encodeJSON(out, declaredPins{
+			Version:      manifest.Version,
+			DeclaredIn:   config.VersionsPath(),
+			Hooks:        append([]toolchain.Hook{}, manifest.Hooks...),
+			Actions:      append([]toolchain.Action{}, manifest.Actions...),
+			Tools:        append([]toolchain.Tool{}, manifest.Tools...),
+			Binaries:     append([]toolchain.Binary{}, manifest.Binaries...),
+			Schemas:      append([]toolchain.Schema{}, manifest.Schemas...),
+			HostedRunner: manifest.HostedRunner,
+		})
+	}
+
 	bold := color.New(color.Bold)
 	cyan := color.New(color.FgHiCyan)
 	dim := color.New(color.Faint)

@@ -82,8 +82,8 @@ and the `pins` verbs take repo names as arguments. A name that matches nothing e
 run that dropped it would report the rest, and a caller would read the dropped name as passing. The
 `cli` verbs take tool names rather than repo names.
 
-The reconcile verbs, `test`, `lint`, the `pins` verbs, the `cli` verbs, `config show`, `stamp spec`
-and `dies stats` take `--json` for a caller.
+The reconcile verbs, `test`, `lint`, the `pins` verbs, the `cli` verbs, the `dies` verbs,
+`config show`, `toolchain show`, and `stamp spec` take `--json` for a caller.
 
 Exit codes follow terraform's `-detailed-exitcode`: 0 converged, 1 changes pending, 2 usage, 3
 something is wrong. `plan` answers 0 or 1, and 3 only on a refusal. `check` answers 0 or 3 and never

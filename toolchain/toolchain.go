@@ -188,18 +188,18 @@ type Runtime struct {
 
 // Tool is a Go module installed as a CLI, pinned to a version.
 type Tool struct {
-	Module  string `yaml:"module"`
-	Version string `yaml:"version"`
+	Module  string `yaml:"module" json:"module"`
+	Version string `yaml:"version" json:"version"`
 }
 
 // Hook is a pre-commit repo pinned to a rev.
 type Hook struct {
-	Repo string `yaml:"repo"`
-	Rev  string `yaml:"rev"`
+	Repo string `yaml:"repo" json:"repo"`
+	Rev  string `yaml:"rev" json:"rev"`
 	// Sha is the commit Rev tags, and a third-party hook runs at it, for the
 	// reason Action.Sha gives. The hooks run on runners that hold release
 	// credentials.
-	Sha string `yaml:"sha"`
+	Sha string `yaml:"sha" json:"sha"`
 }
 
 // firstParty reports whether the fleet publishes the hook repo itself.
@@ -244,13 +244,13 @@ func (t *Toolchain) refuseUnpinnedHooks() error {
 
 // Action is a GitHub Action pinned to a version ref.
 type Action struct {
-	Uses    string `yaml:"uses"`
-	Version string `yaml:"version"`
+	Uses    string `yaml:"uses" json:"uses"`
+	Version string `yaml:"version" json:"version"`
 	// Sha is the commit Version tags, and a third-party action is used by it.
 	// Whoever owns a tag can move it to other code after review, and a commit
 	// cannot move. Version stays beside it as a comment, which is what makes the
 	// commit reviewable.
-	Sha string `yaml:"sha"`
+	Sha string `yaml:"sha" json:"sha"`
 }
 
 // firstParty reports whether GitHub publishes the action itself.
