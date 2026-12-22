@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/datapointchris/clisurface"
@@ -166,13 +168,45 @@ func resolveSurface(cmd *cobra.Command, arg string) (*clisurface.Snapshot, error
 		return &clisurface.Snapshot{Tools: tools}, nil
 	}
 	if version, err := strconv.Atoi(arg); err == nil {
-		dir, err := cliaudit.SnapshotDir()
+		dir, versions, err := savedVersions()
 		if err != nil {
 			return nil, err
+		}
+		if !slices.Contains(versions, version) {
+			return nil, goclikit.UsageError(fmt.Errorf("no saved version %d; saved: %s", version, datedVersions(dir, versions)))
 		}
 		return clisurface.Load(dir, version)
 	}
 	return clisurface.LoadFile(arg)
+}
+
+// savedVersions is the snapshot directory and the versions in it, oldest first.
+// It refuses an empty one, since a diff by version has nothing to read there.
+func savedVersions() (dir string, versions []int, err error) {
+	if dir, err = cliaudit.SnapshotDir(); err != nil {
+		return "", nil, err
+	}
+	if versions, err = clisurface.Versions(dir); err != nil {
+		return "", nil, err
+	}
+	if len(versions) == 0 {
+		return "", nil, goclikit.UsageError(errors.New("no saved surface to compare against: run `forge cli snapshot` first"))
+	}
+	return dir, versions, nil
+}
+
+// datedVersions lists each version as it is typed, beside the day it was taken,
+// which is what tells two of them apart. One that does not load keeps its
+// number alone, because it is not the version that was asked for.
+func datedVersions(dir string, versions []int) string {
+	listed := make([]string, len(versions))
+	for i, version := range versions {
+		listed[i] = strconv.Itoa(version)
+		if snap, err := clisurface.Load(dir, version); err == nil {
+			listed[i] += " (" + snap.Taken.Format(time.DateOnly) + ")"
+		}
+	}
+	return strings.Join(listed, ", ")
 }
 
 func runCLIDiff(cmd *cobra.Command, args []string) error {
@@ -185,16 +219,9 @@ func runCLIDiff(cmd *cobra.Command, args []string) error {
 	}
 
 	if from == "" {
-		dir, err := cliaudit.SnapshotDir()
+		_, versions, err := savedVersions()
 		if err != nil {
 			return err
-		}
-		versions, err := clisurface.Versions(dir)
-		if err != nil {
-			return err
-		}
-		if len(versions) == 0 {
-			return goclikit.UsageError(errors.New("no saved surface to compare against: run `forge cli snapshot` first"))
 		}
 		from = strconv.Itoa(versions[len(versions)-1])
 	}
