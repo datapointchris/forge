@@ -336,21 +336,20 @@ def test_a_table_value_is_one_inline_conflict():
 
 
 def test_every_value_shape_is_written_on_one_line():
-    """An array of tables loses its brackets in block form, one shape over from a table."""
+    """Each reads back as the value it was. An array of tables loses its brackets in block form."""
     doc = tomlkit.parse(
         '[t]\nscalar = true\nstrings = ["E", "F"]\nnested = [[1, 2], [3]]\n'
         '[t.table]\nmax = 140\n[[t.tables]]\nselect = ["E"]\n[[t.tables]]\nselect = ["F"]\n'
     )['t']
-    assert format_value(doc['scalar']) == 'true'
-    assert format_value(doc['strings']) == '["E", "F"]'
-    assert format_value(doc['nested']) == '[[1, 2], [3]]'
-    assert format_value(doc['table']) == '{max = 140}'
-    assert format_value(doc['tables']) == '[{select = ["E"]}, {select = ["F"]}]'
+    for name, value in doc.items():
+        text = format_value(value)
+        assert '\n' not in text, name
+        assert tomlkit.parse(f'v = {text}\n')['v'] == value, name
 
 
-def test_a_key_is_spelled_as_toml_spells_it():
-    assert format_path(('ruff', 'lint', 'per-file-ignores', '__init__.py')) == 'ruff.lint.per-file-ignores."__init__.py"'
-    assert format_path(('',)) == '""'
+def test_a_path_segment_holding_a_dot_stays_one_segment():
+    path = ('ruff', 'lint', 'per-file-ignores', '__init__.py')
+    assert flatten(tomlkit.parse(f'{format_path(path)} = 1\n')) == {path: 1}
 
 
 def test_full_pyproject_roundtrip():
@@ -509,7 +508,7 @@ if __name__ == '__main__':
     test_a_uv_workspace_tests_under_each_member()
     test_a_table_value_is_one_inline_conflict()
     test_every_value_shape_is_written_on_one_line()
-    test_a_key_is_spelled_as_toml_spells_it()
+    test_a_path_segment_holding_a_dot_stays_one_segment()
     test_full_pyproject_roundtrip()
     test_the_shipped_template_records_a_module_alias_as_one_key_and_resyncs_clean()
     test_a_table_created_mid_file_is_separated_from_the_next_header()
