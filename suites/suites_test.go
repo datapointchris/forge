@@ -179,18 +179,19 @@ func TestADeclaredDirectoryThatIsGoneIsUnknown(t *testing.T) {
 
 // Which components are asked at all.
 
-func TestStacksWithNoSuitesAreSkippedEntirely(t *testing.T) {
-	// Not reported as `no_suite`: a row that says the same thing on every repo
-	// forever is noise, and actions/docker/terraform are linted, not tested.
-	r := repo(t,
+func TestARepoWithNothingToTestIsOneNoSuiteRow(t *testing.T) {
+	// No row at all reads as a pass, and a row per linted stack says the same
+	// thing several times.
+	linted := repo(t,
 		config.Component{Stack: "actions", Dir: "."},
 		config.Component{Stack: "docker", Dir: "."},
-		config.Component{Stack: "terraform", Dir: "."},
-		config.Component{Stack: "shell", Dir: "."},
 	)
+	undeclared := config.Repo{Name: "demo", Path: t.TempDir()}
 
-	if results := RunWith(r, never(t)); len(results) != 0 {
-		t.Errorf("untested stacks produce no rows, got %+v", results)
+	for _, r := range []config.Repo{linted, undeclared} {
+		if got := only(t, RunWith(r, never(t))); got.Repo != "demo" || got.Outcome != NoSuite {
+			t.Errorf("expected demo to be no_suite, got %+v", got)
+		}
 	}
 }
 
@@ -268,12 +269,6 @@ func TestTheUnitScriptWinsOverTheOneThatNeedsABrowser(t *testing.T) {
 
 	if len(argv) < 3 || argv[2] != "test:unit" {
 		t.Errorf("expected the unit script to be chosen, got %v", argv)
-	}
-}
-
-func TestARepoDeclaringNoComponentsProducesNothing(t *testing.T) {
-	if results := Run(config.Repo{Name: "demo", Path: t.TempDir()}); results != nil {
-		t.Errorf("a repo with no toolchain has nothing to run, got %+v", results)
 	}
 }
 

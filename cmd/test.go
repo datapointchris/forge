@@ -23,8 +23,11 @@ A vue or node component runs its package.json's test:unit script where it
 has one and test otherwise, as its CI job does.
 
 Four outcomes, not two. ` + "`no_suite`" + ` is a repo with no tests yet, which is not a
-failing repo, and pytest's exit 5 lands here. ` + "`unknown`" + ` is a component that
-could not be measured at all — a missing runner, absent node_modules, a timeout.
+failing repo, and pytest's exit 5 lands here. A repo that declares no component
+with a suite gets one ` + "`no_suite`" + ` row.
+
+` + "`unknown`" + ` is a component that could not be measured at all — a missing runner,
+absent node_modules, a timeout.
 Nothing is installed to fix that: it is a fact about this machine rather than
 about the code, and repairing it is the machine's configuration manager's job.
 

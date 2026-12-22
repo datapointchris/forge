@@ -277,12 +277,13 @@ forge test -j 4                         # repos at once; the default is half the
 ```
 
 A stack that carries a suite runs the command its CI block runs, so a local run and CI cannot
-disagree about what "the tests" means. `tested` in `suites/suites.go` lists those stacks. A Vue or
+disagree about what "the tests" means. `suitePlans` in `suites/suites.go` lists those stacks. A Vue or
 Node component runs its `test:unit` script where it has one and `test` otherwise, as its CI job
 does, because `test` is where a frontend puts its browser run.
 
 A component turns out `passed`, `failed`, `no_suite` or `unknown`. A pass/fail runner would have to
 lie about the last two. `no_suite` is a repo with no tests yet, and pytest's exit 5 lands there.
+A repo that declares no component with a suite gets one `no_suite` row, so every repo named appears.
 `unknown` is a component that could not be measured: an absent runner, missing `node_modules`, a
 timeout. It does not move the exit code, or a machine missing one runner reports a screen of
 failures. Nothing is installed to repair it, because that is a fact about the machine, and

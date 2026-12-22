@@ -44,7 +44,8 @@ const (
 	Unknown Outcome = "unknown"
 )
 
-// Result is one component's run, with everything needed to explain it later.
+// Result is one component's run, with everything needed to explain it later. A
+// row about the whole repo carries no stack and no directory.
 //
 // Output is kept whole rather than summarized. A run is read long after it
 // happened, usually because something changed, and the line that explains a
@@ -76,8 +77,9 @@ const Timeout = 5 * time.Minute
 type suitePlan func(dir string) (argv []string, outcome Outcome, note string)
 
 // suitePlans holds every stack that carries a suite. The rest — actions, docker,
-// terraform, shell and lua — are linted rather than tested, and asking them for
-// a test result would produce a row that is `no_suite` forever and says nothing.
+// terraform, shell and lua — are linted rather than tested. A row for each such
+// component would be `no_suite` forever and say nothing, so a repo holding only
+// those gets one row for the whole repo.
 var suitePlans = map[string]suitePlan{
 	config.StackGo:     planGo,
 	config.StackPython: planPython,
@@ -162,9 +164,14 @@ type runner func(dir string, argv []string) (code int, output string)
 
 // RunWith is Run with the execution seam exposed, so a test can assert what
 // would be run without running it.
+//
+// A repo always answers with at least one row. With none, a repo that has
+// nothing to test would be missing from the report, and a caller would read
+// that as a pass.
 func RunWith(repo config.Repo, run runner) []Result {
+	nothingToRun := []Result{{Repo: repo.Name, Outcome: NoSuite, Note: "declares no component with a suite"}}
 	if repo.Toolchain == nil {
-		return nil
+		return nothingToRun
 	}
 	root, err := config.ExpandTilde(repo.Path)
 	if err != nil {
@@ -178,6 +185,9 @@ func RunWith(repo config.Repo, run runner) []Result {
 			continue
 		}
 		results = append(results, runComponent(repo.Name, root, component, plan, run))
+	}
+	if len(results) == 0 {
+		return nothingToRun
 	}
 	return results
 }
