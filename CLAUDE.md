@@ -256,12 +256,15 @@ installs it. There it builds the hook's environment with nodeenv's newest Node. 
 prereleases first, and nodeenv 1.10 fails to parse one. So the markdown and lua blocks set
 `language_version: lts`. nodeenv resolves `lts` to the newest release marked LTS.
 
-**A hook whose tool is a Go module never runs it from `PATH`.** A hook doing so passes or fails by
-what that machine last installed, and gofumpt writes, so two releases rewrite each other. A hook
-whose tool is a Go module runs as a `repo: local`, `language: golang` hook. pre-commit installs it
+**When a block pins a Go tool under `tools`, its hook never runs the copy on `PATH`.** That copy
+passes or fails by what the machine last installed, and gofumpt writes, so two releases rewrite each
+other. gitleaks, gofumpt, golangci-lint, tflint, terraform-docs and kubernetes-manifests each run as
+a `repo: local`, `language: golang` hook. pre-commit installs each tool
 from an `additional_dependencies` item `- <module>@{{pin}}`, which `ApplyDependencyVersions` fills
 from the `tools` pin. pre-commit builds it with the Go on `PATH`, or downloads a Go where there is
-none, so CI runs the same hook with no install step of its own. Each hook over Go code runs over a
+none, so CI runs the same hook with no install step of its own. shfmt is written in Go too, but it
+runs from its own hook repo, `scop/pre-commit-shfmt`, pinned under `hooks`. That repo's `shfmt` id
+runs the prebuilt release binary, so the hook needs no Go. Each hook over Go code runs over a
 whole module, never only the staged files. A formatter fed the staged files leaves the rest of the
 module as it was, and the next commit touching one of those files fails on a change it did not make.
 So the Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it
