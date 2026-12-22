@@ -455,7 +455,7 @@ in one repo are two pins. A lone copy moves whatever its line.
 | 0 | nothing to change, or `apply` wrote the diff |
 | 1 | `plan` found a diff |
 | 2 | usage, including an image version without its digest |
-| 3 | refused |
+| 3 | refused, including a registry or versions file that forge cannot read |
 
 `--json` carries each site's before and after, and each refusal with its file and line. It also
 carries each command run, the files and the diff.

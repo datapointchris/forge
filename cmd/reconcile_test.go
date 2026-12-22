@@ -130,13 +130,17 @@ func TestADeclarationThatWillNotLoadExits3AndSaysWhy(t *testing.T) {
 
 	for _, declared := range []string{"", invalid} {
 		t.Setenv("FORGE_VERSIONS_FILE", declared)
-		for _, verb := range []string{"check", "plan"} {
+		for _, line := range [][]string{
+			{"repos", "check"},
+			{"repos", "plan"},
+			{"pins", "plan", "alpha", "python:pydantic=2.12.5"},
+		} {
 			var stderr bytes.Buffer
-			if code := exitCode(&stderr, runLine(t, "repos", verb, "-c", registry)); code != 3 {
-				t.Errorf("repos %s with versions file %q exits %d, want 3", verb, declared, code)
+			if code := exitCode(&stderr, runLine(t, append(line, "-c", registry)...)); code != 3 {
+				t.Errorf("%s with versions file %q exits %d, want 3", strings.Join(line, " "), declared, code)
 			}
 			if !strings.Contains(stderr.String(), "versions_file") {
-				t.Errorf("repos %s printed %q, want the reason naming versions_file", verb, stderr.String())
+				t.Errorf("%s printed %q, want the reason naming versions_file", strings.Join(line, " "), stderr.String())
 			}
 		}
 	}

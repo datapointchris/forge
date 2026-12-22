@@ -112,7 +112,7 @@ func runPins(cmd *cobra.Command, args []string, write bool) error {
 	if pin.Kind == pins.Python {
 		manifest, err := loadVersions()
 		if err != nil {
-			return err
+			return refused(err)
 		}
 		opts.UVVersion, _ = manifest.HookPinnedVersion("uv")
 	}
