@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/datapointchris/goclikit"
@@ -53,17 +55,18 @@ var toolchainShowCmd = &cobra.Command{
 var toolchainShowJSON bool
 
 // declaredPins is what show prints for a caller. A kind with no pins is an
-// empty list.
+// empty list. Languages is keyed by the language's name, as the declaration is.
 type declaredPins struct {
-	Version      int                    `json:"version"`
-	DeclaredIn   string                 `json:"declared_in"`
-	Hooks        []toolchain.Hook       `json:"hooks"`
-	Actions      []toolchain.Action     `json:"actions"`
-	Tools        []toolchain.Tool       `json:"tools"`
-	PythonTools  []toolchain.PythonTool `json:"python_tools"`
-	Binaries     []toolchain.Binary     `json:"binaries"`
-	Schemas      []toolchain.Schema     `json:"schemas"`
-	HostedRunner string                 `json:"hosted_runner"`
+	Version      int                           `json:"version"`
+	DeclaredIn   string                        `json:"declared_in"`
+	Hooks        []toolchain.Hook              `json:"hooks"`
+	Actions      []toolchain.Action            `json:"actions"`
+	Tools        []toolchain.Tool              `json:"tools"`
+	PythonTools  []toolchain.PythonTool        `json:"python_tools"`
+	Binaries     []toolchain.Binary            `json:"binaries"`
+	Schemas      []toolchain.Schema            `json:"schemas"`
+	Languages    map[string]toolchain.Language `json:"languages"`
+	HostedRunner string                        `json:"hosted_runner"`
 }
 
 func init() {
@@ -89,6 +92,7 @@ func runToolchainShow(cmd *cobra.Command, _ []string) error {
 			PythonTools:  append([]toolchain.PythonTool{}, manifest.PythonTools...),
 			Binaries:     append([]toolchain.Binary{}, manifest.Binaries...),
 			Schemas:      append([]toolchain.Schema{}, manifest.Schemas...),
+			Languages:    manifest.Languages,
 			HostedRunner: manifest.HostedRunner,
 		})
 	}
@@ -127,6 +131,15 @@ func runToolchainShow(cmd *cobra.Command, _ []string) error {
 	}
 	for _, schema := range manifest.Schemas {
 		row(out, "  %s %s %s\n", cyan.Sprintf("%-52s", schema.Name+" schemas"), schema.Version, dim.Sprint(schema.Commit))
+	}
+	for _, name := range slices.Sorted(maps.Keys(manifest.Languages)) {
+		lang := manifest.Languages[name]
+		if lang.Floor != "" {
+			row(out, "  %s %s\n", cyan.Sprintf("%-52s", name+" floor"), lang.Floor)
+		}
+		if lang.Toolchain != "" {
+			row(out, "  %s %s\n", cyan.Sprintf("%-52s", name+" toolchain"), lang.Toolchain)
+		}
 	}
 	row(out, "  %s %s\n", cyan.Sprintf("%-52s", "hosted runner"), manifest.HostedRunner)
 	row(out, "\n")
