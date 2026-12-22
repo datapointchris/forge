@@ -232,7 +232,11 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 			"the workflow forge would write has an unfilled {{ placeholder; expected every placeholder filled",
 			"fix the block in forge, because nothing in this repo fills it"))
 	}
-	if finding := lintWorkflow(ctx, wanted, lintConfig); finding != "" {
+	finding, err := lintWorkflow(ctx, wanted, lintConfig)
+	switch {
+	case err != nil:
+		state.blockers = append(state.blockers, notValidated("generated workflow", err))
+	case finding != "":
 		state.blockers = append(state.blockers, actionlintFinding(ctx, "jactionlint", "generated workflow", finding, t.Assets.Manifest))
 	}
 
@@ -243,16 +247,22 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	// holds it back. It owns only the pins of a hand-written workflow, so that
 	// one is held back only when the repin is what the config refuses.
 	if ownPath, own, ok := ownLintConfig(root); ok {
-		if finding := lintWorkflow(ctx, wanted, own); finding != "" {
+		finding, err := lintWorkflow(ctx, wanted, own)
+		switch {
+		case err != nil:
+			state.blockers = append(state.blockers, notValidated("generated workflow under "+ownPath, err))
+		case finding != "":
 			state.blockers = append(state.blockers, actionlintFinding(ctx, ownPath, ci.WorkflowPath, finding, t.Assets.Manifest))
 		}
 		var kept []generatedFile
 		for _, file := range state.repinned {
-			if !file.matches() && lintWorkflowAt(ctx, file.rel, file.have, own) == "" {
-				if finding := lintWorkflowAt(ctx, file.rel, file.want, own); finding != "" {
-					state.blockers = append(state.blockers, actionlintFinding(ctx, ownPath, file.rel, finding, t.Assets.Manifest))
-					continue
-				}
+			finding, err := repinRefusal(ctx, file, own)
+			switch {
+			case err != nil:
+				state.blockers = append(state.blockers, notValidated("repinned "+file.rel, err))
+			case finding != "":
+				state.blockers = append(state.blockers, actionlintFinding(ctx, ownPath, file.rel, finding, t.Assets.Manifest))
+				continue
 			}
 			kept = append(kept, file)
 		}
@@ -260,6 +270,20 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	return state, nil
+}
+
+// repinRefusal is what a lint config refuses in a hand-written workflow once
+// forge moves its pins, or "" where it accepts them. It is "" too where the
+// config already refuses the workflow as it stands, because the repin is not
+// the cause there.
+func repinRefusal(ctx context.Context, file generatedFile, config string) (string, error) {
+	if file.matches() {
+		return "", nil
+	}
+	if standing, err := lintWorkflowAt(ctx, file.rel, file.have, config); err != nil || standing != "" {
+		return "", err
+	}
+	return lintWorkflowAt(ctx, file.rel, file.want, config)
 }
 
 // ownLintConfig is the hand-written jactionlint config a repo carries, at the
@@ -378,37 +402,40 @@ func installedActionlint(ctx context.Context) string {
 //
 // The finding is returned raw. Whether forge can stand behind it depends on
 // which jactionlint answered, and that is the caller's decision rather than a
-// property of the lint itself.
-func lintWorkflow(ctx context.Context, workflow, config string) string {
+// property of the lint itself. The error means that jactionlint never judged
+// the workflow.
+func lintWorkflow(ctx context.Context, workflow, config string) (string, error) {
 	return lintWorkflowAt(ctx, ci.WorkflowPath, workflow, config)
 }
 
 // lintWorkflowAt is lintWorkflow with the workflow written at rel, so a
 // finding names the file it is about.
-func lintWorkflowAt(ctx context.Context, rel, workflow, config string) string {
+func lintWorkflowAt(ctx context.Context, rel, workflow, config string) (string, error) {
 	content := rel + "\x00" + workflow + "\x00" + config
-	return memoValidation(ctx, "jactionlint", content, func() string {
+	return memoValidation("jactionlint", content, func() (string, error) {
 		dir, err := os.MkdirTemp("", "forge-actionlint-")
 		if err != nil {
-			return ""
+			return "", err
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
 
 		path := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return ""
+			return "", err
 		}
 		if err := os.WriteFile(path, []byte(workflow), 0o644); err != nil {
-			return ""
+			return "", err
 		}
 		if config != "" {
 			if err := os.WriteFile(filepath.Join(dir, ci.ActionlintConfigPath), []byte(config), 0o644); err != nil {
-				return ""
+				return "", err
 			}
 		}
 		// jactionlint wants a repo; without one it reports the absence rather
 		// than the workflow.
-		_, _ = runIn(ctx, dir, "git", "init", "-q")
+		if _, err := runIn(ctx, dir, "git", "init", "-q"); err != nil {
+			return "", err
+		}
 
 		return runValidator(ctx, dir, "jactionlint", rel)
 	})

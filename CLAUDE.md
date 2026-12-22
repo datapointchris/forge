@@ -156,7 +156,8 @@ plan. `plan` and `check` still show ci against the config on disk.
 `gh`, uv, pre-commit and jactionlint, and a timeout or an environment change for those belongs in one
 place. Callers use one of its three shapes. `runIn` returns stdout and puts stderr in the error,
 because `gh` prints API errors to stdout. `pipeTo` sends a request body on stdin. `runValidator`
-reads stdout and stderr as one stream and returns the first line of complaint. Outside `dies`, these
+reads stdout and stderr as one stream and returns the first line of complaint, or an error where the
+tool gave no verdict. Outside `dies`, these
 files start processes of their own, each for its package's purpose:
 
 - `pins/pins.go`: `gitApply` and `workspace.output`, for a bump's clone
@@ -545,7 +546,9 @@ by default, and generating over one would destroy a pipeline nothing could recov
 any `validate.yml` lacking the `# forge-toolchain:` header for the same reason.
 
 **`forge repos check` is the pre-rollout gate.** The `precommit` and `ci` dies run jactionlint and
-`pre-commit validate-config`, and report what would block a real sync as `ByHand`. One trap no schema
+`pre-commit validate-config`, and report what would block a real sync as `ByHand`. Where a validator is
+not installed or could not run, the die reports the content as `Unknown` and names the cause. That holds
+back no write, because neither tool is required to reconcile a repo. One trap no schema
 catches: `defaults.run.working-directory` does not apply to action inputs, so a path in one needs
 `{{dir}}`.
 

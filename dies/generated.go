@@ -3,6 +3,7 @@ package dies
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -218,28 +219,37 @@ func unexpandedPlaceholder(text string) bool {
 }
 
 // runValidator runs a tool inside a directory and returns its first line of
-// complaint, or "" when the tool is absent or content.
+// complaint, or "" when it accepts what it read.
 //
-// Absent means no finding rather than a failure: jactionlint and pre-commit are
-// not required to be installed to reconcile a repo, and reporting a missing
-// linter as a problem with the repo would be a lie.
+// The error means that the tool gave no verdict: it did not start, or it was
+// stopped before it finished. Neither says anything about the content.
 //
 // The working directory is set rather than passed as a flag. jactionlint has no
 // -chdir, which the first real run found: every repo reported "flag provided
 // but not defined" as a problem with its own workflow.
-func runValidator(ctx context.Context, dir, tool string, args ...string) string {
-	if _, err := exec.LookPath(tool); err != nil {
-		return ""
-	}
+func runValidator(ctx context.Context, dir, tool string, args ...string) (string, error) {
 	var out bytes.Buffer
 	err := runProcess(ctx, dir, nil, &out, &out, tool, args...)
 	if err == nil {
-		return ""
+		return "", nil
+	}
+	// ExitCode is -1 for a process that a signal ended.
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() < 0 {
+		return "", fmt.Errorf("%s did not finish: %w", tool, err)
 	}
 	if line, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\n"); line != "" {
-		return line
+		return line, nil
 	}
-	return err.Error()
+	return err.Error(), nil
+}
+
+// notValidated is the Change for content that no validator judged. A box
+// without the validator can still reconcile a repo, so it is Unknown rather
+// than a blocker. Item describes the content and is never the path of a file,
+// because a finding at a file's path holds back that file's write.
+func notValidated(item string, cause error) reconcile.Change {
+	return unknownChange(item, cause.Error())
 }
 
 // validations holds each validator answer already given in this process, keyed
@@ -255,23 +265,23 @@ var validations sync.Map
 // still read live; only the answer about the generated content is reused.
 //
 // The binary's resolved path is part of the key, so a PATH that names another
-// build gets its own answer. An absent tool answers "" and is not stored. An
-// answer given while ctx is done is not stored either, because a killed
-// validator's complaint is about the cancellation rather than the content.
-func memoValidation(ctx context.Context, tool, content string, validate func() string) string {
+// build gets its own answer. An error is no answer, whether the tool is absent
+// or validate could not run it, so it is returned and never stored.
+func memoValidation(tool, content string, validate func() (string, error)) (string, error) {
 	bin, err := exec.LookPath(tool)
 	if err != nil {
-		return ""
+		return "", unmeasurable{tool + " is not installed"}
 	}
 	key := bin + "\x00" + content
 	if answer, ok := validations.Load(key); ok {
-		return answer.(string)
+		return answer.(string), nil
 	}
-	answer := validate()
-	if ctx.Err() == nil {
-		validations.Store(key, answer)
+	answer, err := validate()
+	if err != nil {
+		return "", err
 	}
-	return answer
+	validations.Store(key, answer)
+	return answer, nil
 }
 
 // subFS narrows an embedded tree, passing a root of "." straight through.

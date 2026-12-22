@@ -488,7 +488,11 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 	for _, missing := range unresolvedNpmScripts(root, wanted) {
 		state.blockers = append(state.blockers, blocker(precommit.ConfigPath, missing))
 	}
-	if finding := validateConfig(ctx, wanted); finding != "" {
+	finding, err := validateConfig(ctx, wanted)
+	switch {
+	case err != nil:
+		state.blockers = append(state.blockers, notValidated("generated config", err))
+	case finding != "":
 		state.blockers = append(state.blockers, blocker("generated config",
 			"pre-commit validate-config rejects the config forge would write: "+finding))
 	}
@@ -634,17 +638,19 @@ func unresolvedNpmScripts(root, generated string) []string {
 	return missing
 }
 
-func validateConfig(ctx context.Context, generated string) string {
-	return memoValidation(ctx, "pre-commit", generated, func() string {
+// validateConfig returns pre-commit's complaint about a config, or "" when it
+// accepts it. The error means that pre-commit never judged it.
+func validateConfig(ctx context.Context, generated string) (string, error) {
+	return memoValidation("pre-commit", generated, func() (string, error) {
 		dir, err := os.MkdirTemp("", "forge-precommit-")
 		if err != nil {
-			return ""
+			return "", err
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
 
 		path := filepath.Join(dir, precommit.ConfigPath)
 		if err := os.WriteFile(path, []byte(generated), 0o644); err != nil {
-			return ""
+			return "", err
 		}
 		return runValidator(ctx, dir, "pre-commit", "validate-config", path)
 	})

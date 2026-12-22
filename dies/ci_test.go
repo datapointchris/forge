@@ -112,13 +112,13 @@ func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 		}
 		config := ci.ActionlintConfig(assets.Manifest, runner, "")
 
-		if finding := lintWorkflow(ctx, workflow, config); finding != "" {
-			t.Errorf("%s: the generated workflow does not lint against its own config: %s", runner, finding)
+		if finding, err := lintWorkflow(ctx, workflow, config); finding != "" || err != nil {
+			t.Errorf("%s: the generated workflow does not lint against its own config: %s, %v", runner, finding, err)
 		}
 
 		without := strings.Replace(config, "    - "+label+"\n", "", 1)
-		if finding := lintWorkflow(ctx, workflow, without); !strings.Contains(finding, label) {
-			t.Fatalf("%s: jactionlint accepted %s off the config's list, so the config is not what accepts it: %q", runner, label, finding)
+		if finding, err := lintWorkflow(ctx, workflow, without); !strings.Contains(finding, label) {
+			t.Fatalf("%s: jactionlint accepted %s off the config's list, so the config is not what accepts it: %q, %v", runner, label, finding, err)
 		}
 	}
 }
@@ -137,7 +137,44 @@ func requireActionlint(t *testing.T) {
 	if os.Getenv("FORGE_REQUIRE_ACTIONLINT") != "" {
 		t.Fatal("jactionlint is absent where the gate declares it present — this assertion would pass vacuously")
 	}
-	t.Skip("jactionlint is not installed, so runValidator returns no finding either way")
+	t.Skip("jactionlint is not installed, so nothing here can judge a workflow")
+}
+
+// A repo can be reconciled on a box without the validators, and what they never
+// judged must not read as content they accepted. So each die still plans its
+// writes and reports the content as unmeasured.
+func TestAnAbsentValidatorLeavesTheContentUnmeasuredAndTheWritePlanned(t *testing.T) {
+	bin := t.TempDir()
+	linkTool(t, bin, "git")
+	t.Setenv("PATH", bin)
+
+	// The hand-written config and workflow reach the two lints that only a
+	// repo with a lint config of its own gets.
+	files := map[string]string{
+		ci.ActionlintConfigPath:         "profile: correctness\n",
+		".github/workflows/release.yml": "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: []\n",
+	}
+	for _, tc := range []struct {
+		die        reconcile.Die
+		writes     []string
+		unmeasured int
+	}{
+		{PreCommit{}, []string{".pre-commit-config.yaml"}, 1},
+		{CI{}, []string{ci.WorkflowPath, ".github/workflows/release.yml"}, 3},
+	} {
+		t.Run(tc.die.Name(), func(t *testing.T) {
+			measured := reconcile.Assess(t.Context(), fixture(t, stacks("go"), files), tc.die)
+
+			if got := measured.Fold(reconcile.LensCheck).Unmeasured; got != tc.unmeasured {
+				t.Errorf("unmeasured = %d, want %d: %+v", got, tc.unmeasured, measured.Changes)
+			}
+			for _, rel := range tc.writes {
+				if planned := plannedItems(measured); !slices.Contains(planned, rel) {
+					t.Errorf("plan writes %v, want %s among them", planned, rel)
+				}
+			}
+		})
+	}
 }
 
 // Several repos hand-wrote a workflow before generation existed. Overwriting
@@ -242,8 +279,8 @@ func TestASecondApplyFindsNothingToDo(t *testing.T) {
 	applyAll(t, target, CI{})
 
 	measured := reconcile.Assess(ctx, target, CI{})
-	if len(measured.Changes) != 0 {
-		t.Fatalf("changes = %v, want none — generation is not stable", changedItems(measured.Changes))
+	if planned := plannedItems(measured); len(planned) != 0 {
+		t.Fatalf("plan changes %v, want nothing — generation is not stable", planned)
 	}
 }
 
@@ -303,8 +340,8 @@ func TestARepoThatTurnsPublicHasThePoolTakenOutOfItsLintConfig(t *testing.T) {
 	if strings.Contains(string(config), ci.RunnerLabel) {
 		t.Errorf("the pool survived the repo going public:\n%s", config)
 	}
-	if again := reconcile.Assess(ctx, target, CI{}); len(again.Changes) != 0 {
-		t.Errorf("changes after the rewrite = %v, want none", changedItems(again.Changes))
+	if planned := plannedItems(reconcile.Assess(ctx, target, CI{})); len(planned) != 0 {
+		t.Errorf("plan after the rewrite changes %v, want nothing", planned)
 	}
 }
 
