@@ -87,9 +87,9 @@ var blockStages = []string{"pre-commit", "commit-msg"}
 
 // fixture builds a repo in a temp directory and the Target that addresses it.
 //
-// The .git directory is what makes this a repo rather than a directory, which
-// five dies now ask about. Not a real `git init`: nothing here runs a git
-// command that needs objects.
+// `git init` rather than a bare .git directory, because the dies ask git what
+// the repo tracks and where its hooks run from, and a die whose git cannot
+// answer refuses the repo. Nothing is staged, so git tracks no file here.
 //
 // The hook stubs matter. Without them the precommit die correctly reports every
 // declared stage as uninstalled, and applying that runs `pre-commit install
@@ -100,6 +100,9 @@ func fixture(t *testing.T, declared *config.Toolchain, files map[string]string) 
 	t.Helper()
 
 	target := unversionedFixture(t, declared, files)
+	if _, err := runIn(t.Context(), target.Repo.Path, "git", "init", "-q"); err != nil {
+		t.Fatalf("git init: %s", err)
+	}
 	hooks := target.Path(".git", "hooks")
 	if err := os.MkdirAll(hooks, 0o755); err != nil {
 		t.Fatalf("mkdir .git/hooks: %s", err)

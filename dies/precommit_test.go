@@ -65,8 +65,7 @@ func TestPreCommitApplyThenPlanIsClean(t *testing.T) {
 	applyAll(t, target, PreCommit{})
 
 	items := plannedItems(reconcile.Assess(ctx, target, PreCommit{}))
-	// The git hooks stay pending: the fixture is not a git repo, so there is
-	// nothing to install into and nothing is reported for them either.
+	// The fixture's hook stubs stand for installed git hooks, so none is pending.
 	if len(items) != 0 {
 		t.Errorf("a second look would still change %v", items)
 	}

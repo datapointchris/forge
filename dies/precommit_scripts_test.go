@@ -1,21 +1,18 @@
 package dies
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/datapointchris/forge/reconcile"
 )
 
-// trackAll turns the fixture into a real repo with everything staged, which is
-// what shebangScripts enumerates. The fixture's .git is a bare directory with
-// hook stubs in it and holds no index, so a scan run against it finds nothing.
+// trackAll stages everything in the fixture, because shebangScripts enumerates
+// what git tracks and the fixture tracks nothing.
 func trackAll(t *testing.T, target reconcile.Target) {
 	ctx := t.Context()
 	t.Helper()
-	if _, err := runIn(ctx, target.Repo.Path, "git", "init", "-q"); err != nil {
-		t.Fatalf("git init: %s", err)
-	}
 	if _, err := runIn(ctx, target.Repo.Path, "git", "add", "-A"); err != nil {
 		t.Fatalf("git add: %s", err)
 	}
@@ -35,7 +32,10 @@ func TestShebangScriptsFindsWhatIdentifyCannotTag(t *testing.T) {
 	})
 	trackAll(t, target)
 
-	got := shebangScripts(ctx, target)
+	got, err := shebangScripts(ctx, target)
+	if err != nil {
+		t.Fatalf("shebangScripts: %s", err)
+	}
 
 	want := []string{"apps/worktree"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -51,8 +51,8 @@ func TestShebangScriptsSkipsAnUnversionedTarget(t *testing.T) {
 		"apps/worktree": "#!/usr/bin/env -S uv run --script\nimport os\n",
 	})
 
-	if got := shebangScripts(ctx, target); got != nil {
-		t.Errorf("shebangScripts = %v, want nothing for a target git does not version", got)
+	if got, err := shebangScripts(ctx, target); got != nil || err != nil {
+		t.Errorf("shebangScripts = %v, %v, want nothing for a target git does not version", got, err)
 	}
 }
 
@@ -72,6 +72,30 @@ func TestPreCommitConfigReachesTheScannedScripts(t *testing.T) {
 	}
 	if !strings.Contains(generated, `files: '^(apps/worktree)$'`) {
 		t.Errorf("the scanned path did not reach the config:\n%s", generated)
+	}
+}
+
+// A git that cannot list the repo's files has not said there are no scripts. A
+// config generated from that answer drops the script hooks, so the die refuses
+// the repo and leaves the config as it stands.
+func TestPreCommitRefusesARepoWhoseFilesGitCannotList(t *testing.T) {
+	target := fixture(t, stacks("python"), map[string]string{
+		"apps/worktree": "#!/usr/bin/env -S uv run --script\nimport os\n",
+	})
+	trackAll(t, target)
+	applyAll(t, target, PreCommit{})
+	before := readFile(t, target.Path(".pre-commit-config.yaml"))
+
+	if err := os.Remove(target.Path(".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	measured := reconcile.Assess(t.Context(), target, PreCommit{})
+	if measured.Refusal == "" {
+		t.Errorf("the die answered for a repo git could not list: %+v", measured.Changes)
+	}
+	reconcile.Apply(t.Context(), measured)
+	if after := readFile(t, target.Path(".pre-commit-config.yaml")); after != before {
+		t.Errorf("the config was rewritten without git's listing:\n%s", after)
 	}
 }
 

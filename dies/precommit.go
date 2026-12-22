@@ -363,9 +363,13 @@ func preCommitOwed(ctx context.Context, t reconcile.Target) (owedPreCommit, erro
 	}
 
 	owed.customSections = precommit.ExtractCustomSections(owed.existing)
+	scripts, err := shebangScripts(ctx, t)
+	if err != nil {
+		return owedPreCommit{}, fmt.Errorf("listing the tracked files for the script hooks: %w", err)
+	}
 	owed.observed = precommit.Observed{
 		Versioning:        precommit.Versioning(t.Versioned()),
-		Scripts:           shebangScripts(ctx, t),
+		Scripts:           scripts,
 		GoSemanticRelease: ci.InvokesGoSemanticRelease(t.Repo.Path),
 	}
 	owed.wanted, err = precommit.Generate(blocksFS, t.Assets.Manifest, owed.declared, owed.customSections, owed.observed)
@@ -787,13 +791,17 @@ func installHooks(ctx context.Context, root string, missing []string, change rec
 // git's index is the enumeration. An unversioned target has no bounded one, and
 // a maintained directory can be a home directory — walking it on every check is
 // not a cost this finding is worth, so those targets return nothing.
-func shebangScripts(ctx context.Context, t reconcile.Target) []string {
+//
+// A listing git could not give is an error rather than no scripts. Read as
+// none, it would generate a config without the script hooks, and apply would
+// write that over one that has them.
+func shebangScripts(ctx context.Context, t reconcile.Target) ([]string, error) {
 	if !t.Versioned() {
-		return nil
+		return nil, nil
 	}
 	files, err := trackedFiles(ctx, t)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
 	var scripts []string
@@ -807,7 +815,7 @@ func shebangScripts(ctx context.Context, t reconcile.Target) []string {
 		}
 	}
 	slices.Sort(scripts)
-	return scripts
+	return scripts, nil
 }
 
 // firstLineOf reads only far enough to hold a shebang, so the scan costs one

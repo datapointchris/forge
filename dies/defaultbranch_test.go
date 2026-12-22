@@ -17,7 +17,9 @@ func initRepo(t *testing.T, target reconcile.Target, branch string) {
 	t.Helper()
 	dir := target.Repo.Path
 	for _, args := range [][]string{
-		{"init", "-q", "-b", branch},
+		{"init", "-q"},
+		// init's own -b is ignored in a repo that exists, as a fixture's does.
+		{"symbolic-ref", "HEAD", "refs/heads/" + branch},
 		{"add", "-A"},
 		{"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-qm", "initial"},
 	} {

@@ -19,9 +19,6 @@ func githubDies() []reconcile.Die { return []reconcile.Die{MergeSettings{}, Bran
 func withRemote(t *testing.T, target reconcile.Target, url string) {
 	ctx := t.Context()
 	t.Helper()
-	if _, err := runIn(ctx, target.Repo.Path, "git", "init", "-q"); err != nil {
-		t.Fatalf("git init: %s", err)
-	}
 	if _, err := runIn(ctx, target.Repo.Path, "git", "remote", "add", "origin", url); err != nil {
 		t.Fatalf("git remote add: %s", err)
 	}
