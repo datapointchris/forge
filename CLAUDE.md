@@ -363,7 +363,9 @@ exposed via `workflow_call` so a release workflow can `needs:` it. Versions come
 declaration as the hooks, and the same `# > custom:` markers preserve repo-specific steps.
 
 **`push: main` is emitted only when nothing else covers main.** `ReleaseGatesOnValidate` decides by
-reading `release.yml` for a `uses:` naming this workflow. That is detection against the usual
+reading every other workflow in the repo for a `uses:` naming this one. It reads more than
+`release.yml`, because a repo that releases a nested CLI may gate from a file such as
+`release-cli.yml`. That is detection against the usual
 declared-never-detected rule, deliberately: the failure is someone adding a release gate and
 forgetting a flag, which a flag cannot prevent. Every unknown answers false and keeps `push`, so the
 failure mode is a duplicate run rather than an unvalidated main.
