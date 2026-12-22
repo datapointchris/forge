@@ -2,7 +2,7 @@
 // tracks and says what each run turned out to be.
 //
 // The hooks are the ones the generated CI's hooks job runs, read from the
-// repo's committed config, so a local run and CI run the same hooks. CI runs
+// repo's committed config, and any that job leaves to a stack job. CI runs
 // them over what a push changed, and this runs them over every file, so it can
 // fail where CI passes. The question here is whether the repo is clean, and a
 // commit only ever checked what it touched.

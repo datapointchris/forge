@@ -33,8 +33,9 @@ something.
   tool has one. It never runs a bare subcommand, because a noun that performs a read with no verb
   would fire that read against a live API. It reports variation and exits 0 whatever it finds.
 - **`lint` runs the hooks CI runs, over every file, in a throwaway clone of HEAD.** The list is
-  `ci.HooksToRun` of the committed config, so a local run and CI run the same hooks. CI runs them
-  over what a push changed, and `lint` runs them over every file, so `lint` can fail where CI
+  `ci.HooksToRun` of the committed config, the one CI's hooks job starts from. That job then drops
+  each hook that a stack job runs in full, so in a Go repo `lint` also runs go-test-repo-mod. CI runs
+  the hooks over what a push changed, and `lint` runs them over every file, so `lint` can fail where CI
   passes. Several hooks rewrite what they check, so each repo is cloned with `--shared` under the
   cache. That borrows the repo's objects and writes nothing into its `.git`, where a worktree would
   register itself and outlive a killed run.
@@ -403,7 +404,7 @@ stack keeps its name because the standards and the fleet's audits select a repo 
 pre-commit-terraform hooks select every `.tf` file in the repo, so one repo runs one binary. A
 second render would also suffix hook ids that pre-commit-terraform does not define.
 
-**One more job, `hooks`, runs every hook a standard block put in the repo's config.**
+**One more job, `hooks`, runs the hooks from standard blocks that can grade a pushed tree.**
 `ci.HooksToRun` reads them from the committed `.pre-commit-config.yaml`, never from the config the
 precommit die would write. CI runs the committed file, and the two differ wherever that die is
 blocked or not yet applied. A list taken from the owed config would name hooks the file lacks.
@@ -414,7 +415,9 @@ alias sharing an id runs with it. It drops a hook off the `pre-commit` stage, an
 custom section: several need a workstation, such as a running dev stack or a local editor install.
 It also drops refcheck, which runs only at commit. refcheck tests a `~` path against the box. A desk
 installs other repos under `~` and a runner does not, so CI fails a line that the commit hook
-passed. The hook runs on every commit, so CI's copy adds no check of its own.
+passed. The hook runs on every commit, so CI's copy adds no check of its own. `Generate` then drops
+each hook that `runInFullByStackJob` names for a stack job it emits. The go job's `go test ./...`
+holds every test that the go-test-repo-mod hook's `-short` run does.
 
 **Each hook is its own step, `pre-commit run <id>`.** The listing then names the hook that failed and
 how long each took, and so do the jobs API and the log archive. `applyHooks` repeats the block's step

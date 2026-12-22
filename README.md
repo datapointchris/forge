@@ -169,9 +169,12 @@ run.
 The `ci` die composes `.github/workflows/validate.yml` from `ci/blocks/`. It runs on pull requests
 and is callable through `workflow_call`, so a release workflow can `needs:` it. Each declared
 component with checks of its own gets one job, holding what no hook runs, such as its full test
-suite, a vulnerability scan or a build. One more job, `hooks`, runs every standard hook from the
-committed pre-commit config. CI runs the hooks themselves rather than copies of their checks,
-because a copy pinning a different release passes what the hook fails.
+suite, a vulnerability scan or a build. One more job, `hooks`, runs the standard hooks from the
+committed pre-commit config that can grade a pushed tree. So it leaves out any hook off the
+`pre-commit` stage, such as a commit-message check, and refcheck, which tests paths against the
+machine it runs on. It also leaves out a hook that a component's own job already runs in full, such
+as the short Go tests. CI runs the hooks themselves rather than copies of their checks, because a
+copy pinning a different release passes what the hook fails.
 
 What forge refuses to overwrite:
 
@@ -298,9 +301,10 @@ forge lint alpha beta                   # just these
 forge lint --failed                     # print each failing hook's output
 ```
 
-The hooks are the ones the repo's generated CI runs: every hook a standard block put in the
-committed `.pre-commit-config.yaml`. A hook in a custom section is the repo's own and is not run,
-since some need a workstation. CI runs the hooks over what a push changed, and `lint` runs them over
+The hooks are the ones the repo's generated CI runs, read from the committed
+`.pre-commit-config.yaml`. In a Go repo `lint` also runs the short test hook, because CI covers those
+tests in its Go job. A hook in a custom section is the repo's own and is not run, since some need a
+workstation. CI runs the hooks over what a push changed, and `lint` runs them over
 every file, so `lint` can fail where CI passes.
 
 Each repo is linted in a throwaway clone of its HEAD under forge's cache, because several hooks
