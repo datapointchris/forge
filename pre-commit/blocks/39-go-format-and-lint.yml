@@ -24,11 +24,12 @@
       # --allow-parallel-runners, because golangci-lint locks a cache under
       # $HOME, and two worktrees committing at once would meet on it. Each run
       # leaves a quarter of the CPUs idle, and nice puts several runs at once
-      # behind the terminal and audio. A GOMAXPROCS already set, as on a CI
-      # runner, stands.
+      # behind the terminal and audio. A higher nice leaves a run waiting
+      # minutes behind another session's build. A GOMAXPROCS already set, as on
+      # a CI runner, stands.
       - id: golangci-lint
         name: golangci-lint
-        entry: bash -c 'cd {{dir}} && cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))} && exec nice -n 19 golangci-lint run --allow-parallel-runners'
+        entry: bash -c 'cd {{dir}} && cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))} && exec nice -n 5 golangci-lint run --allow-parallel-runners'
         language: golang
         additional_dependencies:
           - github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{pin}}
