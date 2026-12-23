@@ -22,9 +22,9 @@ type Candidate struct {
 // installed. Reported rather than dropped: a sweep that silently skips a tool
 // reads as "the fleet is clean" when it means "we did not look".
 //
-// A repo with no declared entry point whose name is also not on PATH is not
-// listed — that is a library, a config repo, or a webapp without a CLI, and
-// there are far more of those than there are tools.
+// A repo with no declared entry point is not listed — that is a library, a
+// config repo, or a webapp without a CLI, and there are far more of those than
+// there are tools.
 type Unresolved struct {
 	Repo  string
 	Tried []string

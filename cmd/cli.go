@@ -52,10 +52,14 @@ var cliSpecCmd = &cobra.Command{
 	Short: "Print the extracted command surface",
 	Long: `Print each tool's command tree as it was read.
 
-With no arguments, the tools are the active repos in the registry whose binary
-is on PATH, resolved from what each repo already declares — a pyproject.toml
-[project.scripts] key, a goreleaser binary:, or the repo's own name. Repos whose
-binary could not be resolved are listed rather than dropped.`,
+With no arguments, the tools are the active repos in the registry whose declared
+binary is on PATH. A repo declares one as binary in its registry entry, as a
+pyproject.toml [project.scripts] key, or as binary: or project_name: in its
+goreleaser config. The first of those found on PATH is the one read.
+
+A repo whose declared binary is not on PATH is listed on stderr, or under
+unresolved with --json. A repo that declares none is not listed, because it
+ships no command.`,
 	Example: "  forge cli spec\n  forge cli spec alpha beta --json",
 	RunE:    runCLISpec,
 }
