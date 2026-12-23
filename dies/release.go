@@ -34,7 +34,7 @@ type Release struct{}
 func (Release) Name() string { return "release" }
 
 func (Release) Description() string {
-	return "Assert the concurrency group a release workflow needs so two pushes to main never race, with no queue key so a newer push replaces a waiting run, keep the comment it wrote above the group current, and report one triggered on a tag."
+	return "Assert the concurrency group a release workflow needs so two pushes to main never race, with no queue key so a newer push replaces a waiting run, keep its comments above the permissions block and the group current, and report one triggered on a tag."
 }
 
 func (Release) Tags() []string {
@@ -101,6 +101,40 @@ var earlierConcurrencyComments = [][]string{
 	},
 }
 
+// permissionsComment says what the workflow-level permissions block sets. It
+// names no job, because the jobs that write contents differ from repo to repo.
+var permissionsComment = []string{
+	"# The default for every job. contents: write is granted only on the jobs that",
+	"# need it, because validate runs the most third-party code.",
+}
+
+// earlierPermissionsComments are the comments that permissionsComment replaces.
+// The one below contradicts the block under it, and GrantValidateCallers gives
+// validate a write.
+var earlierPermissionsComments = [][]string{
+	{
+		"# Scoped per job rather than here: validate only reads, and it is the job that",
+		"# runs the most third-party code.",
+	},
+}
+
+// keptComment pairs one top-level key with the comment that belongs above it. An
+// earlier one is replaced only where it matches word for word, so any other
+// comment is left alone, and a key with no comment gains none.
+type keptComment struct {
+	key     string
+	current []string
+	earlier [][]string
+}
+
+var keptComments = []keptComment{
+	{key: "permissions", current: permissionsComment, earlier: earlierPermissionsComments},
+	{key: "concurrency", current: concurrencyComment, earlier: earlierConcurrencyComments},
+}
+
+// lineSpan bounds a run of lines, 0-based and end exclusive.
+type lineSpan struct{ from, to int }
+
 type releaseState struct {
 	exists bool
 	lines  []string
@@ -109,11 +143,9 @@ type releaseState struct {
 	parseErr error
 
 	hasConcurrency bool
-	// commentFrom and commentTo bound, 0-based and end exclusive, the comment
-	// lines directly above the concurrency key. earlierComment says they are one
-	// of earlierConcurrencyComments.
-	commentFrom, commentTo int
-	earlierComment         bool
+	// earlierComments holds, by top-level key, the lines of an earlier comment
+	// that sits directly above the key.
+	earlierComments map[string]lineSpan
 	// queue is the concurrency block's queue value, "" where it sets none, and
 	// queueIndex its 0-based line. queueInFlow says the block is written on one
 	// line, so removing that line would remove the whole block.
@@ -165,8 +197,8 @@ func (Release) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obser
 	if concurrency := mappingValue(root, "concurrency"); concurrency != nil {
 		state.hasConcurrency = true
 		observeQueue(&state, concurrency)
-		observeComment(&state, mappingKey(root, "concurrency").Line-1)
 	}
+	state.earlierComments = earlierCommentsAbove(root, file.lines)
 	if jobs := mappingKey(root, "jobs"); jobs != nil {
 		state.jobsIndex = jobs.Line - 1
 	}
@@ -188,35 +220,48 @@ func observeQueue(state *releaseState, concurrency *yaml.Node) {
 	state.queueInFlow = concurrency.Style&yaml.FlowStyle != 0
 }
 
-// observeComment reads the comment lines directly above the concurrency key at keyIndex.
-func observeComment(state *releaseState, keyIndex int) {
-	from := keyIndex
-	for from > 0 && strings.HasPrefix(state.lines[from-1], "#") {
-		from--
+// earlierCommentsAbove finds, for each of keptComments, an earlier comment that
+// is the whole run of comment lines directly above its key.
+func earlierCommentsAbove(root *yaml.Node, lines []string) map[string]lineSpan {
+	found := map[string]lineSpan{}
+	for _, kept := range keptComments {
+		key := mappingKey(root, kept.key)
+		if key == nil {
+			continue
+		}
+		span := lineSpan{from: key.Line - 1, to: key.Line - 1}
+		for span.from > 0 && strings.HasPrefix(lines[span.from-1], "#") {
+			span.from--
+		}
+		above := lines[span.from:span.to]
+		if slices.ContainsFunc(kept.earlier, func(earlier []string) bool { return slices.Equal(earlier, above) }) {
+			found[kept.key] = span
+		}
 	}
-	state.commentFrom, state.commentTo = from, keyIndex
-	comment := state.lines[from:keyIndex]
-	state.earlierComment = slices.ContainsFunc(earlierConcurrencyComments, func(earlier []string) bool {
-		return slices.Equal(earlier, comment)
-	})
+	return found
 }
 
-// commentChange is the finding for a block under a comment this die wrote earlier.
-func commentChange(state releaseState) reconcile.Change {
+// commentItem names the finding for the comment above key.
+func commentItem(key string) string { return key + ".comment" }
+
+// commentChange is the finding for an earlier comment above kept's key.
+func commentChange(state releaseState, kept keptComment) reconcile.Change {
+	span := state.earlierComments[kept.key]
 	return reconcile.Change{
-		Item:     "concurrency.comment",
+		Item:     commentItem(kept.key),
 		Verdict:  reconcile.Stale,
 		Repair:   reconcile.Automatic,
-		Detail:   fmt.Sprintf("%s carries an earlier comment this die wrote above its concurrency block; expected the current one", releaseWorkflowPath),
-		Observed: strings.Join(state.lines[state.commentFrom:state.commentTo], "\n"),
-		Patch:    unifiedDiff(releaseWorkflowPath, joinLines(state.lines), joinLines(withCurrentComment(state))),
+		Detail:   fmt.Sprintf("%s carries an earlier comment above its %s block; expected the current one", releaseWorkflowPath, kept.key),
+		Observed: strings.Join(state.lines[span.from:span.to], "\n"),
+		Patch:    unifiedDiff(releaseWorkflowPath, joinLines(state.lines), joinLines(withCurrentComment(state, kept))),
 	}
 }
 
-// withCurrentComment returns the file's lines with concurrencyComment in place of
-// the comment above the concurrency key.
-func withCurrentComment(state releaseState) []string {
-	return slices.Replace(slices.Clone(state.lines), state.commentFrom, state.commentTo, concurrencyComment...)
+// withCurrentComment returns the file's lines with kept's current comment in
+// place of the earlier one above its key.
+func withCurrentComment(state releaseState, kept keptComment) []string {
+	span := state.earlierComments[kept.key]
+	return slices.Replace(slices.Clone(state.lines), span.from, span.to, kept.current...)
 }
 
 // queueChange is the finding for a concurrency block that sets a queue key.
@@ -284,8 +329,10 @@ func (Release) Diff(_ reconcile.Target, observed reconcile.Observation) ([]recon
 		}
 		changes = append(changes, change)
 	}
-	if state.earlierComment {
-		changes = append(changes, commentChange(state))
+	for _, kept := range keptComments {
+		if _, earlier := state.earlierComments[kept.key]; earlier {
+			changes = append(changes, commentChange(state, kept))
+		}
 	}
 	if state.queue != "" {
 		changes = append(changes, queueChange(state))
@@ -323,7 +370,14 @@ func (r Release) Perform(ctx context.Context, t reconcile.Target, change reconci
 
 	var updated string
 	message := "added"
+	comment := slices.IndexFunc(keptComments, func(kept keptComment) bool { return commentItem(kept.key) == change.Item })
 	switch {
+	case comment >= 0:
+		kept := keptComments[comment]
+		if _, earlier := state.earlierComments[kept.key]; !earlier {
+			return reconcile.Outcome{Change: change, Status: reconcile.Skipped, Message: "already current"}, nil
+		}
+		updated, message = joinLines(withCurrentComment(state, kept)), "rewritten"
 	case change.Item == "concurrency.queue" && state.queue == "":
 		return reconcile.Outcome{Change: change, Status: reconcile.Skipped, Message: "already absent"}, nil
 	case change.Item == "concurrency.queue":
@@ -331,10 +385,6 @@ func (r Release) Perform(ctx context.Context, t reconcile.Target, change reconci
 			return changed, nil
 		}
 		updated, message = joinLines(withoutQueue(state)), "removed"
-	case change.Item == "concurrency.comment" && !state.earlierComment:
-		return reconcile.Outcome{Change: change, Status: reconcile.Skipped, Message: "already current"}, nil
-	case change.Item == "concurrency.comment":
-		updated, message = joinLines(withCurrentComment(state)), "rewritten"
 	case state.hasConcurrency:
 		return reconcile.Outcome{Change: change, Status: reconcile.Skipped, Message: "already present"}, nil
 	case state.jobsIndex < 0:

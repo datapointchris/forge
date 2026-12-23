@@ -77,22 +77,27 @@ func TestReleaseRemovesTheQueueKeyAndKeepsTheGroup(t *testing.T) {
 	}
 }
 
-// A comment this die wrote earlier said the later run fails pushing a version
-// commit, in repos whose release writes none.
-func TestReleaseRewritesACommentItWroteEarlier(t *testing.T) {
-	earlier := strings.Join(earlierConcurrencyComments[1], "\n")
-	keys := "concurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n"
-	workflow := "name: Release\non:\n  push:\n    branches: [main]\n" + earlier + "\n" + keys + "jobs:\n  release:\n    runs-on: ubuntu-latest\n"
-	target := releaseFixture(t, workflow)
+// One workflow carries an earlier comment above each key, so rewriting the first
+// moves the lines of the second.
+func TestReleaseRewritesTheEarlierCommentAboveEachKey(t *testing.T) {
+	withComments := func(permissions, concurrency []string) string {
+		return "name: Release\non:\n  push:\n    branches: [main]\n" +
+			strings.Join(permissions, "\n") + "\npermissions:\n  contents: read\n" +
+			strings.Join(concurrency, "\n") + "\nconcurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n" +
+			"jobs:\n  release:\n    runs-on: ubuntu-latest\n"
+	}
+	target := releaseFixture(t, withComments(earlierPermissionsComments[0], earlierConcurrencyComments[1]))
 
 	applyAll(t, target, Release{})
 
-	want := strings.Replace(workflow, earlier, strings.Join(concurrencyComment, "\n"), 1)
+	want := withComments(permissionsComment, concurrencyComment)
 	if written := readFile(t, target.Path(releaseWorkflowPath)); written != want {
 		t.Errorf("wrote:\n%s\nwant:\n%s", written, want)
 	}
-	if hasChangeFor(assess(t, target), "concurrency.comment") {
-		t.Error("the comment was still reported after its rewrite")
+	for _, item := range []string{"permissions.comment", "concurrency.comment"} {
+		if hasChangeFor(assess(t, target), item) {
+			t.Errorf("%s was still reported after its rewrite", item)
+		}
 	}
 }
 
