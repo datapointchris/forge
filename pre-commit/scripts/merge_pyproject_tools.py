@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["tomlkit"]
+# ///
 """Merge the standard [tool.*] sections into a repo's pyproject.toml.
 
 The standard owns exactly the keys it writes, and records them under

@@ -237,26 +237,6 @@ func TestGoRunsTheCommandCIRuns(t *testing.T) {
 	}
 }
 
-func TestPythonSuppliesPytestRatherThanAssumingIt(t *testing.T) {
-	// ci/blocks/30-python.yml's reason: a repo with a real suite that never
-	// declared pytest as a dependency would otherwise silently stop being tested.
-	r := repo(t, config.Component{Stack: "python", Dir: "."})
-	write(t, r.Path, "pyproject.toml", "[project]\nname='demo'\n")
-
-	var argv []string
-	RunWith(r, recording(&argv))
-
-	var withPytest bool
-	for i, arg := range argv {
-		if arg == "--with" && i+1 < len(argv) && argv[i+1] == "pytest" {
-			withPytest = true
-		}
-	}
-	if !withPytest {
-		t.Errorf("pytest must be supplied, not assumed; got %v", argv)
-	}
-}
-
 func TestTheUnitScriptWinsOverTheOneThatNeedsABrowser(t *testing.T) {
 	// `test` is where a frontend hangs its e2e run, which wants a browser and a
 	// server. A fleet-wide read must not be what starts those.

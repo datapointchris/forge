@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -79,6 +80,29 @@ func TestUnpinnedNamesTheRepoARevBelongsTo(t *testing.T) {
 	got := Unpinned((&Toolchain{Version: 1}).ApplyRevs(block))
 	if len(got) != 1 || got[0] != "https://example.com/hook" {
 		t.Errorf("Unpinned = %v, want the repo URL", got)
+	}
+}
+
+// A bare name passes Unpinned, because no placeholder is left in it.
+func TestFreshResolvesNamesEachPackageFetchedAtNoRelease(t *testing.T) {
+	for line, want := range map[string][]string{
+		`- run: uvx pre-commit run hook --all-files`:                               {"uvx pre-commit"},
+		`uvx --python 3.13 pre-commit run "$hook" 2>&1 | tee "$output"`:            {"uvx pre-commit"},
+		`uvx ruff@latest check .`:                                                  {"uvx ruff@latest"},
+		`uvx ruff@0.0.1 check . && uvx codespell docs`:                             {"uvx codespell"},
+		`uv run --with pytest pytest`:                                              {"--with pytest"},
+		`uv run --no-project --with=twine>=6 twine check dist/*`:                   {"--with twine>=6"},
+		"uvx --from mkdocs==1.6.1 \\\n  --with mkdocs-material \\\n  mkdocs build": {"--with mkdocs-material"},
+
+		`uvx --python 3.13 --exclude-newer 2000-01-01T00:00:00Z pre-commit@0.0.4 run "$hook"`: nil,
+		`uvx --from mkdocs==1.6.1 --with mkdocs-material==9.7.6 mkdocs build`:                 nil,
+		`uv run pytest --with-coverage`:                                                       nil,
+		`npx playwright install --with-deps chromium`:                                         nil,
+		`# uvx pre-commit and --with pytest, named in a comment`:                              nil,
+	} {
+		if got := FreshResolves(line); !slices.Equal(got, want) {
+			t.Errorf("FreshResolves(%q) = %q, want %q", line, got, want)
+		}
 	}
 }
 

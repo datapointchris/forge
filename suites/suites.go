@@ -232,10 +232,7 @@ func planPython(dir string) (argv []string, outcome Outcome, note string) {
 	if !exists(filepath.Join(dir, "pyproject.toml")) {
 		return nil, NoSuite, "no pyproject.toml"
 	}
-	// `--with pytest` for the reason ci/blocks/30-python.yml records: a repo
-	// with a real suite that never declared pytest as a dependency would
-	// otherwise silently stop being tested.
-	return []string{"uv", "run", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider"}, "", ""
+	return []string{"uv", "run", "pytest", "-q", "-p", "no:cacheprovider"}, "", ""
 }
 
 func planRust(dir string) (argv []string, outcome Outcome, note string) {
