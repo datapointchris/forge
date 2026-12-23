@@ -27,10 +27,13 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
@@ -76,8 +79,9 @@ const Timeout = 10 * time.Minute
 // outlives its group being killed is not waited on past it.
 const waitDelay = 5 * time.Second
 
-// HookRunner runs one hook by id in dir and returns its exit code and output.
-type HookRunner func(ctx context.Context, dir, hook string) (code int, output string)
+// HookRunner runs hooks by id in dir, in one start of pre-commit, and returns
+// its exit code and its verbose output.
+type HookRunner func(ctx context.Context, dir string, hooks []string) (code int, output string)
 
 // Run lints one repo with pre-commit.
 func Run(ctx context.Context, repo config.Repo) Result {
@@ -168,23 +172,13 @@ func lintRepo(parent context.Context, repo config.Repo, run HookRunner) Result {
 	defer tree.remove()
 
 	var result Result
-	for _, id := range hooks {
-		if ctx.Err() != nil {
-			break
-		}
-		started := time.Now()
-		code, output := run(ctx, tree.dir, id)
-		hook := Hook{ID: id, Outcome: classify(ctx, code, output), Seconds: time.Since(started).Seconds()}
-		if hook.Outcome != Passed {
-			hook.Output = output
-		}
-		result.Hooks = append(result.Hooks, hook)
-	}
+	var last string
+	result.Hooks, last = runHooks(ctx, tree.dir, hooks, run)
 	result.Outcome, result.Note = summarize(result.Hooks)
 	if stop := stopped(ctx); stop != "" {
 		note := stop + " before any hook ran"
 		if ran := len(result.Hooks); ran > 0 {
-			note = fmt.Sprintf("%s during %s; %d of %d hooks never ran", stop, result.Hooks[ran-1].ID, len(hooks)-ran, len(hooks))
+			note = fmt.Sprintf("%s during %s; %d of %d hooks never ran", stop, last, len(hooks)-ran, len(hooks))
 		}
 		result.Note = strings.Join(slices.DeleteFunc([]string{note, result.Note}, func(s string) bool { return s == "" }), "; ")
 		if result.Outcome == Passed {
@@ -192,6 +186,117 @@ func lintRepo(parent context.Context, repo config.Repo, run HookRunner) Result {
 		}
 	}
 	return result
+}
+
+// runHooks runs every hook in one start of pre-commit, because each start costs
+// more than most hooks do. It runs a hook alone only where that run printed no
+// result for it. One environment that cannot be set up is such a case: it ends
+// the shared run before any hook starts.
+//
+// It returns the hooks that ran, in order, and the last one it was in. A
+// stopped run leaves out each hook after that one that has no result.
+func runHooks(ctx context.Context, dir string, hooks []string, run HookRunner) (ran []Hook, last string) {
+	if ctx.Err() != nil {
+		return nil, ""
+	}
+	results := runTogether(ctx, dir, hooks, run)
+	for _, id := range hooks {
+		hook, ok := results[id]
+		if !ok {
+			if last != "" {
+				continue
+			}
+			hook = Hook{ID: id, Outcome: Unknown}
+			if ctx.Err() == nil {
+				hook = runTogether(ctx, dir, []string{id}, run)[id]
+			}
+			if ctx.Err() != nil {
+				last = id
+			}
+		}
+		ran = append(ran, hook)
+	}
+	if last == "" {
+		last = hooks[len(hooks)-1]
+	}
+	return ran, last
+}
+
+// runTogether is one start of pre-commit, as the result of each hook it
+// printed one for. A run of a single hook always has a result: where none was
+// printed, the exit code and the whole output say why.
+func runTogether(ctx context.Context, dir string, hooks []string, run HookRunner) map[string]Hook {
+	started := time.Now()
+	code, output := run(ctx, dir, hooks)
+	results := readResults(output)
+	if len(hooks) > 1 {
+		return results
+	}
+	id := hooks[0]
+	if _, ok := results[id]; !ok {
+		hook := Hook{ID: id, Outcome: Unknown, Seconds: time.Since(started).Seconds(), Output: output}
+		if ctx.Err() == nil && code != 0 && code != preCommitSetupFailed {
+			hook.Outcome = failure(output)
+		}
+		results[id] = hook
+	}
+	return results
+}
+
+var (
+	// statusRE is the line pre-commit prints as a hook ends: its name, dots, and
+	// what it turned out to be.
+	statusRE = regexp.MustCompile(`^.*(?:\.(Passed|Failed|Skipped)|(\(no files to check\)Skipped))$`)
+	// resultIDRE is the line after it under --verbose.
+	resultIDRE = regexp.MustCompile(`^- hook id: (\S+)$`)
+	durationRE = regexp.MustCompile(`(?m)^- duration: ([0-9.]+)s$`)
+)
+
+// readResults reads each hook's result from pre-commit's verbose output, by id.
+//
+// A hook with no file to check passed. One that SKIP named has no result,
+// because it never ran. Two hooks can share an id, as the scripts and python
+// ruff-format hooks do, and their results are read as one.
+func readResults(output string) map[string]Hook {
+	results := map[string]Hook{}
+	lines := strings.SplitAfter(output, "\n")
+	var id, status string
+	var from int
+	record := func(to int) {
+		if id == "" || status == "Skipped" {
+			return
+		}
+		section := strings.Join(lines[from:to], "")
+		hook := Hook{ID: id, Outcome: Passed}
+		if m := durationRE.FindStringSubmatch(section); m != nil {
+			hook.Seconds, _ = strconv.ParseFloat(m[1], 64)
+		}
+		if status == "Failed" {
+			hook.Outcome, hook.Output = failure(section), section
+		}
+		if earlier, ok := results[id]; ok {
+			hook = together(earlier, hook)
+		}
+		results[id] = hook
+	}
+	for i := 0; i+1 < len(lines); i++ {
+		ended := statusRE.FindStringSubmatch(strings.TrimSuffix(lines[i], "\n"))
+		named := resultIDRE.FindStringSubmatch(strings.TrimSuffix(lines[i+1], "\n"))
+		if ended == nil || named == nil {
+			continue
+		}
+		record(i)
+		id, status, from = named[1], ended[1], i
+	}
+	record(len(lines))
+	return results
+}
+
+// together is one result for two hooks sharing an id. A failure outranks a hook
+// that could not run, as it does across a repo.
+func together(a, b Hook) Hook {
+	outcome, _ := summarize([]Hook{a, b})
+	return Hook{ID: a.ID, Outcome: outcome, Seconds: a.Seconds + b.Seconds, Output: a.Output + b.Output}
 }
 
 // stopped says why ctx ended, or nothing while it runs.
@@ -215,19 +320,12 @@ var missingToolRE = regexp.MustCompile("Executable `[^`]+` not found|- exit code
 // when a hook's environment cannot be fetched offline. Its output says why.
 const preCommitSetupFailed = 3
 
-func classify(ctx context.Context, code int, output string) Outcome {
-	switch {
-	case ctx.Err() != nil:
+// failure is what a hook that did not pass turned out to be, from its output.
+func failure(output string) Outcome {
+	if missingToolRE.MatchString(output) {
 		return Unknown
-	case code == 0:
-		return Passed
-	case code == preCommitSetupFailed:
-		return Unknown
-	case missingToolRE.MatchString(output):
-		return Unknown
-	default:
-		return Failed
 	}
+	return Failed
 }
 
 // summarize is a repo's outcome from its hooks'. A failure outranks a hook
@@ -260,12 +358,26 @@ func summarize(hooks []Hook) (Outcome, string) {
 	}
 }
 
-// preCommit runs one hook over every tracked file.
+// failFastRE is a config's fail_fast, its own or one hook's.
+var failFastRE = regexp.MustCompile(`(?m)^(\s*(?:- )?fail_fast:).*$`)
+
+// preCommit runs the given hooks over every tracked file in the clone at dir.
 //
-// SKIP is dropped because a value left in the caller's shell would pass a
-// hook by not running it. NO_COLOR keeps escape codes out of kept output.
-func preCommit(ctx context.Context, dir, hook string) (int, string) {
-	cmd := bounded(ctx, dir, "pre-commit", "run", hook, "--all-files")
+// pre-commit takes one hook id or none, so SKIP names every other hook the
+// config declares. A generated config sets fail_fast, and that would leave each
+// hook after the first failure without a result. So the run reads a copy with
+// it off, kept in the clone's .git where no hook checks it.
+func preCommit(ctx context.Context, dir string, hooks []string) (int, string) {
+	committed, err := os.ReadFile(filepath.Join(dir, precommit.ConfigPath))
+	if err != nil {
+		return preCommitSetupFailed, err.Error()
+	}
+	runsAll := filepath.Join(dir, ".git", "forge-lint-config.yaml")
+	if err := os.WriteFile(runsAll, failFastRE.ReplaceAll(committed, []byte("$1 false")), 0o600); err != nil {
+		return preCommitSetupFailed, err.Error()
+	}
+	cmd := bounded(ctx, dir, "pre-commit", "run", "--all-files", "--verbose", "--color=never", "--config", runsAll)
+	cmd.Env = append(cmd.Env, "SKIP="+strings.Join(otherHooks(committed, hooks), ","))
 	output, err := cmd.CombinedOutput()
 	if err == nil {
 		return 0, string(output)
@@ -275,6 +387,27 @@ func preCommit(ctx context.Context, dir, hook string) (int, string) {
 		code = cmd.ProcessState.ExitCode()
 	}
 	return code, string(output)
+}
+
+// otherHooks is each hook id the config declares that hooks does not name. It
+// is parsed as YAML because a repo writes its custom sections by hand, in any
+// layout. A config that does not parse names none, and pre-commit refuses it.
+func otherHooks(committed []byte, hooks []string) []string {
+	var declared struct {
+		Repos []struct{ Hooks []struct{ ID string } }
+	}
+	if err := yaml.Unmarshal(committed, &declared); err != nil {
+		return nil
+	}
+	var others []string
+	for _, repo := range declared.Repos {
+		for _, hook := range repo.Hooks {
+			if !slices.Contains(hooks, hook.ID) {
+				others = append(others, hook.ID)
+			}
+		}
+	}
+	return others
 }
 
 // bounded is a command ctx stops whole. pre-commit and npm each run a tool as
@@ -291,6 +424,8 @@ func bounded(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// hookEnv is the environment a hook runs in. SKIP is dropped because a value
+// left in the caller's shell would pass a hook by not running it.
 func hookEnv(env []string) []string {
 	var kept []string
 	for _, entry := range gitenv.WithoutRepoTarget(env) {

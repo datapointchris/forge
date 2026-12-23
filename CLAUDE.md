@@ -46,6 +46,10 @@ something.
   workspace package such as `node_modules/shared -> ../shared` points at the clone's copy, which is
   HEAD's, and `.bin` and `@scope` entries are rebuilt the same way. A package's `postinstall` then
   runs in the clone, as `npm ci` runs it in CI. Nuxt's generates the types its typecheck reads.
+- **`lint` starts pre-commit once per repo and reads each hook's result from the verbose output.** The
+  run takes a copy of the config with `fail_fast` off, so a failure hides no later hook, and `SKIP`
+  names the hooks left out. A hook runs alone only where the shared run printed no result for it, as
+  when another hook's environment cannot be set up. A hook that still has none is never `passed`.
 - **A `lint` run stops whole.** pre-commit and npm lead their own process groups, and a timeout or
   Ctrl-C kills the group, so no tool outlives the clone it runs in. The run catches the signal
   itself for that reason, and removes each clone before it exits. A hook whose tool is missing

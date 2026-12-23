@@ -2,6 +2,7 @@ package lint
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,6 +91,15 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
+// allPass is what pre-commit returns when every hook it ran passed.
+func allPass(hooks []string) (int, string) {
+	var printed strings.Builder
+	for _, id := range hooks {
+		printed.WriteString(id + "......Passed\n- hook id: " + id + "\n- duration: 0.25s\n")
+	}
+	return 0, printed.String()
+}
+
 // A fixer writes into whatever tree it runs in, and someone may be working in
 // the checkout. So the hooks see HEAD in a clone, an uncommitted edit stays
 // where it was, and the clone is gone afterwards.
@@ -99,13 +109,13 @@ func TestTheHooksRunInAThrowawayCloneOfHEAD(t *testing.T) {
 
 	var ran []string
 	var seen, dir string
-	result := RunWith(context.Background(), repo, func(_ context.Context, in, hook string) (int, string) {
-		ran = append(ran, hook)
+	result := RunWith(context.Background(), repo, func(_ context.Context, in string, hooks []string) (int, string) {
+		ran = append(ran, hooks...)
 		dir = in
 		body, _ := os.ReadFile(filepath.Join(in, "script.sh"))
 		seen = string(body)
 		write(t, filepath.Join(in, "script.sh"), "rewritten by a fixer\n")
-		return 0, ""
+		return allPass(hooks)
 	})
 
 	if result.Outcome != Passed {
@@ -130,9 +140,9 @@ func TestAnUncommittedConfigHasNoHooks(t *testing.T) {
 	repo := repoWith(t, map[string]string{"script.sh": "committed\n"})
 	write(t, filepath.Join(repo.Path, precommit.ConfigPath), committedHooks)
 
-	result := RunWith(context.Background(), repo, func(context.Context, string, string) (int, string) {
+	result := RunWith(context.Background(), repo, func(_ context.Context, _ string, hooks []string) (int, string) {
 		t.Error("a hook ran from a config HEAD does not hold")
-		return 0, ""
+		return allPass(hooks)
 	})
 	if result.Outcome != NoHooks {
 		t.Errorf("outcome = %q, want %q", result.Outcome, NoHooks)
@@ -151,13 +161,13 @@ func TestInstalledPackagesAreLinkedAndTheirCachesStayInTheClone(t *testing.T) {
 	write(t, filepath.Join(modules, ".cache", "checkout-only"), "\n")
 
 	var sawPackage, sawBin, sawCache bool
-	RunWith(context.Background(), repo, func(_ context.Context, in, _ string) (int, string) {
+	RunWith(context.Background(), repo, func(_ context.Context, in string, hooks []string) (int, string) {
 		linked := filepath.Join(in, "web", "node_modules")
 		sawPackage = exists(filepath.Join(linked, "eslint", "package.json"))
 		sawBin = exists(filepath.Join(linked, ".bin", "eslint"))
 		sawCache = exists(filepath.Join(linked, ".cache", "checkout-only"))
 		write(t, filepath.Join(linked, ".cache", "jiti", "config.cjs"), "\n")
-		return 0, ""
+		return allPass(hooks)
 	})
 
 	if !sawPackage || !sawBin {
@@ -187,9 +197,9 @@ func TestAPackagesPostinstallRunsInTheClone(t *testing.T) {
 	write(t, filepath.Join(repo.Path, "web", "node_modules", "eslint", "package.json"), "{}\n")
 
 	var generated bool
-	result := RunWith(context.Background(), repo, func(_ context.Context, in, _ string) (int, string) {
+	result := RunWith(context.Background(), repo, func(_ context.Context, in string, hooks []string) (int, string) {
 		generated = exists(filepath.Join(in, "web", ".generated"))
-		return 0, ""
+		return allPass(hooks)
 	})
 
 	if result.Outcome != Passed {
@@ -227,12 +237,12 @@ func TestAWorkspacePackageResolvesToHEADNotTheCheckout(t *testing.T) {
 	symlink(t, "../shared/index.js", filepath.Join(modules, ".bin", "shared"))
 
 	seen := map[string]string{}
-	RunWith(context.Background(), repo, func(_ context.Context, in, _ string) (int, string) {
+	RunWith(context.Background(), repo, func(_ context.Context, in string, hooks []string) (int, string) {
 		for _, rel := range []string{"shared/index.js", "@app/util/index.js", ".bin/shared"} {
 			body, _ := os.ReadFile(filepath.Join(in, "node_modules", rel))
 			seen[rel] = string(body)
 		}
-		return 0, ""
+		return allPass(hooks)
 	})
 	for rel, body := range seen {
 		if body != "committed\n" {
@@ -251,9 +261,9 @@ func TestAPackageStagedButNotCommittedLeavesTheRepoLinted(t *testing.T) {
 	gitIn(t, repo.Path, "add", "--", "web/package.json")
 
 	ran := 0
-	result := RunWith(context.Background(), repo, func(context.Context, string, string) (int, string) {
-		ran++
-		return 0, ""
+	result := RunWith(context.Background(), repo, func(_ context.Context, _ string, hooks []string) (int, string) {
+		ran += len(hooks)
+		return allPass(hooks)
 	})
 	if result.Outcome != Passed || ran != 1 {
 		t.Errorf("outcome = %q after %d hooks (%s), want passed after 1", result.Outcome, ran, result.Note)
@@ -263,6 +273,7 @@ func TestAPackageStagedButNotCommittedLeavesTheRepoLinted(t *testing.T) {
 // Killing pre-commit alone left its hook's tool running in a clone about to
 // be removed, and the pipe that tool held kept the wait open past the deadline.
 func TestAHookPastItsDeadlineIsStoppedWithEverythingItStarted(t *testing.T) {
+	repo := repoWith(t, map[string]string{precommit.ConfigPath: committedHooks})
 	bin := t.TempDir()
 	pidfile := filepath.Join(t.TempDir(), "tool.pid")
 	write(t, filepath.Join(bin, "pre-commit"), "#!/bin/sh\nsleep 30 &\necho $! > \"$PIDFILE\"\nwait\n")
@@ -275,7 +286,7 @@ func TestAHookPastItsDeadlineIsStoppedWithEverythingItStarted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	preCommit(ctx, t.TempDir(), "slow")
+	preCommit(ctx, repo.Path, []string{"fixer"})
 	if elapsed := time.Since(started); elapsed >= waitDelay {
 		t.Errorf("returned after %s: the tool held the wait open", elapsed)
 	}
@@ -318,7 +329,7 @@ func TestAnInterruptedRunRemovesItsCloneAndSaysWhereItStopped(t *testing.T) {
 	defer cancel()
 
 	var dir string
-	result := RunWith(ctx, repo, func(ctx context.Context, in, _ string) (int, string) {
+	result := RunWith(ctx, repo, func(ctx context.Context, in string, _ []string) (int, string) {
 		dir = in
 		cancel()
 		<-ctx.Done()
@@ -358,27 +369,96 @@ func TestARepoOutOfTimeSaysSoAndNamesTheHookItStoppedIn(t *testing.T) {
 	repo := repoWith(t, map[string]string{precommit.ConfigPath: twoHooks})
 	parent := &expiresWhenTold{Context: context.Background(), done: make(chan struct{})}
 
-	result := RunWith(parent, repo, func(ctx context.Context, _, _ string) (int, string) {
+	result := RunWith(parent, repo, func(ctx context.Context, _ string, hooks []string) (int, string) {
 		parent.expire()
 		<-ctx.Done()
-		return 1, ""
+		_, printed := allPass(hooks[:1])
+		return 1, printed
 	})
-	if want := "hit the " + Timeout.String() + " limit during fixer; 1 of 2 hooks never ran"; !strings.HasPrefix(result.Note, want) {
+	if want := "hit the " + Timeout.String() + " limit during typecheck; 0 of 2 hooks never ran"; !strings.HasPrefix(result.Note, want) {
 		t.Errorf("note %q, want it to open %q", result.Note, want)
+	}
+	if len(result.Hooks) != 2 || result.Hooks[0].Outcome != Passed || result.Hooks[1].Outcome != Unknown {
+		t.Errorf("hooks %+v, want the finished one passed and the stopped one unknown", result.Hooks)
 	}
 }
 
 // Offline with a cold hook cache, pre-commit cannot fetch a hook's environment
-// and exits 3. Every hook read as failed, and the run exited 1 on code that may
-// be clean.
-func TestAHookPreCommitCouldNotSetUpIsUnknown(t *testing.T) {
-	repo := repoWith(t, map[string]string{precommit.ConfigPath: committedHooks})
+// and exits 3 with no hook run. That says nothing about the code, and nothing
+// about the hooks whose environments are there, so each of those still runs.
+func TestAHookPreCommitCouldNotSetUpIsUnknownAndTheRestStillRun(t *testing.T) {
+	repo := repoWith(t, map[string]string{precommit.ConfigPath: twoHooks})
 	const why = "An unexpected error has occurred: CalledProcessError: command: ('/usr/bin/git', 'fetch', 'origin', '--tags')"
-	result := RunWith(context.Background(), repo, func(context.Context, string, string) (int, string) {
-		return 3, why
+	result := RunWith(context.Background(), repo, func(_ context.Context, _ string, hooks []string) (int, string) {
+		if slices.Contains(hooks, "fixer") {
+			return 3, why
+		}
+		return allPass(hooks)
 	})
-	if result.Outcome != Unknown || len(result.Hooks) != 1 || result.Hooks[0].Output != why {
-		t.Errorf("outcome %q, hooks %+v; want unknown with pre-commit's reason kept", result.Outcome, result.Hooks)
+	if result.Outcome != Unknown || len(result.Hooks) != 2 || result.Hooks[0].Output != why || result.Hooks[1].Outcome != Passed {
+		t.Errorf("outcome %q, hooks %+v; want fixer unknown with pre-commit's reason and typecheck passed", result.Outcome, result.Hooks)
+	}
+}
+
+// A generated config stops at its first failure, and a custom section's hook
+// may need a workstation. One start of pre-commit still has to judge every
+// standard hook and run no other.
+func TestOneStartOfPreCommitJudgesEveryStandardHookAndRunsNoOther(t *testing.T) {
+	if _, err := exec.LookPath("pre-commit"); err != nil {
+		t.Skip("pre-commit is not installed")
+	}
+	customRan := filepath.Join(t.TempDir(), "custom-ran")
+	repo := repoWith(t, map[string]string{precommit.ConfigPath: `fail_fast: true
+repos:
+  # generated:shell
+  - repo: local
+    hooks:
+      - id: fails
+        name: fails
+        entry: "false"
+        language: system
+        fail_fast: true
+  # > custom:after:shell - the repo's own
+  - repo: local
+    hooks:
+      - name: needs a workstation
+        id: needs-a-workstation
+        entry: touch ` + customRan + `
+        language: system
+        pass_filenames: false
+  # generated:python
+  - repo: local
+    hooks:
+      - id: absent
+        name: absent
+        entry: forge-has-no-such-tool
+        language: system
+      - id: matches-nothing
+        name: matches nothing
+        entry: "false"
+        language: system
+        files: '^nothing$'
+      - id: passes
+        name: passes
+        entry: "true"
+        language: system
+`})
+	starts := 0
+	result := RunWith(context.Background(), repo, func(ctx context.Context, in string, hooks []string) (int, string) {
+		starts++
+		return preCommit(ctx, in, hooks)
+	})
+
+	outcomes := map[string]Outcome{}
+	for _, hook := range result.Hooks {
+		outcomes[hook.ID] = hook.Outcome
+	}
+	want := map[string]Outcome{"fails": Failed, "absent": Unknown, "matches-nothing": Passed, "passes": Passed}
+	if starts != 1 || !maps.Equal(outcomes, want) {
+		t.Errorf("%d starts judged %v, want 1 judging %v", starts, outcomes, want)
+	}
+	if exists(customRan) {
+		t.Error("the custom section's hook ran")
 	}
 }
 
@@ -391,10 +471,10 @@ func TestARunInsideAnotherRepositorysHookLintsItsOwnTarget(t *testing.T) {
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(other.Path, ".git", "index"))
 
 	var seen string
-	result := RunWith(context.Background(), repo, func(_ context.Context, in, _ string) (int, string) {
+	result := RunWith(context.Background(), repo, func(_ context.Context, in string, hooks []string) (int, string) {
 		body, _ := os.ReadFile(filepath.Join(in, "script.sh"))
 		seen = string(body)
-		return 0, ""
+		return allPass(hooks)
 	})
 	if result.Outcome != Passed || seen != "committed\n" {
 		t.Errorf("outcome %q (%s), the hook saw %q; want passed over the given repo's HEAD", result.Outcome, result.Note, seen)
@@ -405,15 +485,9 @@ func TestARunInsideAnotherRepositorysHookLintsItsOwnTarget(t *testing.T) {
 // read as a failure. A real failure still outranks it.
 func TestAMissingToolIsUnknownAndAFailureOutranksIt(t *testing.T) {
 	repo := repoWith(t, map[string]string{precommit.ConfigPath: twoHooks})
-	outputs := map[string]struct {
-		code   int
-		output string
-	}{
-		"fixer":     {1, "Executable `shfmt` not found"},
-		"typecheck": {1, "- hook id: typecheck\n- exit code: 1\n\nfound 2 errors"},
-	}
-	result := RunWith(context.Background(), repo, func(_ context.Context, _, hook string) (int, string) {
-		return outputs[hook].code, outputs[hook].output
+	result := RunWith(context.Background(), repo, func(context.Context, string, []string) (int, string) {
+		return 1, "fixer......Failed\n- hook id: fixer\n- exit code: 1\n\nExecutable `shfmt` not found\n\n" +
+			"typecheck......Failed\n- hook id: typecheck\n- exit code: 1\n\nfound 2 errors\n"
 	})
 
 	if result.Outcome != Failed {
