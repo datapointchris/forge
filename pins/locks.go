@@ -24,6 +24,9 @@ type lockStack struct {
 	noun string
 	// held reads the version of each copy of the package in the lock.
 	held func(w *workspace, rel string) ([]string, error)
+	// declared reads the version of each copy that a manifest of the repo
+	// declares itself. It is nil for an ecosystem whose lock keeps one line.
+	declared func(w *workspace, rel string) ([]string, error)
 	// raise runs the tool in the lock's directory. raising lists the copies on
 	// the version's release line that sit below it.
 	raise func(w *workspace, dir string, raising []string) error
@@ -36,7 +39,8 @@ type lockStack struct {
 // move: npm nests a copy per major, and Cargo keeps one per semver-compatible
 // line. A copy on another line is another pin, and a version from its own
 // line's fix is what would move it. Where a lock holds one copy, that copy is
-// the pin, whatever its line.
+// the pin, whatever its line. So is the copy that a manifest of the repo
+// declares, however many copies its dependencies nest beside it.
 func bumpLocks(stack lockStack) func(*workspace) error {
 	return func(w *workspace) error {
 		locks, err := w.tracked(stack.file)
@@ -53,7 +57,11 @@ func bumpLocks(stack lockStack) func(*workspace) error {
 				continue
 			}
 			site := Site{Path: rel, Before: strings.Join(held, ", ")}
-			onLine, offLine := splitByLine(held, w.pin.Version)
+			declared, err := stack.declaredCopies(w, rel)
+			if err != nil {
+				return err
+			}
+			onLine, offLine := splitByLine(held, w.pin.Version, declared)
 			if len(offLine) > 0 {
 				site.Left = strings.Join(offLine, ", ") + " on another release line"
 			}
@@ -83,9 +91,12 @@ func bumpLocks(stack lockStack) func(*workspace) error {
 			if err != nil {
 				return err
 			}
+			if declared, err = stack.declaredCopies(w, rel); err != nil {
+				return err
+			}
 			site.After = strings.Join(after, ", ")
 			w.site(site)
-			if short := below(after, w.pin.Version, len(held) > 1); len(short) > 0 {
+			if short := below(after, w.pin.Version, len(held) > 1, declared); len(short) > 0 {
 				w.refuse(rel, 0, fmt.Sprintf("%s still holds %s %s after the bump, below %s", stack.noun, w.pin.Name, strings.Join(short, ", "), w.pin.Version))
 			}
 		}
@@ -96,14 +107,21 @@ func bumpLocks(stack lockStack) func(*workspace) error {
 	}
 }
 
+func (s lockStack) declaredCopies(w *workspace, rel string) ([]string, error) {
+	if s.declared == nil {
+		return nil, nil
+	}
+	return s.declared(w, rel)
+}
+
 // splitByLine sorts held into the copies on the wanted release line and the rest.
-// A single copy is always on the line, because it is the pin.
-func splitByLine(held []string, want string) (on, off []string) {
+// A single copy is always on the line, because it is the pin. A declared copy is too.
+func splitByLine(held []string, want string, declared []string) (on, off []string) {
 	if len(held) == 1 {
 		return held, nil
 	}
 	for _, version := range held {
-		if sameLine(version, want) {
+		if sameLine(version, want) || slices.Contains(declared, version) {
 			on = append(on, version)
 		} else {
 			off = append(off, version)
@@ -112,11 +130,11 @@ func splitByLine(held []string, want string) (on, off []string) {
 	return on, off
 }
 
-// below is each copy on the wanted line that sits below want after a bump.
-func below(after []string, want string, several bool) []string {
+// below is each copy on the wanted line, or declared, that sits below want after a bump.
+func below(after []string, want string, several bool, declared []string) []string {
 	var short []string
 	for _, version := range after {
-		if several && !sameLine(version, want) {
+		if several && !sameLine(version, want) && !slices.Contains(declared, version) {
 			continue
 		}
 		if !reaches(version, want) {
@@ -279,17 +297,20 @@ func orNone(version string) string {
 // --- npm: package-lock.json ---
 
 var npmLock = lockStack{
-	file:  "package-lock.json",
-	noun:  "package-lock.json",
-	held:  npmCopies,
-	raise: raiseNpm,
+	file:     "package-lock.json",
+	noun:     "package-lock.json",
+	held:     npmCopies,
+	declared: npmDeclaredCopies,
+	raise:    raiseNpm,
 }
 
 type npmLockFile struct {
 	Packages map[string]struct {
-		Version      string            `json:"version"`
-		Link         bool              `json:"link"`
-		Dependencies map[string]string `json:"dependencies"`
+		Version              string            `json:"version"`
+		Link                 bool              `json:"link"`
+		Dependencies         map[string]string `json:"dependencies"`
+		DevDependencies      map[string]string `json:"devDependencies"`
+		OptionalDependencies map[string]string `json:"optionalDependencies"`
 	} `json:"packages"`
 }
 
@@ -348,6 +369,38 @@ func npmCopiesByPath(w *workspace, rel string) (map[string]string, error) {
 		}
 	}
 	return copies, nil
+}
+
+// npmDeclaredCopies is the version of each copy that the root's package.json or
+// a workspace's declares. The lock carries those manifests as the entries
+// outside node_modules. npm resolves each from the nearest node_modules at or
+// above it.
+func npmDeclaredCopies(w *workspace, rel string) ([]string, error) {
+	body, err := os.ReadFile(w.path(rel))
+	if err != nil {
+		return nil, err
+	}
+	var lock npmLockFile
+	if err := json.Unmarshal(body, &lock); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	var versions []string
+	for key, entry := range lock.Packages {
+		manifest := npmManifest{Dependencies: entry.Dependencies, DevDependencies: entry.DevDependencies, OptionalDependencies: entry.OptionalDependencies}
+		if _, declares := manifest.spec(w.pin.Name); !declares || strings.Contains(key, "node_modules/") {
+			continue
+		}
+		for dir := path.Clean(key); ; dir = path.Dir(dir) {
+			if found, ok := lock.Packages[path.Join(dir, "node_modules", w.pin.Name)]; ok {
+				versions = append(versions, found.Version)
+				break
+			}
+			if dir == "." {
+				break
+			}
+		}
+	}
+	return versions, nil
 }
 
 func sortedVersions(copies map[string]string) []string {

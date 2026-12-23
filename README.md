@@ -438,7 +438,8 @@ it was. Otherwise the bump writes an `overrides` entry for the version.
 
 Where a lock holds several copies, only those on the version's release line move. npm nests a copy
 per major, for one. The same holds where several sites name an image, because two postgres majors
-in one repo are two pins. A lone copy moves whatever its line.
+in one repo are two pins. A lone copy moves whatever its line. When a `package.json` in the repo
+declares the package, that declared copy moves whatever its line too.
 
 `apply` refuses the whole bump, and writes nothing, when it cannot write any one site:
 

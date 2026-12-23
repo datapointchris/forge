@@ -443,12 +443,16 @@ func TestAnNpmBumpLeavesPackageJsonsDependenciesAsTheyWere(t *testing.T) {
 	registry.publish("direct", "1.0.0", nil)
 	registry.publish("parent", "1.0.0", map[string]string{"child": "^1.0.0"})
 	registry.publish("strict", "1.0.0", map[string]string{"pinned": "1.0.0"})
+	registry.publish("sharp", "0.34.5", nil)
+	registry.publish("sharp", "0.35.5", nil)
+	registry.publish("sharp", "0.35.6", nil)
+	registry.publish("astro", "1.0.0", map[string]string{"sharp": "^0.35.0"})
 	t.Setenv("npm_config_registry", registry.URL+"/")
 	t.Setenv("npm_config_cache", t.TempDir())
 	t.Setenv("npm_config_userconfig", filepath.Join(t.TempDir(), "npmrc"))
 
 	manifest := "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"dependencies\": {\n" +
-		"    \"parent\": \"1.0.0\",\n    \"strict\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"direct\": \"~1.0.0\"\n  }\n}\n"
+		"    \"parent\": \"1.0.0\",\n    \"strict\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"astro\": \"1.0.0\",\n    \"direct\": \"~1.0.0\",\n    \"sharp\": \"^0.34.3\"\n  }\n}\n"
 	seed := t.TempDir()
 	writeFile(t, at(seed, "web/package.json"), manifest)
 	install := exec.CommandContext(t.Context(), "npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund")
@@ -482,6 +486,10 @@ func TestAnNpmBumpLeavesPackageJsonsDependenciesAsTheyWere(t *testing.T) {
 		{
 			"a direct dependency keeps its tilde", "npm:direct=1.2.0", "direct", "1.2.0",
 			func(m map[string]any) bool { return m["devDependencies"].(map[string]any)["direct"] == "~1.2.0" },
+		},
+		{
+			"a direct dependency whose newer line another package nests", "npm:sharp=0.35.5", "sharp", "0.35.5",
+			func(m map[string]any) bool { return m["devDependencies"].(map[string]any)["sharp"] == "^0.35.5" },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
