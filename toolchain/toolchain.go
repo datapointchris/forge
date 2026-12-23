@@ -426,6 +426,87 @@ func Unpinned(content string) []string {
 	return missing
 }
 
+var (
+	uvxCommandRE = regexp.MustCompile(`\b(?:uvx|uv\s+tool\s+run)\s+(.*)$`)
+	uvRunRE      = regexp.MustCompile(`\buv\s+run\s+(.*)$`)
+	// What ends one shell command and starts the next on the same line.
+	commandBreakRE = regexp.MustCompile(`&&|[;|]`)
+	// A package at one release or commit, or one read from a variable.
+	releasedRE = regexp.MustCompile(`(?:==|@)(?:v?\d|[0-9a-f]{40}\b|[${])`)
+	// A path, or a whole spec held in a variable. uv fetches neither by name.
+	localSpecRE = regexp.MustCompile(`^[./~$]`)
+	// The flags of uv that take a separate value, so the value is not read as the
+	// tool. An unlisted one refuses the file, and names the value.
+	uvValueFlags = []string{
+		"--python", "-p", "--exclude-newer", "--from", "--with", "-w", "--with-requirements", "--with-editable",
+		"--index", "--default-index", "--index-url", "-i", "--extra-index-url", "--constraints", "-c", "--overrides",
+		"--group", "--extra", "--package", "--project", "--directory", "--env-file", "--cache-dir", "--resolution",
+	}
+)
+
+// FreshResolves names each Python tool or package that content fetches by name
+// at no release: `uvx <tool>`, `uvx --from <package>`, or a `--with <package>`
+// on uvx or `uv run`. Each run of one takes whatever is newest on that day.
+// Comments are skipped, and a command continued by a backslash is read whole.
+func FreshResolves(content string) []string {
+	var fresh []string
+	command := ""
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if continued, more := strings.CutSuffix(line, "\\"); more {
+			command += continued + " "
+			continue
+		}
+		for _, part := range commandBreakRE.Split(command+line, -1) {
+			if m := uvxCommandRE.FindStringSubmatch(part); m != nil {
+				tool, packages := uvArguments(m[1])
+				if tool != "" && !slices.ContainsFunc(packages, func(p string) bool { return strings.HasPrefix(p, "--from ") }) {
+					packages = append(packages, "uvx "+tool)
+				}
+				fresh = append(fresh, unreleased(packages)...)
+			} else if m := uvRunRE.FindStringSubmatch(part); m != nil {
+				_, packages := uvArguments(m[1])
+				fresh = append(fresh, unreleased(packages)...)
+			}
+		}
+		command = ""
+	}
+	return fresh
+}
+
+// uvArguments reads uv's own arguments, which end at the first word that is
+// neither a flag nor a flag's value. It returns that word, and each package a
+// `--from` or `--with` names, written `<flag> <package>`.
+func uvArguments(arguments string) (command string, packages []string) {
+	words := strings.Fields(arguments)
+	for i := 0; i < len(words); i++ {
+		word := strings.Trim(words[i], `"'`)
+		if !strings.HasPrefix(word, "-") {
+			return word, packages
+		}
+		flag, value, joined := strings.Cut(word, "=")
+		if !joined && slices.Contains(uvValueFlags, flag) && i+1 < len(words) {
+			i++
+			value = strings.Trim(words[i], `"'`)
+		}
+		switch flag {
+		case "--from", "--with", "-w":
+			packages = append(packages, flag+" "+value)
+		}
+	}
+	return "", packages
+}
+
+func unreleased(packages []string) []string {
+	return slices.DeleteFunc(packages, func(named string) bool {
+		_, spec, _ := strings.Cut(named, " ")
+		return releasedRE.MatchString(spec) || localSpecRE.MatchString(spec)
+	})
+}
+
 // HookFor returns the declared pin for a repo URL, and whether it is managed.
 func (t *Toolchain) HookFor(repo string) (Hook, bool) {
 	for _, hook := range t.Hooks {

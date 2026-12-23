@@ -85,10 +85,18 @@ something.
 
 **Embedded assets.** Blocks, configs, scripts and CI blocks are embedded via `//go:embed` in
 `embed.go`, and there is no filesystem mode. The one extraction is the `pyproject` die, which
-materializes `merge_pyproject_tools.py` and its template to a temp directory: tomlkit is the only
+materializes `merge_pyproject_tools.py`, its lock and its template: tomlkit is the only
 lossless TOML editor in either ecosystem, and a round-trip that drops a repo's comments is a
-replacement rather than a merge. Its tests are `pre-commit/scripts/run_tests.sh`, run as a hook on
+replacement rather than a merge. They go to `$XDG_CACHE_HOME/forge/pyproject-merge/<hash>`, named by
+what they hold. uv keeps one environment for each script path, so a temp directory would leave one
+behind on every run. The script's tests are `pre-commit/scripts/run_tests.sh`, run as a hook on
 `^pre-commit/`.
+
+**tomlkit is the merge script's own dependency, so forge locks it rather than the versions file.**
+The script's header names it, and `merge_pyproject_tools.py.lock` holds its release and hashes. The
+die and `run_tests.sh` both run from that lock, and uv refuses a download whose hash differs. After
+a change to the header, `uv lock --script pre-commit/scripts/merge_pyproject_tools.py` rewrites the
+lock, and `--upgrade` moves the release.
 
 **The registry** (wherever `repos_registry` points) gives each repo `name`, `path`, `status`
 (`active`/`dormant`/`retired`) and a required `owner`. A reference clone is an entry whose owner
@@ -250,6 +258,9 @@ forge runs outside its hook takes the release that hook pins, as `hookPinnedTool
 line in a workflow, a Python repo's dev pin, the uv that writes a lock. A `binaries` entry for one is
 refused as a second copy. pre-commit itself has no hook, so it is a `python_tools` entry. Its
 `exclude_newer` date fixes the dependencies that uvx resolves, because its version fixes only itself.
+A bare `uvx <tool>` or `--with <package>` holds no placeholder for `Unpinned` to find. So
+`toolchain.FreshResolves` names each one, and both generators refuse the file. That covers a custom
+section, and a hand-written workflow is not read.
 `toolchain/testdata/toolchain.yml` is the test fixture, read by no command. Its values cannot pass
 for real pins: each names its tool. Load holds a third-party action or hook to an exact release
 beside a full commit. Each third-party hook's rev carries its tool's name as a prerelease suffix.
@@ -391,6 +402,11 @@ such as shell or lua, gets no job.
 `<stack>-<dir>` below it, run in parallel so a failure names its module. A declared stack with no CI
 block is skipped rather than emitting an empty job. That is why docker has no block: a Dockerfile is
 built by the deploy, not by validation.
+
+**The Python job runs the pytest that the repo's `uv.lock` holds.** The block carries no
+`--with pytest`, because a release there replaces the one a repo locks. `uv run` takes no
+`--exclude-newer` either, because uv writes that date into the project's lock. When no group that
+`uv sync --all-extras --dev` installs holds pytest, the job fails on `Failed to spawn: pytest`.
 
 **A job's name in the run's listing is its block's first line**, with the directory below the root,
 so `go-api` lists as `Go tests and vulnerabilities in api`. The id stays the key custom sections and

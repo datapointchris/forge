@@ -2,6 +2,8 @@ package dies
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -238,24 +240,13 @@ func (p Pyproject) Perform(ctx context.Context, t reconcile.Target, change recon
 	}
 }
 
-// runMergeScript materializes the script and the template and runs them.
+// runMergeScript runs the merge script in the environment its lock fixes.
 //
-// Extraction survives here and nowhere else. `uv run --no-project` is passed
-// because without it uv builds the repo being edited just to run the merge
-// script, and the build chatter on stderr buries the error runIn reports from a
-// failed run.
+// `--script` keeps uv from building the repo being edited just to run the
+// script. `--locked` refuses a lock that the script's header has moved past, and
+// uv checks each download against the lock's hash.
 func runMergeScript(ctx context.Context, t reconcile.Target, extraArgs ...string) (string, error) {
-	dir, err := os.MkdirTemp("", "forge-pyproject-")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-
-	script, err := materialize(t.Assets.PreCommit, "scripts/merge_pyproject_tools.py", dir)
-	if err != nil {
-		return "", err
-	}
-	standard, err := materialize(t.Assets.PreCommit, "configs/pyproject-tools.toml", dir)
+	dir, err := mergeScriptDir(t.Assets.PreCommit)
 	if err != nil {
 		return "", err
 	}
@@ -265,9 +256,9 @@ func runMergeScript(ctx context.Context, t reconcile.Target, extraArgs ...string
 		return "", err
 	}
 
-	args := append([]string{"run", "--no-project", "--with", "tomlkit", "python", script}, extraArgs...)
+	args := append([]string{"run", "--locked", "--script", filepath.Join(dir, "merge_pyproject_tools.py")}, extraArgs...)
 	args = append(args, pins...)
-	args = append(args, standard, "pyproject.toml")
+	args = append(args, filepath.Join(dir, "pyproject-tools.toml"), "pyproject.toml")
 	return runIn(ctx, t.Repo.Path, "uv", args...)
 }
 
@@ -313,15 +304,56 @@ func devPins(manifest *toolchain.Toolchain) ([]string, error) {
 	return args, nil
 }
 
-func materialize(fsys fs.FS, name, dir string) (string, error) {
-	data, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		return "", fmt.Errorf("reading embedded %s: %w", name, err)
+// mergeAssets are the embedded files that one merge run reads.
+var mergeAssets = []string{
+	"scripts/merge_pyproject_tools.py",
+	"scripts/merge_pyproject_tools.py.lock",
+	"configs/pyproject-tools.toml",
+}
+
+// mergeScriptDir extracts mergeAssets into a directory under forge's cache,
+// named by a hash of what they hold. Extraction survives here and nowhere else.
+//
+// uv keeps one environment for each script path, so a script run from a
+// temporary directory leaves an environment in uv's cache every time. The walk
+// measures several repos at once, so the files land in a staging directory that
+// is renamed into place whole.
+func mergeScriptDir(fsys fs.FS) (string, error) {
+	contents := make(map[string][]byte, len(mergeAssets))
+	sum := sha256.New()
+	for _, name := range mergeAssets {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return "", fmt.Errorf("reading embedded %s: %w", name, err)
+		}
+		contents[filepath.Base(name)] = data
+		_, _ = fmt.Fprintf(sum, "%s %d\n%s", name, len(data), data)
 	}
 
-	path := filepath.Join(dir, filepath.Base(name))
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	parent := filepath.Join(config.CacheHome(), "pyproject-merge")
+	dir := filepath.Join(parent, hex.EncodeToString(sum.Sum(nil))[:16])
+	if _, err := os.Stat(dir); err == nil {
+		return dir, nil
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
-	return path, nil
+	staging, err := os.MkdirTemp(parent, "staging-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+	for name, data := range contents {
+		if err := os.WriteFile(filepath.Join(staging, name), data, 0o644); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Rename(staging, dir); err != nil {
+		// Another repo's measurement put the same files there first.
+		if _, statErr := os.Stat(dir); statErr == nil {
+			return dir, nil
+		}
+		return "", err
+	}
+	return dir, nil
 }

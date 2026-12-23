@@ -2,7 +2,7 @@
 #
 # Generated files. Prettier must not rewrite them.
 #
-# The vue hook runs `cd {{dir}} && npx prettier --write .` with
+# The vue hook runs `cd {{dir}} && npx --no-install prettier --write .` with
 # pass_filenames: false, so `files:` decides whether the hook runs, not what it
 # touches — prettier formats the whole of {{dir}}. Where a repo keeps its Vue
 # app in a subdirectory that is harmless. Where the component sits at the repo

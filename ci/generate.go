@@ -697,6 +697,9 @@ func Generate(
 	if missing := toolchain.Unpinned(workflow); len(missing) > 0 {
 		return "", fmt.Errorf("the versions file pins nothing for %s", strings.Join(missing, ", "))
 	}
+	if fresh := toolchain.FreshResolves(workflow); len(fresh) > 0 {
+		return "", fmt.Errorf("fetched at no release, so every run takes the newest: %s", strings.Join(fresh, ", "))
+	}
 	return workflow, nil
 }
 

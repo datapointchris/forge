@@ -653,6 +653,9 @@ func Generate(
 	if missing := toolchain.Unpinned(config); len(missing) > 0 {
 		return "", fmt.Errorf("the versions file pins nothing for %s", strings.Join(missing, ", "))
 	}
+	if fresh := toolchain.FreshResolves(config); len(fresh) > 0 {
+		return "", fmt.Errorf("fetched at no release, so every run takes the newest: %s", strings.Join(fresh, ", "))
+	}
 	return config, nil
 }
 
