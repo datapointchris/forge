@@ -232,7 +232,9 @@ func planPython(dir string) (argv []string, outcome Outcome, note string) {
 	if !exists(filepath.Join(dir, "pyproject.toml")) {
 		return nil, NoSuite, "no pyproject.toml"
 	}
-	return []string{"uv", "run", "pytest", "-q", "-p", "no:cacheprovider"}, "", ""
+	// The flags of the CI job's `uv sync`. Without --dev, uv leaves out the dev
+	// group of a workspace's root, which may be the only one naming pytest.
+	return []string{"uv", "run", "--all-extras", "--dev", "pytest", "-q", "-p", "no:cacheprovider"}, "", ""
 }
 
 func planRust(dir string) (argv []string, outcome Outcome, note string) {
