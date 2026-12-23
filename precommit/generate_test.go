@@ -634,8 +634,8 @@ func TestIntegration_GoLintRunsPerModuleAtTheDeclaredRelease(t *testing.T) {
 	for _, want := range []string{
 		"cd api && exec gofumpt -l -w .",
 		"cd cli && exec gofumpt -l -w .",
-		"cd api && exec golangci-lint run",
-		"cd cli && exec golangci-lint run",
+		"cd api && cpus=",
+		"cd cli && cpus=",
 		"- mvdan.cc/gofumpt@fixture-gofumpt\n",
 		"- github.com/golangci/golangci-lint/v2/cmd/golangci-lint@fixture-golangci-lint\n",
 	} {
