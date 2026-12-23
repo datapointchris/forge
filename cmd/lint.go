@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"syscall"
 	"time"
@@ -37,7 +38,8 @@ file, so it can fail where CI passes.
 
 Each repo is linted in a throwaway clone of its HEAD under forge's cache,
 because several hooks rewrite what they check. The checkout is never written,
-so an uncommitted change is not what gets linted.
+so an uncommitted change is not what gets linted. With --checkout, the HEAD
+is that worktree's.
 
 Four outcomes, not two. ` + "`no_hooks`" + ` is a repo with no committed config, or none
 of forge's hooks in it. ` + "`unknown`" + ` is a hook whose tool is not on this machine,
@@ -62,6 +64,7 @@ func init() {
 	lintCmd.Flags().BoolVar(&lintFailedOnly, "failed", false, "Print each failing hook's output, rather than nothing")
 	lintCmd.Flags().IntVarP(&lintJobs, "jobs", "j", 0, "Repos to lint at once; 0 is half the CPUs")
 	addRegistryFlag(lintCmd)
+	addCheckoutFlag(lintCmd)
 	rootCmd.AddCommand(lintCmd)
 }
 
@@ -70,7 +73,11 @@ func runLint(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	selected, err := selectRepos("repos", cfg.Repos, args)
+	checkedOut, err := pointAtCheckouts(cmd, cfg)
+	if err != nil {
+		return err
+	}
+	selected, err := selectRepos("repos", cfg.Repos, slices.Concat(args, checkedOut))
 	if err != nil {
 		return err
 	}

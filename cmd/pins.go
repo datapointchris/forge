@@ -89,6 +89,7 @@ func init() {
 			"  forge pins apply life go:golang.org/x/net=v0.47.0", true),
 	)
 	addRegistryFlag(pinsCmd)
+	addCheckoutFlag(pinsCmd)
 	rootCmd.AddCommand(pinsCmd)
 }
 
@@ -100,6 +101,15 @@ func runPins(cmd *cobra.Command, args []string, write bool) error {
 	cfg, err := loadRepos(cmd)
 	if err != nil {
 		return err
+	}
+	checkedOut, err := pointAtCheckouts(cmd, cfg)
+	if err != nil {
+		return err
+	}
+	for _, name := range checkedOut {
+		if name != args[0] {
+			return goclikit.UsageError(fmt.Errorf("--checkout names a checkout of %s, and this bump is on %s", name, args[0]))
+		}
 	}
 	selected, err := selectRepos("repos", cfg.Repos, args[:1])
 	if err != nil {

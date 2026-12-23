@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -43,13 +44,24 @@ and reference clones are left out, and -F reaches either by name. Nothing
 reaches a retired repo. ` + "`forge repos list`" + ` names the set and counts what it
 left out.
 
+A verb acts on the checkout the registry names, which is each repo's primary
+checkout. --checkout <path> names a git worktree of a registry repo instead.
+The verb then acts on that worktree for that repo, and selects the repo beside
+any -F names. A session working in a worktree passes --checkout . so forge
+writes where it will commit.
+
 Exit codes: 0 converged, 1 changes pending (plan only), 3 something is wrong.`,
+	checkouts: true,
 	resolve: func(cmd *cobra.Command, names []string) ([]config.Repo, *config.SyncerConfig, error) {
 		cfg, err := loadRepos(cmd)
 		if err != nil {
 			return nil, nil, err
 		}
-		selected, err := selectRepos("repos", cfg.Repos, names)
+		checkedOut, err := pointAtCheckouts(cmd, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		selected, err := selectRepos("repos", cfg.Repos, slices.Concat(names, checkedOut))
 		return selected, cfg, err
 	},
 	only:  func(n *reconcileNoun) []*cobra.Command { return []*cobra.Command{newExecCmd(n)} },

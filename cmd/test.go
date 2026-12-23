@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -49,6 +50,7 @@ func init() {
 	testCmd.Flags().BoolVar(&testFailedOnly, "failed", false, "Print captured output for failures only, rather than nothing")
 	testCmd.Flags().IntVarP(&testJobs, "jobs", "j", 0, "Repos to test at once; 0 is half the CPUs")
 	addRegistryFlag(testCmd)
+	addCheckoutFlag(testCmd)
 	rootCmd.AddCommand(testCmd)
 }
 
@@ -57,7 +59,11 @@ func runTest(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	selected, err := selectRepos("repos", cfg.Repos, args)
+	checkedOut, err := pointAtCheckouts(cmd, cfg)
+	if err != nil {
+		return err
+	}
+	selected, err := selectRepos("repos", cfg.Repos, slices.Concat(args, checkedOut))
 	if err != nil {
 		return err
 	}

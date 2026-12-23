@@ -82,6 +82,14 @@ and the `pins` verbs take repo names as arguments. A name that matches nothing e
 run that dropped it would report the rest, and a caller would read the dropped name as passing. The
 `cli` verbs take tool names rather than repo names.
 
+By default forge acts on each repo's primary checkout, the path its registry entry names. The verbs
+under `repos`, `test`, `lint` and the `pins` verbs take `--checkout <path>` to act on a git worktree
+instead. forge asks git for that worktree's main checkout. The registry entry naming that main
+checkout then moves to the worktree. Naming a checkout also selects its repo, beside any other
+names. So `forge repos apply ci --checkout .` acts on one repo, in the worktree the shell stands in.
+The flag repeats, one worktree per repo. When the path is not inside a worktree of a registry repo,
+forge exits 2.
+
 The reconcile verbs, `test`, `lint`, the `pins` verbs, the `cli` verbs, the `dies` verbs,
 `config show`, `toolchain show`, and `stamp spec` take `--json` for a caller.
 
@@ -118,6 +126,7 @@ forge repos plan precommit -F alpha,beta
 forge repos check                       # findings apply cannot fix, such as a hand-written pipeline
 forge repos apply gitignore -F alpha    # one die, unprompted
 forge repos apply -F alpha              # every die, after a confirmation
+forge repos apply ci --checkout .       # one repo, in the worktree the shell is in
 forge repos list                        # the active repos the registry owns
 forge repos exec -- git status --short  # anything that is not a die
 forge repos exec -f ./one-off.sh

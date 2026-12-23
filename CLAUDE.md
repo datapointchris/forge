@@ -123,6 +123,16 @@ own git — check-json5 builds with poetry — and trips on the inherited variab
 
 **Repo selection** — every command resolves its repos through `runner.SelectRepos(repos, names)`. With no `-F` it returns `status: active` only, and **excludes reference clones**: no implicit operation should ever write to a repo we don't own. Naming repos explicitly with `-F` overrides both, so a clone or a dormant repo stays reachable on purpose. Retired repos are the one status `-F` cannot reach. A name that matches nothing is a usage error, exit 2, on every command that takes names, because a run that dropped it would report the rest and a caller would read the dropped name as passing.
 
+**`--checkout <path>` moves one registry entry to a git worktree for one run.** The registry names
+each repo's primary checkout. Other sessions share that checkout, and the commit hook guards it.
+When a session works in a worktree, it passes `--checkout .`. `config.CheckoutOf` asks git for the
+path's main worktree and names the entry whose path that is. `pointAtCheckouts` matches every path
+before it moves any entry, and returns each checkout's repo for the caller to select beside its own
+names. When a run is given only `--checkout`, it reaches that one repo, not every active repo at
+its primary checkout. It is a flag rather than a reading of the working directory, so the subject
+is named at the call site. `repos`, `test`, `lint` and `pins` declare it. `directories` does not,
+because a maintained directory is not a git repo.
+
 **Selection is not the only gate, and the second one decides what a die may do.** Reaching a repo is `SelectRepos`; acting on it is each die's own applicability test, and for `precommit` that test is `maintained` in `dies/precommit.go`. A declaration answers for a repo somebody works in, and forge's own `# forge-toolchain:` stamp answers for one nobody does. The doc comments on `maintained` and the `byStamp` constant say why the stamp is enough, and what a stamped repo with no declaration generates. **The stamp authorizes correcting what forge wrote and nothing else**: first deployment still needs a declaration, and git hooks forge never installed are not installed by it. Those hooks are still *measured* there and reported `ByHand`, because a stage the config names with no hook installed is broken whether or not forge may fix it.
 
 **The stamp that authorizes those four files lives in only one of them**, so deleting `.pre-commit-config.yaml` returns the other three to exactly that unreachable state. `strandedToolConfigs` is what closes it: with no declaration and no config at all, the three generic tool configs are reported `ByHand` when **all three** are present. Forge deploys them together, so the full set is evidence forge wrote there and a lone `.editorconfig` is not. That evidence is weaker than a stamp and can afford to be, because what it authorizes is a report — nothing is written, overwritten or removed, and a stamp is still what would be needed to touch them.
@@ -176,6 +186,7 @@ reads stdout and stderr as one stream and returns the first line of complaint, o
 tool gave no verdict. Outside `dies`, these
 files start processes of their own, each for its package's purpose:
 
+- `config/checkout.go`: `gitIn`, for the two reads that match a `--checkout` path to its entry
 - `pins/pins.go`: `gitApply` and `workspace.output`, for a bump's clone
 - `runner/runner.go`: `ExecuteInRepo`, for `repos exec`
 - `directory/index.go`: the throwaway index's git calls, hook setup and `Run`

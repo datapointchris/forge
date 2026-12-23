@@ -56,6 +56,9 @@ type reconcileNoun struct {
 	// selection and flags these four use, and a verb reaching back for the
 	// package variable is an initialization cycle the compiler rejects.
 	only func(*reconcileNoun) []*cobra.Command
+	// checkouts declares --checkout on the noun. Only repos sets it, because a
+	// maintained directory is not a git repo and so has no worktree.
+	checkouts bool
 	// scope names the set the default selection takes from the registry, and
 	// what it leaves out, for list to print beside the names. Nil where a noun
 	// takes everything declared.
@@ -71,22 +74,31 @@ type reconcileNoun struct {
 // command builds the noun's whole subtree.
 func (n *reconcileNoun) command() *cobra.Command {
 	verb := "forge " + n.name + " "
+	example := "  # What apply would change, across every one of the " + n.many + "\n" +
+		"  " + verb + "plan\n" +
+		"\n" +
+		"  # What only a person can settle\n" +
+		"  " + verb + "check\n" +
+		"\n" +
+		"  # Make one die's changes on one " + n.one + "\n" +
+		"  " + verb + "apply precommit -F " + n.member
+	if n.checkouts {
+		example += "\n\n" +
+			"  # The same, in the worktree this shell stands in\n" +
+			"  " + verb + "apply precommit --checkout ."
+	}
 	root := goclikit.AsNamespace(&cobra.Command{
-		Use:   n.name,
-		Short: n.short,
-		Long:  n.long,
-		Example: "  # What apply would change, across every one of the " + n.many + "\n" +
-			"  " + verb + "plan\n" +
-			"\n" +
-			"  # What only a person can settle\n" +
-			"  " + verb + "check\n" +
-			"\n" +
-			"  # Make one die's changes on one " + n.one + "\n" +
-			"  " + verb + "apply precommit -F " + n.member,
+		Use:     n.name,
+		Short:   n.short,
+		Long:    n.long,
+		Example: example,
 	})
 	// Every verb under either noun resolves its targets from the registry, so
 	// the flag belongs to the namespace rather than being repeated on each.
 	addRegistryFlag(root)
+	if n.checkouts {
+		addCheckoutFlag(root)
+	}
 
 	check := &cobra.Command{
 		Use:   "check [die]",
@@ -303,6 +315,11 @@ func (n *reconcileNoun) retype(args []string, verb string) string {
 	if len(n.filterNames) > 0 {
 		parts = append(parts, "-F", strings.Join(n.filterNames, ","))
 	}
+	if n.checkouts {
+		for _, path := range checkoutPaths {
+			parts = append(parts, "--"+checkoutFlag, path)
+		}
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -430,8 +447,8 @@ func (n *reconcileNoun) runList(cmd *cobra.Command, _ []string) error {
 	for _, target := range selected {
 		row(cmd.OutOrStdout(), "%s\n", target.Name)
 	}
-	// Under -F the set is the names typed, so there is nothing to explain.
-	if n.scope != nil && len(n.filterNames) == 0 {
+	// Under -F or --checkout the set is what was named, so there is nothing to explain.
+	if n.scope != nil && len(n.filterNames) == 0 && (!n.checkouts || len(checkoutPaths) == 0) {
 		for _, line := range n.scope(cfg.Repos, len(selected)) {
 			row(cmd.ErrOrStderr(), "%s\n", line)
 		}

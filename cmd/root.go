@@ -53,6 +53,9 @@ var rootCmd = &cobra.Command{
 		"`forge repos apply <die>` to make it so. Naming the die is the\n" +
 		"confirmation, so that form runs without asking.\n" +
 		"\n" +
+		"forge acts on the checkout the registry names for each repo. From a git\n" +
+		"worktree, pass `--checkout .` so forge writes to that worktree instead.\n" +
+		"\n" +
 		"`forge repos check` asks a different question from plan. plan lists\n" +
 		"drift a die repairs; check lists what only a person can settle, such as\n" +
 		"a hand-written pipeline. A repo can be clean on one and not the other.\n" +
