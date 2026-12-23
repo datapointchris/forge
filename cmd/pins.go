@@ -43,9 +43,10 @@ written by the tool that owns its file:
 
 A copy or a tag already past the version is left alone, so a bump never
 moves a pin down. Where a lock or the repo holds several copies, a copy on
-another release line is left alone too. A tag with no version number in it,
-such as latest, takes the version where one site names the image. Where
-several do, it sits on no release line, so a numbered version leaves it.
+another release line is left alone too, apart from an npm copy that a
+package.json declares. A tag with no version number in it, such as latest,
+takes the version where one site names the image. Where several do, it sits
+on no release line, so a numbered version leaves it.
 
 The repo is named, never found from the working directory. Every bump runs
 in a throwaway clone of HEAD, so plan writes nothing in the checkout or its
