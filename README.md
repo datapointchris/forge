@@ -187,7 +187,9 @@ committed pre-commit config that can grade a pushed tree. So it leaves out any h
 `pre-commit` stage, such as a commit-message check, and refcheck, which tests paths against the
 machine it runs on. It also leaves out a hook that a component's own job already runs in full, such
 as the short Go tests. CI runs the hooks themselves rather than copies of their checks, because a
-copy pinning a different release passes what the hook fails.
+copy pinning a different release passes what the hook fails. Each stack's job first reads a
+project file, such as `pyproject.toml` or `go.mod`. Where the component's directory lacks it, the
+die holds the workflow back. A missing `.nvmrc` holds it back the same way. A job that cannot start would fail every push.
 
 What forge refuses to overwrite:
 

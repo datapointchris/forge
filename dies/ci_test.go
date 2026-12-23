@@ -1,6 +1,7 @@
 package dies
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -31,7 +32,7 @@ func changedItems(changes []reconcile.Change) []string {
 }
 
 func TestAPrivateRepoGetsTheLintConfigBesideTheWorkflow(t *testing.T) {
-	target := privateFixture(t, stacks("go"), nil)
+	target := privateFixture(t, stacks("go"), goRepo(nil))
 
 	applyAll(t, target, CI{})
 
@@ -59,7 +60,7 @@ func TestAPrivateRepoGetsTheLintConfigBesideTheWorkflow(t *testing.T) {
 // This is the assertion that Observe hands ActionlintConfig the repo's runner.
 // Passing SelfHosted regardless writes a config every other test accepts.
 func TestAPublicRepoDeclaresItsImageToActionlintAndNeverThePool(t *testing.T) {
-	target := fixture(t, stacks("go"), nil)
+	target := fixture(t, stacks("go"), goRepo(nil))
 
 	applyAll(t, target, CI{})
 
@@ -163,7 +164,7 @@ func TestAnAbsentValidatorLeavesTheContentUnmeasuredAndTheWritePlanned(t *testin
 		{CI{}, []string{ci.WorkflowPath, ".github/workflows/release.yml"}, 3},
 	} {
 		t.Run(tc.die.Name(), func(t *testing.T) {
-			measured := reconcile.Assess(t.Context(), fixture(t, stacks("go"), files), tc.die)
+			measured := reconcile.Assess(t.Context(), fixture(t, stacks("go"), goRepo(files)), tc.die)
 
 			if got := measured.Fold(reconcile.LensCheck).Unmeasured; got != tc.unmeasured {
 				t.Errorf("unmeasured = %d, want %d: %+v", got, tc.unmeasured, measured.Changes)
@@ -181,7 +182,7 @@ func TestAnAbsentValidatorLeavesTheContentUnmeasuredAndTheWritePlanned(t *testin
 // one would destroy work with no way back.
 func TestAHandWrittenWorkflowIsRefusedRatherThanOverwritten(t *testing.T) {
 	handWritten := "name: CI\njobs: {}\n"
-	target := fixture(t, stacks("go"), map[string]string{ci.WorkflowPath: handWritten})
+	target := fixture(t, stacks("go"), goRepo(map[string]string{ci.WorkflowPath: handWritten}))
 
 	applyAll(t, target, CI{})
 
@@ -194,30 +195,47 @@ func TestAHandWrittenWorkflowIsRefusedRatherThanOverwritten(t *testing.T) {
 	}
 }
 
-// A node component takes the vue setup, so it reads the same file.
-func TestANodeRepoWithoutANodeVersionFileIsRefusedRatherThanGivenAJobThatCannotStart(t *testing.T) {
-	for _, stack := range []string{"vue", "node"} {
-		t.Run(stack, func(t *testing.T) {
+// goRepo is files plus the go.mod a go component's setup reads, without which
+// the die writes no workflow.
+func goRepo(files map[string]string) map[string]string {
+	repo := map[string]string{"go.mod": "module fixture\n\ngo 1.26.5\n"}
+	maps.Copy(repo, files)
+	return repo
+}
+
+// A node component takes the vue setup, so it reads the same .nvmrc. A new
+// python repo takes forge's commit before its pyproject.toml lands.
+func TestARepoMissingAFileItsJobReadsIsRefusedRatherThanGivenAJobThatCannotStart(t *testing.T) {
+	cases := []struct {
+		stack, missing, content string
+		present                 map[string]string
+	}{
+		{"vue", ci.NodeVersionFile, "24\n", map[string]string{"package.json": "{}\n"}},
+		{"node", ci.NodeVersionFile, "24\n", map[string]string{"package.json": "{}\n"}},
+		{"python", "pyproject.toml", "[project]\nname = \"fixture\"\n", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.stack, func(t *testing.T) {
 			ctx := t.Context()
-			target := fixture(t, stacks(stack), nil)
+			target := fixture(t, stacks(tc.stack), tc.present)
 
 			changes := reconcile.Assess(ctx, target, CI{}).Changes
 			if !slices.ContainsFunc(changes, func(c reconcile.Change) bool {
-				return c.Item == ci.WorkflowPath && c.Repair == reconcile.ByHand && strings.Contains(c.Detail, ci.NodeVersionFile)
+				return c.Item == ci.WorkflowPath && c.Repair == reconcile.ByHand && strings.Contains(c.Detail, "missing file: "+tc.missing)
 			}) {
-				t.Fatalf("no by-hand finding names the missing %s: %+v", ci.NodeVersionFile, changes)
+				t.Fatalf("no by-hand finding names the missing %s: %+v", tc.missing, changes)
 			}
 			applyAll(t, target, CI{})
 			if _, err := os.Stat(target.Path(ci.WorkflowPath)); !os.IsNotExist(err) {
-				t.Errorf("a workflow whose setup cannot start was written")
+				t.Errorf("a workflow whose job cannot start was written")
 			}
 
-			if err := os.WriteFile(target.Path(ci.NodeVersionFile), []byte("24\n"), 0o644); err != nil {
+			if err := os.WriteFile(target.Path(tc.missing), []byte(tc.content), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			applyAll(t, target, CI{})
 			if _, err := os.Stat(target.Path(ci.WorkflowPath)); err != nil {
-				t.Errorf("the workflow was not written once %s exists: %v", ci.NodeVersionFile, err)
+				t.Errorf("the workflow was not written once %s exists: %v", tc.missing, err)
 			}
 		})
 	}
@@ -253,7 +271,7 @@ func TestACustomSectionWhoseJobIsGoneHoldsTheWorkflowBack(t *testing.T) {
 // workflow, and a repo can be in exactly that state.
 func TestAHandWrittenLintConfigStillLetsTheWorkflowRegenerate(t *testing.T) {
 	handWritten := "profile: correctness\nself-hosted-runner:\n  labels:\n    - " + ci.RunnerLabel + "\n"
-	target := privateFixture(t, stacks("go"), map[string]string{ci.ActionlintConfigPath: handWritten})
+	target := privateFixture(t, stacks("go"), goRepo(map[string]string{ci.ActionlintConfigPath: handWritten}))
 
 	applyAll(t, target, CI{})
 
@@ -274,7 +292,7 @@ func TestAHandWrittenLintConfigStillLetsTheWorkflowRegenerate(t *testing.T) {
 // every sweep and trains the reader to ignore it.
 func TestASecondApplyFindsNothingToDo(t *testing.T) {
 	ctx := t.Context()
-	target := privateFixture(t, stacks("go"), nil)
+	target := privateFixture(t, stacks("go"), goRepo(nil))
 
 	applyAll(t, target, CI{})
 
@@ -288,7 +306,7 @@ func TestASecondApplyFindsNothingToDo(t *testing.T) {
 // to write the file that change names, not whichever the die holds first.
 func TestPerformWritesTheFileTheChangeNames(t *testing.T) {
 	ctx := t.Context()
-	target := privateFixture(t, stacks("go"), nil)
+	target := privateFixture(t, stacks("go"), goRepo(nil))
 
 	measured := reconcile.Assess(ctx, target, CI{})
 	var lintChange reconcile.Change
@@ -318,7 +336,7 @@ func TestPerformWritesTheFileTheChangeNames(t *testing.T) {
 // and apply all have to see it.
 func TestARepoThatTurnsPublicHasThePoolTakenOutOfItsLintConfig(t *testing.T) {
 	ctx := t.Context()
-	target := privateFixture(t, stacks("go"), nil)
+	target := privateFixture(t, stacks("go"), goRepo(nil))
 	applyAll(t, target, CI{})
 
 	if _, err := os.Stat(target.Path(ci.ActionlintConfigPath)); err != nil {
@@ -349,7 +367,7 @@ func TestARepoThatTurnsPublicHasThePoolTakenOutOfItsLintConfig(t *testing.T) {
 // own file, whatever runner that repo now takes.
 func TestAHandWrittenLintConfigIsLeftAloneInAPublicRepo(t *testing.T) {
 	handWritten := "self-hosted-runner:\n  labels:\n    - " + ci.RunnerLabel + "\n"
-	target := fixture(t, stacks("go"), map[string]string{ci.ActionlintConfigPath: handWritten})
+	target := fixture(t, stacks("go"), goRepo(map[string]string{ci.ActionlintConfigPath: handWritten}))
 
 	applyAll(t, target, CI{})
 
@@ -367,7 +385,7 @@ func TestAHandWrittenLintConfigIsLeftAloneInAPublicRepo(t *testing.T) {
 // by it. The refusal is this die's central promise.
 func TestAHandWrittenLintConfigAtTheOtherSpellingIsRefused(t *testing.T) {
 	handWritten := "self-hosted-runner:\n  labels:\n    - other-pool\n"
-	target := privateFixture(t, stacks("go"), map[string]string{ci.ActionlintConfigAltPath: handWritten})
+	target := privateFixture(t, stacks("go"), goRepo(map[string]string{ci.ActionlintConfigAltPath: handWritten}))
 
 	applyAll(t, target, CI{})
 
@@ -388,7 +406,7 @@ func TestAHandWrittenLintConfigAtTheOtherSpellingIsRefused(t *testing.T) {
 // label nothing declares fails that repo's jactionlint hook on every commit.
 func TestTheLintDeclarationIsWrittenBeforeTheWorkflowThatNamesIt(t *testing.T) {
 	ctx := t.Context()
-	target := privateFixture(t, stacks("go"), nil)
+	target := privateFixture(t, stacks("go"), goRepo(nil))
 
 	items := changedItems(reconcile.Assess(ctx, target, CI{}).Changes)
 	lint, workflow := -1, -1
@@ -475,7 +493,7 @@ func TestAHandWrittenWorkflowTakesTheDeclaredPinsAndNothingElse(t *testing.T) {
 		"        with:\n" +
 		"          go-version: \"1.10\"\n" +
 		"      - uses: example/unmanaged@v3\n"
-	target := fixture(t, stacks("go"), map[string]string{".github/workflows/release.yml": release})
+	target := fixture(t, stacks("go"), goRepo(map[string]string{".github/workflows/release.yml": release}))
 
 	applyAll(t, target, CI{})
 
@@ -493,7 +511,7 @@ func TestAHandWrittenWorkflowTakesTheDeclaredPinsAndNothingElse(t *testing.T) {
 // part of that.
 func TestAHandWrittenPipelineBesideTheGeneratedOneIsStillRepinned(t *testing.T) {
 	pipeline := "name: ci\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v1\n"
-	target := fixture(t, stacks("go"), map[string]string{".github/workflows/ci.yml": pipeline})
+	target := fixture(t, stacks("go"), goRepo(map[string]string{".github/workflows/ci.yml": pipeline}))
 
 	applyAll(t, target, CI{})
 

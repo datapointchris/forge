@@ -403,6 +403,14 @@ such as shell or lua, gets no job.
 block is skipped rather than emitting an empty job. That is why docker has no block: a Dockerfile is
 built by the deploy, not by validation.
 
+**A component's job waits for its project file.** Each stack's job first reads one file in the
+component's directory: `pyproject.toml`, `go.mod`, `Cargo.toml` or `package.json`. `ci.ProjectFile`
+names it. Where it is missing, the ci die files a `ByHand` blocker on `validate.yml` and writes no workflow, as
+a missing `.nvmrc` does. New repos often take forge's commit before that file lands. Until it does,
+the job fails every push. Leaving out only that job would not keep the run green. The Python hooks
+run `uv run` too, and the hooks job's Go and Vue setups read the same files. The next `forge repos
+apply`, or the weekly toolchain rollout, writes the workflow once the file lands.
+
 **The Python job runs the pytest that the repo's `uv.lock` holds.** The block carries no
 `--with pytest`, because a release there replaces the one a repo locks. `uv run` takes no
 `--exclude-newer` either, because uv writes that date into the project's lock. When no group that

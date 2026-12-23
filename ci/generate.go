@@ -45,6 +45,26 @@ const workflowsDir = ".github/workflows"
 // The ci die refuses to write the workflow where it is missing.
 const NodeVersionFile = ".nvmrc"
 
+// projectFiles names, per category, the file in a component's directory that
+// its job's first step reads, and fails without.
+var projectFiles = map[string]string{
+	config.StackGo:     "go.mod",         // setup-go's go-version-file
+	config.StackPython: "pyproject.toml", // uv sync
+	config.StackRust:   "Cargo.toml",     // cargo build
+	config.StackVue:    "package.json",   // npm run build, for a node component too
+}
+
+// ProjectFile is the repo-relative path that the component's job reads first,
+// or false where its stack's job reads none. The ci die refuses to write the
+// workflow where it is missing.
+func ProjectFile(component config.Component) (string, bool) {
+	name, ok := projectFiles[precommit.StackToCategory(component.Stack)]
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(component.Dir, name), true
+}
+
 // ActionlintConfigPath is where jactionlint reads the configuration file it
 // keeps from actionlint, the project it forks, and the only spelling forge
 // writes.

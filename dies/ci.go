@@ -194,6 +194,18 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 			ci.NodeVersionFile)))
 	}
 
+	// A new repo often takes forge's commit before its project file lands, and
+	// the job opening on that file would fail every push until it does.
+	for _, component := range components {
+		rel, ok := ci.ProjectFile(component)
+		if !ok || fileExists(filepath.Join(root, rel)) {
+			continue
+		}
+		state.blockers = append(state.blockers, blocker(ci.WorkflowPath, fmt.Sprintf(
+			"missing file: %s, which the %s job reads first; expected it in the component's directory",
+			rel, ci.JobName(component))))
+	}
+
 	// A custom section is the one part of the workflow nothing else can
 	// recreate, so the write waits until each one has a job to sit beside.
 	if orphaned := ci.OrphanedSections(customSections, wanted); len(orphaned) > 0 {
