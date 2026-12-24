@@ -1,0 +1,89 @@
+# Whether this commit's tree already passed this workflow
+      # A release calls this workflow on each push to main. A merged pull
+      # request's tree is usually the one that pull request's own run passed.
+      # Where a run of this workflow passed this tree, every other job skips.
+      # This job still passes, so a job that needs this workflow goes on.
+      #
+      # Neither step can fail the job. A failed step leaves passed as false, and
+      # every job runs. So an unknown costs a repeat run, never an unvalidated
+      # release.
+      #
+      # jq installs from its release, checked against its declared sha256. A
+      # self-hosted job's image ships no jq.
+      - name: Install jq
+        continue-on-error: true
+        run: |
+          jq_version="{{pin}}"
+          jq_sha256="{{pin}}"
+
+          mkdir -p "$RUNNER_TEMP/jq"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jq/jq" \
+            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-amd64"
+          echo "${jq_sha256}  $RUNNER_TEMP/jq/jq" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/jq/jq"
+          echo "$RUNNER_TEMP/jq" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/jq/jq" --version
+
+      # The candidates are the commit's second parent, which a merge brought
+      # in, and the head of each pull request the API names for the commit,
+      # which covers a squash. A candidate counts only where its tree is this
+      # commit's tree. A run of this workflow on it counts only where every job
+      # but this one concluded success. A draft's run skips every job and still
+      # concludes success, so that run counts for nothing.
+      #
+      # Reading the pull requests needs pull-requests: read, which a caller may
+      # not grant. Where that read is refused, the second parent is the only
+      # candidate.
+      - name: Find a passed run of this workflow on the same tree
+        id: find
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWN_JOB: "{{title}}"
+          WORKFLOW_FILE: "{{workflowfile}}"
+        run: |
+          passed=false
+          trap 'echo "passed=$passed" >>"$GITHUB_OUTPUT"' EXIT
+
+          api() {
+            curl -fsS --max-time 20 --retry 2 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+          }
+
+          if ! commit=$(api "git/commits/$GITHUB_SHA"); then
+            echo "::notice::$GITHUB_SHA went unread, so every job runs"
+            exit 0
+          fi
+          tree=$(jq -r .tree.sha <<<"$commit")
+          candidates=$(jq -r '.parents[1].sha // empty' <<<"$commit")
+          if pulls=$(api "commits/$GITHUB_SHA/pulls"); then
+            candidates+=$'\n'$(jq -r '.[].head.sha' <<<"$pulls")
+          else
+            echo "::notice::the pull requests naming $GITHUB_SHA went unread, so its second parent is the only candidate"
+          fi
+
+          while read -r candidate; do
+            [ -n "$candidate" ] || continue
+            candidate_tree=$(api "git/commits/$candidate" | jq -r .tree.sha) || continue
+            if [ "$candidate_tree" != "$tree" ]; then
+              echo "$candidate holds another tree."
+              continue
+            fi
+            runs=$(api "actions/workflows/$WORKFLOW_FILE/runs?head_sha=$candidate&status=success&per_page=100" |
+              jq -r '.workflow_runs[].id') || continue
+            for run in $runs; do
+              if api "actions/runs/$run/jobs?per_page=100" |
+                jq -e --arg own "$OWN_JOB" '[.jobs[] | select(.name != $own)] | length > 0 and all(.conclusion == "success")' >/dev/null; then
+                passed=true
+                url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+                echo "$url passed this tree on $candidate, so every other job skips."
+                echo "Every job skipped: $url passed this tree on ${candidate:0:12}." >>"$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+            echo "No run of $WORKFLOW_FILE passed $candidate with every job run."
+          done < <(sort -u <<<"$candidates")
+          echo "No run of $WORKFLOW_FILE passed this tree, so every job runs."

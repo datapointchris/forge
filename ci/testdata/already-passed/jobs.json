@@ -1,0 +1,26 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 159194794182,
+      "name": "High and critical findings new in this change",
+      "run_id": 51511821071,
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
+      "id": 159194794558,
+      "name": "Go tests and vulnerabilities",
+      "run_id": 51511821071,
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
+      "id": 159194794594,
+      "name": "Pre-commit hooks",
+      "run_id": 51511821071,
+      "status": "completed"
+    }
+  ],
+  "total_count": 3
+}

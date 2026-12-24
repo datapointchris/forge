@@ -405,13 +405,33 @@ failure mode is a duplicate run rather than an unvalidated main.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
-fixes they push then land before the run that tests them. Every generated job carries
-`ci.DraftGuard` as its `if:`, and `guardCustomJobs` gives each job in an `after:all` section the
-same guard. A job with its own one-line `if:` gets both conditions joined. A custom job keeps the
-guard that forge wrote into it. So when `DraftGuard` changes, its old text joins
-`earlierDraftGuards`, and the next regeneration replaces it rather than stacking both. `pull_request`
-lists `ready_for_review` among its types, because the default types never fire when a draft is
-marked ready.
+fixes they push then land before the run that tests them. Every generated job's `if:` holds
+`ci.DraftGuard`, inside the guard the next paragraph describes. `pull_request` lists
+`ready_for_review` among its types, because the default types never fire when a draft is marked
+ready.
+
+**A push whose commit tree a run of this workflow already passed skips every job but
+`already-passed`.** A release calls validate on each push to main, and a merged pull request's tree
+is usually the one its own run passed. So the first job, `already-passed`, runs only on a push. It
+reads GitHub's API for the commit's second parent and for the head of each pull request naming
+the commit, which covers a squash. A candidate counts where its tree is the commit's tree and a
+run of `validate.yml` on it passed with every job but `already-passed` concluded `success`. A
+draft's run skips every job and still concludes success, so it counts for nothing. Every other job
+needs `already-passed`, and `jobGuard` writes its `if:`. GitHub prepends `success()` to a condition
+naming no status function. That would skip every job of a pull request, where `already-passed`
+skips. So the guard opens on not-canceled and checks each other need's success itself. A custom
+job whose own condition names a status function keeps that function instead. `always()` would
+start a job in a canceled run, so it is not used. `already-passed` itself still passes, and a
+caller with `needs: validate` reads one passed job beside skipped ones as success. chris-birch's
+deploy run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. Both its steps
+carry `continue-on-error`, and a failed read leaves `passed` false, so an unknown costs a repeat
+run. Callers grant no `pull-requests: read`, and a called job cannot ask for more than its caller
+grants. Where the pull request read is refused, the second parent is the only candidate.
+`guardCustomJobs` gives each job in an `after:all` section the same guard, joined to its one-line
+`if:`, and adds `already-passed` to its `needs:`. A guard forge wrote in an earlier spelling sits
+in `earlierGuards`, and the next regeneration replaces it rather than stacking both.
+`ci/already_passed_test.go` runs the step's script against a stand-in `curl` answering from
+recorded payloads. `ci/workflow_expressions_test.go` simulates which jobs start on each event.
 
 **A newer push to a pull request cancels that pull request's run in progress.** The workflow's
 `concurrency` group is keyed to the pull request's number only on its own pull request run. Only

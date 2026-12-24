@@ -1,0 +1,13 @@
+{
+  "total_count": 1,
+  "workflow_runs": [
+    {
+      "conclusion": "success",
+      "event": "pull_request",
+      "head_sha": "600f7a6f7e837a2fe130625ca2705d804c6b0f30",
+      "id": 51511821071,
+      "path": ".github/workflows/validate.yml",
+      "status": "completed"
+    }
+  ]
+}

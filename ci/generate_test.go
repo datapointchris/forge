@@ -537,32 +537,34 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 // after:all is the section a job key does not terminate. It is appended below
 // the last job rather than among a job's steps, so a whole hand-written job is
 // its content — a repo whose deploy suite lives in one carries it that way. Its
-// jobs gain the draft guard once, and a regeneration leaves them as they are. A
-// guard that forge wrote in an earlier spelling is replaced, not joined.
-func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheDraftGuardOnce(t *testing.T) {
-	custom := map[string]string{
-		"after:all": "# > custom:after:all - the deploy suite\n" +
-			"  pyinfra:\n" +
-			"    runs-on: " + string(hostedRunner(t)) + "\n" +
-			"    steps:\n" +
-			"      - run: pytest\n" +
-			"  site:\n" +
-			"    if: github.event_name == 'pull_request'  # previews only\n" +
-			"    runs-on: " + string(hostedRunner(t)) + "\n" +
-			"    steps:\n" +
-			"      - run: npm run build",
+// jobs gain the guard and the need on already-passed once, joined to their own
+// condition and needs, and a regeneration leaves them as they are. The guard
+// that forge wrote in an earlier spelling is replaced, not joined.
+func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
+	runner := string(hostedRunner(t))
+	job := func(name string, header ...string) string {
+		return "  " + name + ":\n" + strings.Join(header, "") + "    runs-on: " + runner + "\n    steps:\n      - run: " + name
 	}
-	guarded := "# > custom:after:all - the deploy suite\n" +
-		"  pyinfra:\n" +
-		"    if: " + DraftGuard + "\n" +
-		"    runs-on: " + string(hostedRunner(t)) + "\n" +
-		"    steps:\n" +
-		"      - run: pytest\n" +
-		"  site:\n" +
-		"    if: ${{ (" + DraftGuard + ") && (github.event_name == 'pull_request') }} # previews only\n" +
-		"    runs-on: " + string(hostedRunner(t)) + "\n" +
-		"    steps:\n" +
-		"      - run: npm run build"
+	notPassed := "(" + DraftGuard + ") && needs.already-passed.outputs.passed != 'true'"
+	section := func(pyinfra, site, deploy, report []string) string {
+		return "# > custom:after:all - the deploy suite\n" + strings.Join([]string{
+			job("pyinfra", pyinfra...), job("site", site...), job("deploy", deploy...), job("report", report...),
+		}, "\n")
+	}
+	custom := section(nil,
+		[]string{"    if: github.event_name == 'pull_request'  # previews only\n"},
+		[]string{"    needs: pyinfra  # after the suite\n"},
+		[]string{"    if: always()\n", "    needs:\n", "      - pyinfra\n"})
+	guarded := section(
+		[]string{"    if: ${{ !" + canceledCheck + " && " + notPassed + " }}\n", "    needs: already-passed\n"},
+		[]string{"    if: ${{ !" + canceledCheck + " && " + notPassed + " && (github.event_name == 'pull_request') }} # previews only\n", "    needs: already-passed\n"},
+		[]string{"    if: ${{ !" + canceledCheck + " && " + notPassed + " && needs.pyinfra.result == 'success' }}\n", "    needs: [pyinfra, already-passed] # after the suite\n"},
+		[]string{"    if: ${{ " + notPassed + " && (always()) }}\n", "    needs:\n", "      - pyinfra\n", "      - already-passed\n"})
+	drafted := section(
+		[]string{"    if: " + DraftGuard + "\n"},
+		[]string{"    if: ${{ (" + DraftGuard + ") && (github.event_name == 'pull_request') }} # previews only\n"},
+		[]string{"    if: " + DraftGuard + "\n", "    needs: pyinfra  # after the suite\n"},
+		[]string{"    if: ${{ (" + DraftGuard + ") && (always()) }}\n", "    needs:\n", "      - pyinfra\n"})
 
 	generate := func(sections map[string]string) string {
 		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", sections, Ungated, nil, Everywhere(hostedRunner(t)))
@@ -571,18 +573,15 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheDraftGuardOnce(t *testing.T
 		}
 		return workflow
 	}
-	first := generate(custom)
+	first := generate(map[string]string{"after:all": custom})
 	if got := precommit.ExtractCustomSections(first)["after:all"]; got != guarded {
 		t.Errorf("after:all =\n%s\nwant\n%s", got, guarded)
 	}
 	if second := generate(precommit.ExtractCustomSections(first)); second != first {
 		t.Error("regenerating from the guarded section must be a no-op")
 	}
-
-	earlierDraftGuards = []string{"!github.event.pull_request.draft"}
-	t.Cleanup(func() { earlierDraftGuards = nil })
-	if got := guardCustomJobs(strings.ReplaceAll(guarded, DraftGuard, earlierDraftGuards[0])); got != guarded {
-		t.Errorf("a guard forge wrote before stays beside the current one:\n%s", got)
+	if got := guardCustomJobs(drafted); got != guarded {
+		t.Errorf("the draft guard forge wrote before stays beside the current one:\n%s", got)
 	}
 }
 

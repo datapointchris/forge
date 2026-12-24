@@ -631,6 +631,12 @@ func Generate(
 	}
 	lines = append(lines, "jobs:")
 
+	passed, err := alreadyPassedLines(blocksFS, manifest, runners)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, passed...)
+
 	jobs := 0
 	var hookSetups, jobCategories []string
 	hookGoModules := goModules(components)
@@ -716,7 +722,7 @@ func Generate(
 
 	// A custom section is the repo's own apart from its pins, which a version
 	// bump would otherwise leave behind in every one naming a declared action,
-	// and its jobs' draft guard, without which a draft runs them.
+	// and its jobs' guard, without which a draft or a passed tree runs them.
 	if section, ok := customSections["after:all"]; ok {
 		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(section)))
 	}
@@ -859,7 +865,7 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
-	lines = append(lines, "    if: "+DraftGuard)
+	lines = append(lines, "    if: "+jobGuard(nil, ""), "    needs: "+AlreadyPassedJob)
 	lines = append(lines, fmt.Sprintf("    runs-on: %s", runners.runsOn(runner)))
 	if j.dir != "" && j.dir != "." {
 		lines = append(lines, "    defaults:", "      run:", fmt.Sprintf("        working-directory: %s", j.dir))
@@ -883,6 +889,38 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
 	return append(lines, "", cancelRunOnFailure)
+}
+
+// alreadyPassedLines is AlreadyPassedJob's lines. It starts no container, so it
+// takes the hooks job's runner. It reads GitHub's API alone, so it checks
+// nothing out, and its token writes nothing. It carries no step that cancels
+// the run, because in a release the run is the release.
+func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners Runners) ([]string, error) {
+	block, err := loadBlock(blocksFS, AlreadyPassedJob)
+	if err != nil {
+		return nil, err
+	}
+	if block == "" {
+		return nil, fmt.Errorf("no %s block, which every other job needs", AlreadyPassedJob)
+	}
+	title := blockTitle(block)
+	steps := strings.NewReplacer("{{title}}", title, "{{workflowfile}}", filepath.Base(WorkflowPath)).Replace(stripDescription(block))
+	return []string{
+		"",
+		fmt.Sprintf("  %s:", AlreadyPassedJob),
+		fmt.Sprintf("    name: %q", title),
+		"    if: " + alreadyPassedRuns,
+		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    timeout-minutes: 5",
+		"    permissions:",
+		"      actions: read",
+		"      contents: read",
+		"    outputs:",
+		"      passed: ${{ steps.find.outputs.passed }}",
+		"    steps:",
+		"",
+		indentComment(manifest.ApplyAll(steps)),
+	}, nil
 }
 
 // cancelRunOnFailure is every job's last step. GitHub cancels the other jobs of

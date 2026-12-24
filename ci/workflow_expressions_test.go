@@ -1,7 +1,9 @@
 package ci
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -12,10 +14,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// A draft's own events start no job, and marking it ready starts every one.
-// The custom job is held to the same guard as the generated ones.
-func TestEveryJobSkipsADraftAndRunsOnceItIsReady(t *testing.T) {
-	custom := map[string]string{"after:all": "# > custom:after:all - k3s\n  k3s:\n    runs-on: " + string(hostedRunner(t)) + "\n    steps:\n      - run: go test"}
+// A draft's own events start no job, and marking it ready starts every one but
+// already-passed. A release's push starts already-passed, and every other job
+// only where already-passed found no passed run of the push's tree. The step's
+// own script answers each push, against the recorded API. The custom jobs are
+// held to the same guard as the generated ones, whatever their own condition
+// and needs.
+func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
+	runner := string(hostedRunner(t))
+	custom := map[string]string{"after:all": "# > custom:after:all - k3s\n" +
+		"  k3s:\n    runs-on: " + runner + "\n    steps:\n      - run: go test\n" +
+		"  deploy:\n    needs: k3s\n    runs-on: " + runner + "\n    steps:\n      - run: deploy\n" +
+		"  report:\n    if: always()\n    needs: [go]\n    runs-on: " + runner + "\n    steps:\n      - run: report"}
 	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", ".", "vue", "web"), "", custom, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
@@ -26,9 +36,7 @@ func TestEveryJobSkipsADraftAndRunsOnceItIsReady(t *testing.T) {
 				Types []string `yaml:"types"`
 			} `yaml:"pull_request"`
 		} `yaml:"on"`
-		Jobs map[string]struct {
-			If string `yaml:"if"`
-		} `yaml:"jobs"`
+		Jobs map[string]jobStart `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
 		t.Fatalf("the workflow does not parse: %v", err)
@@ -36,22 +44,125 @@ func TestEveryJobSkipsADraftAndRunsOnceItIsReady(t *testing.T) {
 	if !slices.Contains(parsed.On.PullRequest.Types, "ready_for_review") {
 		t.Errorf("pull_request runs on %v, which never starts a run when a draft is marked ready", parsed.On.PullRequest.Types)
 	}
-	for _, name := range []string{"go", "vue-web", AddedFindingsJob, "k3s"} {
-		if _, ok := parsed.Jobs[name]; !ok {
-			t.Fatalf("no %s job to read", name)
+	every := []string{AlreadyPassedJob, "go", "vue-web", AddedFindingsJob, "k3s", "deploy", "report"}
+	if len(parsed.Jobs) != len(every) {
+		t.Fatalf("jobs %v, want %v", slices.Sorted(maps.Keys(parsed.Jobs)), every)
+	}
+	allBut := func(skipped string) []string {
+		return slices.DeleteFunc(slices.Clone(every), func(name string) bool { return name == skipped })
+	}
+
+	title, env, script := alreadyPassedStep(t)
+	recorded := recordedAPI(t, title)
+	answer := func(edit func(map[string]any)) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			api := maps.Clone(recorded)
+			edit(api)
+			return runAlreadyPassed(t, env, script, api).passed
 		}
 	}
-	draft := pullRequestEvent("validate.yml", true, "opened")
-	ready := pullRequestEvent("validate.yml", false, "ready_for_review")
 	release := callerEvent("push", "release.yml")
-	for name, job := range parsed.Jobs {
-		if condition(t, job.If, draft) {
-			t.Errorf("%s runs on a draft's event", name)
+	for name, c := range map[string]struct {
+		github  map[string]any
+		passed  func(t *testing.T) string
+		started []string
+	}{
+		"a draft's event":                                 {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, nil},
+		"a pull request marked ready":                     {pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, allBut(AlreadyPassedJob)},
+		"a push whose tree its pull request's run passed": {release["github"].(map[string]any), answer(func(map[string]any) {}), []string{AlreadyPassedJob}},
+		"a push whose tree differs from its pull request's": {release["github"].(map[string]any), answer(func(api map[string]any) {
+			api["git/commits/"+recordedHead] = map[string]any{"sha": recordedHead, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
+		}), every},
+		"a push whose pull request's only run was a draft's": {release["github"].(map[string]any), answer(func(api map[string]any) {
+			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = map[string]any{"jobs": []any{
+				map[string]any{"name": "Go tests and vulnerabilities", "conclusion": "skipped"},
+				map[string]any{"name": title, "conclusion": "skipped"},
+			}}
+		}), every},
+	} {
+		t.Run(name, func(t *testing.T) {
+			passed := func() string { return c.passed(t) }
+			if got := startedJobs(t, parsed.Jobs, c.github, passed); !slices.Equal(got, sortedCopy(c.started)) {
+				t.Errorf("started %v, want %v", got, sortedCopy(c.started))
+			}
+		})
+	}
+}
+
+// jobStart is what decides whether GitHub starts a job: its condition and the
+// jobs it needs, written as one name or a list.
+type jobStart struct {
+	If    string    `yaml:"if"`
+	Needs needsList `yaml:"needs"`
+}
+
+type needsList []string
+
+func (n *needsList) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*n = []string{node.Value}
+		return nil
+	}
+	var names []string
+	err := node.Decode(&names)
+	*n = names
+	return err
+}
+
+// startedJobs runs one run of jobs, as GitHub decides it, and names the jobs it
+// started, sorted. Each started job passes, and already-passed's output is what
+// passed answers once it starts. GitHub prepends success() to a condition naming
+// no status function, and success() holds where every needed job passed.
+func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, passed func() string) []string {
+	t.Helper()
+	results := map[string]map[string]any{}
+	for len(results) < len(jobs) {
+		progressed := false
+		for name, job := range jobs {
+			if results[name] != nil || slices.ContainsFunc(job.Needs, func(need string) bool { return results[need] == nil }) {
+				continue
+			}
+			needs := map[string]any{}
+			succeeded, failed := true, false
+			for _, need := range job.Needs {
+				needs[need] = results[need]
+				succeeded = succeeded && results[need]["result"] == "success"
+				failed = failed || results[need]["result"] == "failure"
+			}
+			condition := bareExpression(job.If)
+			if !statusFunctionRE.MatchString(condition) {
+				condition = "success() && (" + cmp.Or(condition, "true") + ")"
+			}
+			status := map[string]bool{"success": succeeded, "failure": failed, "always": true}
+			ctx := map[string]any{"github": github, "needs": needs, "status": status}
+			result := map[string]any{"result": "skipped", "outputs": map[string]any{}}
+			if truthy(evaluate(t, condition, ctx)) {
+				result["result"] = "success"
+				if name == AlreadyPassedJob {
+					result["outputs"] = map[string]any{"passed": passed()}
+				}
+			}
+			results[name] = result
+			progressed = true
 		}
-		if !condition(t, job.If, ready) || !condition(t, job.If, release) {
-			t.Errorf("%s skips a ready pull request or a release, with if: %q", name, job.If)
+		if !progressed {
+			t.Fatalf("a job needs one that is not in the workflow: %v", jobs)
 		}
 	}
+	var started []string
+	for name, result := range results {
+		if result["result"] == "success" {
+			started = append(started, name)
+		}
+	}
+	slices.Sort(started)
+	return started
+}
+
+func sortedCopy(names []string) []string {
+	sorted := slices.Clone(names)
+	slices.Sort(sorted)
+	return sorted
 }
 
 // A newer push cancels a pull request's run in progress. Marking a draft ready
@@ -159,7 +270,8 @@ func condition(t *testing.T, value string, ctx map[string]any) bool {
 
 // evaluate reads the subset of GitHub's expression language the generated
 // workflow writes: literals, context paths, ==, !=, !, && and || with their
-// operand-returning results, parentheses, and contains().
+// operand-returning results, parentheses, contains(), and the status functions,
+// which answer from ctx's status.
 func evaluate(t *testing.T, expression string, ctx map[string]any) any {
 	t.Helper()
 	p := &exprParser{tokens: exprTokens.FindAllString(expression, -1), ctx: ctx}
@@ -245,6 +357,13 @@ func (p *exprParser) primary() any {
 		return token == "true"
 	case token == "null":
 		return nil
+	case statusFunctionRE.MatchString(token+"(") && p.peek() == "(":
+		p.next()
+		if p.next() != ")" {
+			p.err = fmt.Errorf("a status function takes no argument")
+		}
+		status, _ := p.ctx["status"].(map[string]bool)
+		return status[token]
 	case token == "contains" && p.peek() == "(":
 		p.next()
 		haystack := p.or()

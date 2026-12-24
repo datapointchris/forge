@@ -38,7 +38,7 @@ func TestAPrivateRepoTakesTheSelfHostedPoolOnEveryJob(t *testing.T) {
 	}
 
 	values := runsOnLines(workflow)
-	if len(values) != 4 {
+	if len(values) != 5 {
 		t.Fatalf("runs-on lines = %v, want one per job", values)
 	}
 	for _, value := range values {
@@ -345,9 +345,9 @@ func TestTheLintConfigCarriesTheGeneratedStamp(t *testing.T) {
 	}
 }
 
-// A repo with a Docker set and a daemon-free set sends its hooks and
-// added-findings jobs to the second by name, and every component's job keeps
-// asking for the daemon.
+// A repo with a Docker set and a daemon-free set sends its already-passed,
+// hooks and added-findings jobs to the second by name, and every component's
+// job keeps asking for the daemon.
 func TestAHooksRunnerSetMovesOnlyTheJobsThatStartNoContainer(t *testing.T) {
 	manifest := testManifest(t)
 	runners, err := RunnersFor(true, []string{DockerLabel}, "", "ci-runners-fleet", manifest)
@@ -360,7 +360,7 @@ func TestAHooksRunnerSetMovesOnlyTheJobsThatStartNoContainer(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	set := "[self-hosted, private-ci, ci-runners-fleet]"
-	if got, want := runsOnLines(workflow), []string{"[self-hosted, private-ci, docker]", set, set}; !slices.Equal(got, want) {
+	if got, want := runsOnLines(workflow), []string{set, "[self-hosted, private-ci, docker]", set, set}; !slices.Equal(got, want) {
 		t.Errorf("runs-on = %q, want %q", got, want)
 	}
 	if foreign := ForeignRunners(workflow, runners.Jobs); len(foreign) > 0 {
@@ -392,7 +392,7 @@ func TestARunnerSetMovesEveryGeneratedJob(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 	set := "[self-hosted, private-ci, ci-runners-app]"
-	if got, want := runsOnLines(workflow), []string{set, set, set}; !slices.Equal(got, want) {
+	if got, want := runsOnLines(workflow), []string{set, set, set, set}; !slices.Equal(got, want) {
 		t.Errorf("runs-on = %q, want %q", got, want)
 	}
 	if _, err := RunnersFor(true, []string{DockerLabel}, "ci-runners-app", "", manifest); err == nil {
@@ -419,6 +419,7 @@ func TestEachJobTakesItsReleaseSetOnMainAndItsOwnRunnerElsewhere(t *testing.T) {
 	}
 	daemonFree := `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","ci-runners-app-release"]') || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`
 	want := []string{
+		daemonFree,
 		`${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-short-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`,
 		daemonFree,
 		daemonFree,
