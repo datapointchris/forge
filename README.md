@@ -200,6 +200,13 @@ copy pinning a different release passes what the hook fails. Each stack's job fi
 project file, such as `pyproject.toml` or `go.mod`. Where the component's directory lacks it, the
 die holds the workflow back. A missing `.nvmrc` holds it back the same way. A job that cannot start would fail every push.
 
+Each Python component gets a second job, `<python job>-floors`. A lower bound in `pyproject.toml`
+claims the code works at that release, and the locked job never installs it. So this job moves the
+distribution's own dependencies to their floors with `uv sync --resolution lowest-direct`, keeping
+pytest and every dependency group at their locked releases. Then it imports every module and runs
+the tests. A module that fails to import under the lock as well, such as one that needs a package
+its host provides, does not fail the job.
+
 What forge refuses to overwrite:
 
 - **A hand-written pipeline.** The output is `validate.yml`, never `ci.yml`. `ci.yml` is the name a

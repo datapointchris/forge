@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -389,12 +390,48 @@ func TestGeneratePinsEachPythonJobToItsFloor(t *testing.T) {
 	if !strings.Contains(workflow, "\nenv:\n  UV_PYTHON: \"3.13\"\n") {
 		t.Errorf("workflow UV_PYTHON is not the highest floor:\n%s", workflow)
 	}
-	library := workflow[strings.Index(workflow, "  python-library:"):strings.Index(workflow, "  python-cli:")]
-	if !strings.Contains(library, "    env:\n      UV_PYTHON: \"3.11\"\n") {
-		t.Errorf("library job does not run on its own floor:\n%s", library)
+	for _, job := range []string{"python-library", "python-library-floors"} {
+		if steps := jobSteps(workflow, job); !strings.Contains(steps, "    env:\n      UV_PYTHON: \"3.11\"\n") {
+			t.Errorf("the %s job does not run on the library's floor:\n%s", job, steps)
+		}
 	}
-	if strings.Count(workflow, "UV_PYTHON") != 2 {
-		t.Errorf("want UV_PYTHON on the workflow and the library job only:\n%s", workflow)
+	if strings.Count(workflow, "UV_PYTHON") != 3 {
+		t.Errorf("want UV_PYTHON on the workflow and the library's two jobs only:\n%s", workflow)
+	}
+}
+
+// A dependency floor no job installs can sit below an import for months while
+// the locked tests pass. Each python component gets a floors job, and the
+// setup its python job's before: section does, such as a token for private
+// dependencies, runs there too.
+func TestEachPythonComponentIsTestedAtItsDependencyFloors(t *testing.T) {
+	custom := map[string]string{
+		"before:python-cli": "      # > custom:before:python-cli - Java 17\n" +
+			"      - run: echo java",
+	}
+	components := comps("python", "library", "python", "cli")
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", custom, Ungated, nil, Everywhere(hostedRunner(t)))
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	for _, dir := range []string{"library", "cli"} {
+		header := jobSteps(workflow, "python-"+dir+"-floors")
+		if !strings.Contains(header, "    name: \"Python tests at each dependency's declared floor in "+dir+"\"\n") ||
+			!strings.Contains(header, "        working-directory: "+dir+"\n") {
+			t.Errorf("no floors job for %s:\n%s", dir, header)
+		}
+		if steps := jobSteps(workflow, "python-"+dir+"-floors"); !strings.Contains(steps, "run: uv sync --resolution lowest-direct --all-extras --no-default-groups --inexact\n") {
+			t.Errorf("the %s floors job does not install the floors:\n%s", dir, steps)
+		}
+	}
+	if steps := jobSteps(workflow, "python-cli-floors"); !strings.Contains(steps, "      # repeated from custom:before:python-cli - Java 17\n      - run: echo java\n") {
+		t.Errorf("the cli floors job does not run the cli job's before: section:\n%s", steps)
+	}
+
+	extracted := precommit.ExtractCustomSections(workflow)
+	if !maps.Equal(extracted, custom) {
+		t.Errorf("extracted sections = %v, want only the original %v", extracted, custom)
 	}
 }
 

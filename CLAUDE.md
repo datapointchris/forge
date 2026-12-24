@@ -427,6 +427,22 @@ apply`, or the weekly toolchain rollout, writes the workflow once the file lands
 `--exclude-newer` either, because uv writes that date into the project's lock. When no group that
 `uv sync --all-extras --dev` installs holds pytest, the job fails on `Failed to spawn: pytest`.
 
+**Each Python component gets a second job, `<python job>-floors`, from `31-python-floors.yml`.** It
+installs the lock, then runs `uv sync --resolution lowest-direct --all-extras --no-default-groups
+--inexact`. That moves each direct dependency of the distribution and its extras to the lowest
+release its bound admits. pytest and every dependency group stay at the releases the lock holds,
+because the floors a group declares are no claim a user meets. Each later step runs `uv run --no-sync`,
+because a plain `uv run` sees the lock's resolution differ from its own and installs the newest
+releases again. The job imports every module of the distribution's packages, from `src/` or a flat
+layout, so an import no test reaches still meets its floor. It imports them under the lock first,
+and fails only on a module that imports there and not at the floors, because a module that needs
+a package its host provides fails under both. Then it runs the tests. It runs on the same
+`UV_PYTHON` as its python job, so a library is tested at its oldest Python and its oldest
+dependencies together. It repeats its python job's `before:` section without the marker, because
+that section sets up what the tests need, such as Java or a token for private dependencies.
+Extraction then reads only the original, so an edit there survives the next write. The job's own
+`before:` and `after:` sections are keyed to its own id.
+
 **A job's name in the run's listing is its block's first line**, with the directory below the root,
 so `go-api` lists as `Go tests and vulnerabilities in api`. The id stays the key custom sections and
 `needs:` read. Every `uses:` step a block writes carries a name too, because GitHub lists an unnamed
