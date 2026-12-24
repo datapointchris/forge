@@ -674,6 +674,28 @@ func Generate(
 			job.uvPython = floor
 		}
 		lines = append(lines, job.render(manifest, customSections, runners.Jobs, runners)...)
+
+		if category != config.StackPython {
+			continue
+		}
+		floors, err := loadBlock(blocksFS, pythonFloorsBlock)
+		if err != nil {
+			return "", err
+		}
+		if floors == "" {
+			return "", fmt.Errorf("no %s block to test %s at its dependency floors in", pythonFloorsBlock, job.name)
+		}
+		jobs++
+		floorsJob := workflowJob{
+			name:     FloorsJobName(component),
+			title:    jobTitle(blockTitle(floors), component),
+			dir:      component.Dir,
+			checkout: shared,
+			repeated: repeatedSection(customSections["before:"+job.name]),
+			block:    stripDescription(floors),
+			uvPython: job.uvPython,
+		}
+		lines = append(lines, floorsJob.render(manifest, customSections, runners.Jobs, runners)...)
 	}
 
 	hooks := slices.DeleteFunc(HooksToRun(preCommitConfig), func(id string) bool {
@@ -850,6 +872,9 @@ type workflowJob struct {
 	// uvPython overrides the workflow's UV_PYTHON, for a component whose
 	// floor is below the highest.
 	uvPython string
+	// repeated is another job's before: section, run after checkout. It
+	// carries no marker, so extraction reads only the original.
+	repeated string
 }
 
 // render is the job's lines, custom sections included. runner is the job's own
@@ -875,6 +900,9 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	// workspace that has not been checked out. Nothing has wanted to run ahead
 	// of checkout.
 	lines = append(lines, "", applyDir(indentComment(manifest.ApplyAll(j.checkout)), j.dir))
+	if j.repeated != "" {
+		lines = append(lines, "", manifest.ApplyWorkflowPins(j.repeated))
+	}
 	if section, ok := customSections["before:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
@@ -1048,6 +1076,30 @@ func blockTitle(content string) string {
 func JobName(component config.Component) string {
 	return component.Stack + precommit.DirSuffix(component.Dir)
 }
+
+// pythonFloorsBlock names the block that tests a python component at each
+// dependency's declared floor, in a job of its own beside the python job.
+const pythonFloorsBlock = "python-floors"
+
+// FloorsJobName is the workflow job id of a python component's floors job:
+// its python job's id, then -floors.
+func FloorsJobName(component config.Component) string {
+	return JobName(component) + "-floors"
+}
+
+// repeatedSection is a before: section as another job runs it, with its marker
+// line rewritten so extraction does not read the copy as a second section. A
+// copy read back would overwrite the original's edits on the next write.
+func repeatedSection(section string) string {
+	if section == "" {
+		return ""
+	}
+	lines := strings.Split(section, "\n")
+	lines[0] = repeatedMarkerRE.ReplaceAllString(lines[0], "${1}# repeated from custom:${2}")
+	return strings.Join(lines, "\n")
+}
+
+var repeatedMarkerRE = regexp.MustCompile(`^(\s*)# > custom:(\S+)`)
 
 // loadBlock returns the block whose name matches, or "" when none does.
 func loadBlock(blocksFS fs.FS, name string) (string, error) {
