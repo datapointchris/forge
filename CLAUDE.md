@@ -490,9 +490,10 @@ bound admits. The sync is exact, because a package left at its locked release ca
 floors moved: sqlglotc's compiled modules fail to load beside an older sqlglot. pytest and the rest
 of the groups then go back at the releases the lock holds, because the floors a group declares are
 no claim a user meets. The job exports the lock before the floors sync rewrites it, once with the
-groups and once without, and reinstalls each package only the groups brought in. Each later step
-runs `uv run --no-sync`, because a plain `uv run` sees the lock's resolution differ from its own and
-installs the newest releases again. The job imports every module of the distribution, from `src/`
+groups and once without, and reinstalls each package only the groups brought in. Once the floors
+sync ends, the job puts the committed `uv.lock` back. The first sync put that lock's releases in
+uv's cache. homelab's tests sync a copy of the lock offline from that cache. Each later step runs
+`uv run --no-sync`, because a plain `uv run` would sync the environment back to the lock's releases. The job imports every module of the distribution, from `src/`
 or a flat layout, single-file modules included, so an import no test reaches still meets its floor.
 It imports them under the lock first, and fails only on a module that imports there and not at the
 floors, because a module that needs a package its host provides fails under both. Then it runs the
