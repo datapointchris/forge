@@ -92,10 +92,11 @@
       # The floors install below rewrites uv.lock, so the lock's releases are
       # written down first: once with the groups the sync above installed, and
       # once without them. uv picks the groups in both, as it did for that sync.
+      # Each lists another workspace member that a group names as `-e ./<member>`.
       - name: Export the locked releases
         run: |
-          uv export --quiet --frozen --no-hashes --no-annotate --no-header --no-emit-workspace --all-extras --dev -o "$RUNNER_TEMP/locked.txt"
-          uv export --quiet --frozen --no-hashes --no-annotate --no-header --no-emit-workspace --all-extras --no-default-groups -o "$RUNNER_TEMP/locked-without-groups.txt"
+          uv export --quiet --frozen --no-hashes --no-annotate --no-header --no-emit-project --all-extras --dev -o "$RUNNER_TEMP/locked.txt"
+          uv export --quiet --frozen --no-hashes --no-annotate --no-header --no-emit-project --all-extras --no-default-groups -o "$RUNNER_TEMP/locked-without-groups.txt"
 
       # lowest-direct resolves past the lock. Each direct dependency of the
       # distribution and its extras takes the lowest release its bound admits,
@@ -111,19 +112,25 @@
       # floors install did not, so nothing the floors install chose is moved.
       - name: Put the dependency groups back at their locked releases
         run: |
-          uv run --no-sync python - "$RUNNER_TEMP/locked.txt" "$RUNNER_TEMP/locked-without-groups.txt" >"$RUNNER_TEMP/groups.txt" <<'PYTHON'
+          uv run --no-sync python - "$RUNNER_TEMP/locked.txt" "$RUNNER_TEMP/locked-without-groups.txt" "$(uv workspace dir)" >"$RUNNER_TEMP/groups.txt" <<'PYTHON'
           import importlib.metadata
           import pathlib
           import re
           import sys
 
           def key(requirement):
+              if requirement.startswith("-e "):
+                  return requirement
               name = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
               return re.sub(r"[-_.]+", "-", name.group()).lower() if name else None
 
-          locked, without_groups = (pathlib.Path(path).read_text().splitlines() for path in sys.argv[1:])
+          locked_path, without_groups_path, workspace = sys.argv[1:]
+          locked, without_groups = (pathlib.Path(path).read_text().splitlines() for path in (locked_path, without_groups_path))
           kept = {key(line) for line in without_groups} | {key(dist.metadata["Name"]) for dist in importlib.metadata.distributions()}
-          sys.stdout.write("".join(f"{line}\n" for line in locked if key(line) and key(line) not in kept))
+          for line in locked:
+              if key(line) and key(line) not in kept:
+                  # uv writes a member's path from the workspace root, and this step runs in the component.
+                  print(f"-e {pathlib.Path(workspace, line[3:])}" if line.startswith("-e ") else line)
           PYTHON
           if [ -s "$RUNNER_TEMP/groups.txt" ]; then uv pip install --no-deps -r "$RUNNER_TEMP/groups.txt"; fi
 
