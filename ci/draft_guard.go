@@ -19,23 +19,32 @@ const DraftGuard = "github.event_name != 'pull_request' || !github.event.pull_re
 const ownPullRequestRun = "github.event_name == 'pull_request' && contains(github.workflow_ref, '/" + WorkflowPath + "@')"
 
 // concurrencyLines key a pull request's runs to its number, so a newer push
-// cancels the run in progress. Any other run is keyed to its own run, so
-// nothing cancels it. A caller's group differs, because GitHub cancels a called
-// workflow that shares its caller's group as a deadlock.
+// cancels the run in progress. Only a push cancels. Marking a draft ready
+// tests the same commit, so its run waits for the draft's run to end rather
+// than cancel it. Any other run is keyed to its own run, so nothing cancels it.
+// A caller's group differs, because GitHub cancels a called workflow that
+// shares its caller's group as a deadlock.
 var concurrencyLines = []string{
 	"# A newer push to a pull request cancels its run in progress. A run another",
 	"# workflow calls, such as a release, is keyed to its own run, so nothing",
 	"# cancels it.",
 	"concurrency:",
 	"  group: validate-${{ " + ownPullRequestRun + " && github.event.pull_request.number || github.run_id }}",
-	"  cancel-in-progress: ${{ " + ownPullRequestRun + " }}",
+	"  cancel-in-progress: ${{ " + ownPullRequestRun + " && github.event.action == 'synchronize' }}",
 }
 
+// earlierDraftGuards holds each spelling of DraftGuard that forge wrote before
+// the current one. A custom job keeps the guard forge wrote into it, so a
+// changed DraftGuard would otherwise stack on the old one. Add the old text
+// here whenever DraftGuard changes.
+var earlierDraftGuards []string
+
 // guardCustomJobs gives each job in an after:all section the draft guard. A
-// job with no `if:` gains DraftGuard, and a one-line `if:` becomes both
-// conditions joined. A job already holding the guard is left alone, so a
-// regeneration settles. A multi-line `if:`, or a section that does not parse as
-// jobs, is returned as written.
+// job with no `if:` gains DraftGuard, and a one-line `if:` becomes the guard
+// joined to the job's own condition. A guard forge wrote before is replaced, and
+// a job already holding the current one is left alone, so a regeneration
+// settles. A multi-line `if:`, or a section that does not parse as jobs, is
+// returned as written.
 func guardCustomJobs(section string) string {
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(section), &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
@@ -59,13 +68,17 @@ func guardCustomJobs(section string) string {
 		switch {
 		case condition == nil:
 			edits = append(edits, edit{line: key.Line, text: indent + "if: " + DraftGuard})
-		case strings.Contains(condition.Value, DraftGuard):
 		case condition.Line == ifKey.Line && condition.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0:
-			text := indent + "if: ${{ (" + DraftGuard + ") && (" + bareExpression(condition.Value) + ") }}"
+			text := indent + "if: " + DraftGuard
+			if own := ownCondition(condition.Value); own != "" {
+				text = indent + "if: ${{ (" + DraftGuard + ") && (" + own + ") }}"
+			}
 			if condition.LineComment != "" {
 				text += " " + condition.LineComment
 			}
-			edits = append(edits, edit{line: ifKey.Line, replace: true, text: text})
+			if text != lines[ifKey.Line-1] {
+				edits = append(edits, edit{line: ifKey.Line, replace: true, text: text})
+			}
 		}
 	}
 	slices.SortFunc(edits, func(a, b edit) int { return b.line - a.line })
@@ -77,6 +90,21 @@ func guardCustomJobs(section string) string {
 		lines = slices.Insert(lines, each.line, each.text)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// ownCondition is a custom job's `if:` without the draft guard that forge
+// wrote into it, in the current spelling or an earlier one.
+func ownCondition(value string) string {
+	bare := bareExpression(value)
+	for _, guard := range append([]string{DraftGuard}, earlierDraftGuards...) {
+		if bare == guard {
+			return ""
+		}
+		if rest, ok := strings.CutPrefix(bare, "("+guard+") && ("); ok && strings.HasSuffix(rest, ")") {
+			return strings.TrimSuffix(rest, ")")
+		}
+	}
+	return bare
 }
 
 // bareExpression is an `if:` value without the ${{ }} around it.

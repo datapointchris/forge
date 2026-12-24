@@ -537,7 +537,8 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 // after:all is the section a job key does not terminate. It is appended below
 // the last job rather than among a job's steps, so a whole hand-written job is
 // its content — a repo whose deploy suite lives in one carries it that way. Its
-// jobs gain the draft guard once, and a regeneration leaves them as they are.
+// jobs gain the draft guard once, and a regeneration leaves them as they are. A
+// guard that forge wrote in an earlier spelling is replaced, not joined.
 func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheDraftGuardOnce(t *testing.T) {
 	custom := map[string]string{
 		"after:all": "# > custom:after:all - the deploy suite\n" +
@@ -576,6 +577,12 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheDraftGuardOnce(t *testing.T
 	}
 	if second := generate(precommit.ExtractCustomSections(first)); second != first {
 		t.Error("regenerating from the guarded section must be a no-op")
+	}
+
+	earlierDraftGuards = []string{"!github.event.pull_request.draft"}
+	t.Cleanup(func() { earlierDraftGuards = nil })
+	if got := guardCustomJobs(strings.ReplaceAll(guarded, DraftGuard, earlierDraftGuards[0])); got != guarded {
+		t.Errorf("a guard forge wrote before stays beside the current one:\n%s", got)
 	}
 }
 

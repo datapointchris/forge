@@ -41,8 +41,8 @@ func TestEveryJobSkipsADraftAndRunsOnceItIsReady(t *testing.T) {
 			t.Fatalf("no %s job to read", name)
 		}
 	}
-	draft := pullRequestEvent("validate.yml", true)
-	ready := pullRequestEvent("validate.yml", false)
+	draft := pullRequestEvent("validate.yml", true, "opened")
+	ready := pullRequestEvent("validate.yml", false, "ready_for_review")
 	release := callerEvent("push", "release.yml")
 	for name, job := range parsed.Jobs {
 		if condition(t, job.If, draft) {
@@ -54,9 +54,10 @@ func TestEveryJobSkipsADraftAndRunsOnceItIsReady(t *testing.T) {
 	}
 }
 
-// A newer push cancels a pull request's run in progress. forge's own release
-// calls validate.yml on a push, and its run is keyed to itself, so nothing
-// cancels it. A caller that a pull request starts is never canceled either.
+// A newer push cancels a pull request's run in progress. Marking a draft ready
+// tests the same commit, so it cancels nothing. forge's own release calls
+// validate.yml on a push, and its run is keyed to itself, so nothing cancels
+// it. A caller that a pull request starts is never canceled either.
 func TestAPullRequestRunIsCanceledByANewerPushAndACallerNever(t *testing.T) {
 	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
@@ -102,26 +103,30 @@ func TestAPullRequestRunIsCanceledByANewerPushAndACallerNever(t *testing.T) {
 		}
 	}
 
-	own := pullRequestEvent("validate.yml", false)
+	own := pullRequestEvent("validate.yml", false, "synchronize")
 	if group := interpolate(t, parsed.Concurrency.Group, own); group != "validate-7" {
 		t.Errorf("a pull request's own run is grouped as %q, want validate-7", group)
 	}
 	if !condition(t, parsed.Concurrency.Cancel, own) {
 		t.Error("a newer push to a pull request leaves its stale run going")
 	}
-	caller := pullRequestEvent("checks.yml", false)
+	if condition(t, parsed.Concurrency.Cancel, pullRequestEvent("validate.yml", false, "ready_for_review")) {
+		t.Error("marking a draft ready cancels the run of the draft's own push")
+	}
+	caller := pullRequestEvent("checks.yml", false, "synchronize")
 	if group := interpolate(t, parsed.Concurrency.Group, caller); group != "validate-4242" || condition(t, parsed.Concurrency.Cancel, caller) {
 		t.Errorf("a caller a pull request starts shares the pull request's group %q, or is canceled", group)
 	}
 }
 
-// pullRequestEvent is the github context of pull request 7's run of workflow.
-func pullRequestEvent(workflow string, draft bool) map[string]any {
+// pullRequestEvent is the github context of pull request 7's run of workflow,
+// on the event action names.
+func pullRequestEvent(workflow string, draft bool, action string) map[string]any {
 	return map[string]any{"github": map[string]any{
 		"event_name":   "pull_request",
 		"workflow_ref": "datapointchris/forge/.github/workflows/" + workflow + "@refs/pull/7/merge",
 		"run_id":       "4242",
-		"event":        map[string]any{"pull_request": map[string]any{"number": 7.0, "draft": draft}},
+		"event":        map[string]any{"action": action, "pull_request": map[string]any{"number": 7.0, "draft": draft}},
 	}}
 }
 
