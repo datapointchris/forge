@@ -12,9 +12,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// alreadyPassedStep is the already-passed job's title and the step that reads
-// GitHub's API, as the workflow generated for components writes them.
-func alreadyPassedStep(t *testing.T) (string, map[string]string, string) {
+// findStep is the already-passed job's title and the step that reads GitHub's
+// API, as the workflow generated for components writes them.
+type findStep struct {
+	title string
+	env   map[string]string
+	run   string
+	shell string
+}
+
+func alreadyPassedStep(t *testing.T) findStep {
 	t.Helper()
 	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
@@ -24,9 +31,10 @@ func alreadyPassedStep(t *testing.T) (string, map[string]string, string) {
 		Jobs map[string]struct {
 			Name  string `yaml:"name"`
 			Steps []struct {
-				ID  string            `yaml:"id"`
-				Env map[string]string `yaml:"env"`
-				Run string            `yaml:"run"`
+				ID    string            `yaml:"id"`
+				Env   map[string]string `yaml:"env"`
+				Run   string            `yaml:"run"`
+				Shell string            `yaml:"shell"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
@@ -36,23 +44,36 @@ func alreadyPassedStep(t *testing.T) (string, map[string]string, string) {
 	job := parsed.Jobs[AlreadyPassedJob]
 	for _, step := range job.Steps {
 		if step.ID == "find" {
-			return job.Name, step.Env, step.Run
+			return findStep{title: job.Name, env: step.Env, run: step.Run, shell: step.Shell}
 		}
 	}
 	t.Fatalf("no %s step writes the find output:\n%s", AlreadyPassedJob, workflow)
-	return "", nil, ""
+	return findStep{}
 }
 
-// The recorded merge of forge's pull request 36. Its tree is its second
-// parent's, the pull request's head, whose run of validate.yml passed.
+// shellCommands is how a Linux runner starts a step's script for each shell a
+// step names, as GitHub documents it. A step naming none runs on bash without
+// pipefail.
+var shellCommands = map[string][]string{
+	"":     {"bash", "-e"},
+	"bash": {"bash", "--noprofile", "--norc", "-eo", "pipefail"},
+}
+
+// The recorded merge of forge's pull request 36, and its second parent, the
+// pull request's head. The head's run of validate.yml checked out
+// recordedTested, the pull request merged into its base, and passed. All three
+// commits hold one tree.
 const (
-	recordedMerge = "ffcac5c7628815d999c1471844802c31456cebaa"
-	recordedHead  = "600f7a6f7e837a2fe130625ca2705d804c6b0f30"
-	recordedRun   = "51511821071"
+	recordedMerge  = "ffcac5c7628815d999c1471844802c31456cebaa"
+	recordedParent = "2badc33505b9c6eefa364950f679c017ef46aebf"
+	recordedHead   = "600f7a6f7e837a2fe130625ca2705d804c6b0f30"
+	recordedTested = "7500fbc499fc81dadb3144849fbaf539b2e15394"
+	recordedRun    = "51511821071"
 )
 
 // recordedAPI is GitHub's answer to every read the step makes for the recorded
-// merge, keyed as the stand-in curl reads it. The pull request's run lists
+// merge, keyed as the stand-in curl reads it. The run's title records the
+// commit it tested, as the workflow's run-name writes it. The run lists
 // already-passed as skipped, as a pull request's run of this workflow does.
 func recordedAPI(t *testing.T, title string) map[string]any {
 	t.Helper()
@@ -69,11 +90,15 @@ func recordedAPI(t *testing.T, title string) map[string]any {
 	}
 	jobs := read("jobs.json").(map[string]any)
 	jobs["jobs"] = append(jobs["jobs"].([]any), map[string]any{"name": title, "status": "completed", "conclusion": "skipped"})
+	runs := read("runs.json").(map[string]any)
+	run := runs["workflow_runs"].([]any)[0].(map[string]any)
+	run["display_title"] = run["display_title"].(string) + " (tests " + recordedTested + ")"
 	return map[string]any{
-		"git/commits/" + recordedMerge:        read("merge-commit.json"),
-		"commits/" + recordedMerge + "/pulls": read("pulls.json"),
-		"git/commits/" + recordedHead:         read("pull-request-head-commit.json"),
-		"actions/workflows/validate.yml/runs?head_sha=" + recordedHead + "&status=success&per_page=100": read("runs.json"),
+		"git/commits/" + recordedMerge:                      read("merge-commit.json"),
+		"commits/" + recordedMerge + "/pulls":               read("pulls.json"),
+		"git/commits/" + recordedTested:                     read("tested-merge-commit.json"),
+		"compare/" + recordedParent + "..." + recordedMerge: read("compare.json"),
+		"actions/workflows/validate.yml/runs?head_sha=" + recordedHead + "&status=success&per_page=100": runs,
 		"actions/runs/" + recordedRun + "/jobs?per_page=100":                                            jobs,
 	}
 }
@@ -85,12 +110,17 @@ type alreadyPassedRun struct {
 	failed bool
 }
 
-// runAlreadyPassed runs the step's script for a push of recordedMerge, as the
-// runner runs a step, with the stand-in curl answering from api.
-func runAlreadyPassed(t *testing.T, env map[string]string, script string, api map[string]any) alreadyPassedRun {
+// runAlreadyPassed runs the step's script for a push of recordedMerge, on the
+// shell the step names and as the runner starts it, with the stand-in curl
+// answering from api.
+func runAlreadyPassed(t *testing.T, step findStep, api map[string]any) alreadyPassedRun {
 	t.Helper()
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq is not installed, and the step reads GitHub's answers with it")
+	}
+	shell, ok := shellCommands[step.shell]
+	if !ok {
+		t.Fatalf("the step runs on shell %q, and the test knows no command GitHub starts it with", step.shell)
 	}
 	stand, err := filepath.Abs("testdata/already-passed")
 	if err != nil {
@@ -104,8 +134,12 @@ func runAlreadyPassed(t *testing.T, env map[string]string, script string, api ma
 	if err := os.WriteFile(filepath.Join(temp, "api.json"), answers, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	script := filepath.Join(temp, "step.sh")
+	if err := os.WriteFile(script, []byte(step.run), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	output := filepath.Join(temp, "output")
-	cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+	cmd := exec.CommandContext(t.Context(), shell[0], append(shell[1:], script)...)
 	cmd.Dir = temp
 	cmd.Env = append(os.Environ(),
 		"PATH="+stand+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -118,7 +152,7 @@ func runAlreadyPassed(t *testing.T, env map[string]string, script string, api ma
 		"GITHUB_OUTPUT="+output,
 		"GITHUB_STEP_SUMMARY="+filepath.Join(temp, "summary"),
 	)
-	for name, value := range env {
+	for name, value := range step.env {
 		if name == "GH_TOKEN" {
 			value = "a-token"
 		}
@@ -130,38 +164,57 @@ func runAlreadyPassed(t *testing.T, env map[string]string, script string, api ma
 	return alreadyPassedRun{passed: passed, output: string(out), failed: runErr != nil}
 }
 
-// The step answers true on evidence that a run passed this tree with every job
-// run: from a squash's pull request, or from a merge's second parent where the
-// caller grants no read of pull requests. A refused read answers false, so
-// every job runs. TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed runs
-// the merge, differing-tree and draft cases.
+// The step answers true only on evidence that a run tested a commit holding
+// this tree with every job run: from a squash's pull request, or from a
+// merge's second parent where the caller grants no read of pull requests. A
+// run that tested another tree, or recorded none, counts for nothing. A push
+// that changed a file a hosted cache is keyed on runs every job. A refused
+// read answers false and is named. TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed
+// runs the merge, differing-tree and draft cases.
 func TestTheStepAnswersPassedOnlyWhereARunPassedTheSameTree(t *testing.T) {
-	title, env, script := alreadyPassedStep(t)
-	recorded := recordedAPI(t, title)
+	step := alreadyPassedStep(t)
+	recorded := recordedAPI(t, step.title)
 	edited := func(edit func(map[string]any)) map[string]any {
 		api := maps.Clone(recorded)
 		edit(api)
 		return api
 	}
+	runsOf := func(title string) map[string]any {
+		return map[string]any{"workflow_runs": []any{map[string]any{"id": 51511821071, "display_title": title}}}
+	}
+	runsPath := "actions/workflows/validate.yml/runs?head_sha=" + recordedHead + "&status=success&per_page=100"
 	for name, c := range map[string]struct {
 		api  map[string]any
 		want string
+		says string
 	}{
-		"a squash, whose pull request the API names": {edited(func(api map[string]any) {
-			api["git/commits/"+recordedMerge] = map[string]any{"sha": recordedMerge, "tree": map[string]any{"sha": "3bec6fccdfd57d5ba06169b2265ccc077699a69a"}, "parents": []any{map[string]any{"sha": "2badc33505b9c6eefa364950f679c017ef46aebf"}}}
-		}), "true"},
-		"a caller that grants no pull-requests read": {edited(func(api map[string]any) {
+		"a squash, whose pull request the API names": {api: edited(func(api map[string]any) {
+			api["git/commits/"+recordedMerge] = map[string]any{"sha": recordedMerge, "tree": map[string]any{"sha": "3bec6fccdfd57d5ba06169b2265ccc077699a69a"}, "parents": []any{map[string]any{"sha": recordedParent}}}
+		}), want: "true"},
+		"a caller that grants no pull-requests read": {api: edited(func(api map[string]any) {
 			delete(api, "commits/"+recordedMerge+"/pulls")
-		}), "true"},
-		"every read refused": {map[string]any{}, "false"},
-		"a jobs read refused": {edited(func(api map[string]any) {
+		}), want: "true"},
+		"a run that tested a merge holding another tree, from a head holding this one": {api: edited(func(api map[string]any) {
+			api["git/commits/"+recordedTested] = map[string]any{"sha": recordedTested, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
+		}), want: "false", says: "holds another tree"},
+		"a run whose title records no commit it tested": {api: edited(func(api map[string]any) {
+			api[runsPath] = runsOf("feat: a pull request's title")
+		}), want: "false", says: "records no commit it tested"},
+		"a push that changed a file a hosted cache is keyed on": {api: edited(func(api map[string]any) {
+			api["compare/"+recordedParent+"..."+recordedMerge] = map[string]any{"files": []any{map[string]any{"filename": "ci/generate.go"}, map[string]any{"filename": "go.sum"}}}
+		}), want: "false", says: "changed go.sum"},
+		"every read refused": {api: map[string]any{}, want: "false"},
+		"a jobs read refused": {api: edited(func(api map[string]any) {
 			delete(api, "actions/runs/"+recordedRun+"/jobs?per_page=100")
-		}), "false"},
+		}), want: "false", says: "the jobs of run " + recordedRun + " went unread"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			run := runAlreadyPassed(t, env, script, c.api)
+			run := runAlreadyPassed(t, step, c.api)
 			if run.passed != c.want {
 				t.Errorf("passed = %q, want %q:\n%s", run.passed, c.want, run.output)
+			}
+			if !strings.Contains(run.output, c.says) {
+				t.Errorf("the step's log does not say %q:\n%s", c.says, run.output)
 			}
 			if run.failed {
 				t.Errorf("the step failed, where a refused read answers false:\n%s", run.output)

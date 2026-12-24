@@ -52,13 +52,13 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 		return slices.DeleteFunc(slices.Clone(every), func(name string) bool { return name == skipped })
 	}
 
-	title, env, script := alreadyPassedStep(t)
-	recorded := recordedAPI(t, title)
+	step := alreadyPassedStep(t)
+	recorded := recordedAPI(t, step.title)
 	answer := func(edit func(map[string]any)) func(t *testing.T) string {
 		return func(t *testing.T) string {
 			api := maps.Clone(recorded)
 			edit(api)
-			return runAlreadyPassed(t, env, script, api).passed
+			return runAlreadyPassed(t, step, api).passed
 		}
 	}
 	release := callerEvent("push", "release.yml")
@@ -70,13 +70,13 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 		"a draft's event":                                 {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, nil},
 		"a pull request marked ready":                     {pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, allBut(AlreadyPassedJob)},
 		"a push whose tree its pull request's run passed": {release["github"].(map[string]any), answer(func(map[string]any) {}), []string{AlreadyPassedJob}},
-		"a push whose tree differs from its pull request's": {release["github"].(map[string]any), answer(func(api map[string]any) {
-			api["git/commits/"+recordedHead] = map[string]any{"sha": recordedHead, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
+		"a push whose tree differs from the one its pull request's run tested": {release["github"].(map[string]any), answer(func(api map[string]any) {
+			api["git/commits/"+recordedTested] = map[string]any{"sha": recordedTested, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
 		}), every},
 		"a push whose pull request's only run was a draft's": {release["github"].(map[string]any), answer(func(api map[string]any) {
 			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = map[string]any{"jobs": []any{
 				map[string]any{"name": "Go tests and vulnerabilities", "conclusion": "skipped"},
-				map[string]any{"name": title, "conclusion": "skipped"},
+				map[string]any{"name": step.title, "conclusion": "skipped"},
 			}}
 		}), every},
 	} {

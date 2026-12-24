@@ -1,0 +1,24 @@
+{
+  "files": [
+    {
+      "filename": "CLAUDE.md",
+      "status": "modified"
+    },
+    {
+      "filename": "ci/draft_guard.go",
+      "status": "added"
+    },
+    {
+      "filename": "ci/generate.go",
+      "status": "modified"
+    },
+    {
+      "filename": "ci/generate_test.go",
+      "status": "modified"
+    },
+    {
+      "filename": "ci/workflow_expressions_test.go",
+      "status": "added"
+    }
+  ]
+}

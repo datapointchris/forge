@@ -579,6 +579,11 @@ func Generate(
 		manifest.Stamp(),
 		"name: CI",
 		"",
+		"# A pull request's run tests the pull request merged into its base. Its",
+		"# title records that merge, whose tree the "+AlreadyPassedJob+" job compares",
+		"# with a pushed tree. Every other run takes GitHub's default title.",
+		"run-name: "+testedCommitTitle,
+		"",
 		"on:",
 	)
 
@@ -615,10 +620,9 @@ func Generate(
 		"# that calls this one grants it to the calling job, as GrantValidateCallers",
 		"# writes.",
 		"permissions:",
-		"  actions: write",
-		"  contents: read",
-		"",
 	)
+	lines = append(lines, permissionLines(validateScopes, "  ", false)...)
+	lines = append(lines, "")
 	highest := highestFloor(pythonFloors)
 	if highest != "" {
 		lines = append(lines,
@@ -904,8 +908,16 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		return nil, fmt.Errorf("no %s block, which every other job needs", AlreadyPassedJob)
 	}
 	title := blockTitle(block)
-	steps := strings.NewReplacer("{{title}}", title, "{{workflowfile}}", filepath.Base(WorkflowPath)).Replace(stripDescription(block))
-	return []string{
+	keys := ""
+	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
+		keys = hostedCacheKeyFiles
+	}
+	steps := strings.NewReplacer(
+		"{{title}}", title,
+		"{{workflowfile}}", filepath.Base(WorkflowPath),
+		"{{cachekeyfiles}}", keys,
+	).Replace(stripDescription(block))
+	lines := []string{
 		"",
 		fmt.Sprintf("  %s:", AlreadyPassedJob),
 		fmt.Sprintf("    name: %q", title),
@@ -913,15 +925,33 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
 		"    timeout-minutes: 5",
 		"    permissions:",
-		"      actions: read",
-		"      contents: read",
+	}
+	lines = append(lines, permissionLines(validateScopes, "      ", true)...)
+	return append(lines,
 		"    outputs:",
 		"      passed: ${{ steps.find.outputs.passed }}",
 		"    steps:",
 		"",
 		indentComment(manifest.ApplyAll(steps)),
-	}, nil
+	), nil
 }
+
+// testedCommitTitle is the workflow's run-name. On a pull request's run it is
+// the pull request's title and the merge commit the run checks out, which the
+// runs API returns as display_title. The already-passed block's find step
+// reads the commit back from the title's end. Anywhere else it is empty, and
+// GitHub titles the run as it would with no run-name.
+const testedCommitTitle = "${{ github.event_name == 'pull_request' && format('{0} (tests {1})', github.event.pull_request.title, github.sha) || '' }}"
+
+// hostedCacheKeyFiles matches a changed file's path where a cache that a
+// hosted runner saves is keyed on that file. Those caches are pre-commit's,
+// keyed on its config, setup-go's on go.sum, setup-node's on
+// package-lock.json, and setup-uv's on its default cache-dependency-glob. A
+// pull request's run saves its caches under its own ref, which no other pull
+// request restores from. So a push that changes one of these files runs every
+// job, and its run saves the new key on the default branch. A self-hosted
+// runner keeps these caches on its own disk, so there every push may skip.
+const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
 
 // cancelRunOnFailure is every job's last step. GitHub cancels the other jobs of
 // a run only inside one matrix, so without it a failed job leaves its siblings
