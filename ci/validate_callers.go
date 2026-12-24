@@ -7,11 +7,37 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// tokenScope is one GITHUB_TOKEN permission and the access granted to it.
+type tokenScope struct {
+	name, access string
+}
+
+// validateScopes is each GITHUB_TOKEN scope the generated workflow uses, at
+// the most access any of its jobs needs. The workflow's permissions name each,
+// and GrantValidateCallers grants each to every caller. AlreadyPassedJob reads
+// with each, and writes with none.
+var validateScopes = []tokenScope{{"actions", "write"}, {"contents", "read"}}
+
+// permissionLines are scopes as the lines of a permissions block, each
+// indented by indent. readOnly grants every scope read alone.
+func permissionLines(scopes []tokenScope, indent string, readOnly bool) []string {
+	lines := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		access := scope.access
+		if readOnly {
+			access = "read"
+		}
+		lines = append(lines, indent+scope.name+": "+access)
+	}
+	return lines
+}
+
 // GrantValidateCallers gives each job of workflow that calls the generated
 // workflow the permissions that workflow asks for. A called workflow gets no
 // more than its calling job grants, and GitHub refuses the run at startup when
-// it asks for more. A job with permissions of its own keeps them, with
-// actions: write added. Every other line stays as the repo wrote it.
+// it asks for more. A job with permissions of its own keeps them, with each
+// scope of validateScopes it lacks added. Every other line stays as the repo
+// wrote it.
 func GrantValidateCallers(workflow string) string {
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(workflow), &doc) != nil || len(doc.Content) == 0 {
@@ -36,15 +62,15 @@ func GrantValidateCallers(workflow string) string {
 		permissionsKey, permissions := mappingEntry(job, "permissions")
 		switch {
 		case permissions == nil:
-			insertions = append(insertions, insertion{usesKey.Line, []string{
-				indent + "permissions:",
-				indent + "  actions: write",
-				indent + "  contents: read",
-			}})
+			insertions = append(insertions, insertion{usesKey.Line, append([]string{indent + "permissions:"}, permissionLines(validateScopes, indent+"  ", false)...)})
 		case permissions.Kind == yaml.MappingNode && len(permissions.Content) > 0:
-			if _, actions := mappingEntry(permissions, "actions"); actions == nil {
+			missing := slices.DeleteFunc(slices.Clone(validateScopes), func(scope tokenScope) bool {
+				_, granted := mappingEntry(permissions, scope.name)
+				return granted != nil
+			})
+			if len(missing) > 0 {
 				child := strings.Repeat(" ", permissions.Content[0].Column-1)
-				insertions = append(insertions, insertion{permissionsKey.Line, []string{child + "actions: write"}})
+				insertions = append(insertions, insertion{permissionsKey.Line, permissionLines(missing, child, false)})
 			}
 		}
 	}

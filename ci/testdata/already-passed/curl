@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Stands in for curl in the already-passed job's tests. It answers a request to
+# GitHub's API from FAKE_GITHUB_API, a JSON object keyed by each path below the
+# repo, its query included, and logs each path to FAKE_GITHUB_API_CALLS. Any
+# other path fails as curl -f fails on a 404. The JSON files beside it are
+# recorded answers, cut to the fields the job reads.
+set -euo pipefail
+
+url=${*: -1}
+path=${url#"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/"}
+printf '%s\n' "$path" >>"$FAKE_GITHUB_API_CALLS"
+case " $* " in
+  *" Authorization: Bearer $GH_TOKEN "*) ;;
+  *)
+    echo "curl: (22) The requested URL returned error: 401" >&2
+    exit 22
+    ;;
+esac
+if ! jq -e --arg path "$path" 'has($path)' "$FAKE_GITHUB_API" >/dev/null; then
+  echo "curl: (22) The requested URL returned error: 404" >&2
+  exit 22
+fi
+jq --arg path "$path" '.[$path]' "$FAKE_GITHUB_API"

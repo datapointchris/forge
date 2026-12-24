@@ -579,6 +579,11 @@ func Generate(
 		manifest.Stamp(),
 		"name: CI",
 		"",
+		"# A pull request's run tests the pull request merged into its base. Its",
+		"# title records that merge, whose tree the "+AlreadyPassedJob+" job compares",
+		"# with a pushed tree. Every other run takes GitHub's default title.",
+		"run-name: "+testedCommitTitle,
+		"",
 		"on:",
 	)
 
@@ -615,10 +620,9 @@ func Generate(
 		"# that calls this one grants it to the calling job, as GrantValidateCallers",
 		"# writes.",
 		"permissions:",
-		"  actions: write",
-		"  contents: read",
-		"",
 	)
+	lines = append(lines, permissionLines(validateScopes, "  ", false)...)
+	lines = append(lines, "")
 	highest := highestFloor(pythonFloors)
 	if highest != "" {
 		lines = append(lines,
@@ -630,6 +634,12 @@ func Generate(
 		)
 	}
 	lines = append(lines, "jobs:")
+
+	passed, err := alreadyPassedLines(blocksFS, manifest, runners)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, passed...)
 
 	jobs := 0
 	var hookSetups, jobCategories []string
@@ -738,7 +748,7 @@ func Generate(
 
 	// A custom section is the repo's own apart from its pins, which a version
 	// bump would otherwise leave behind in every one naming a declared action,
-	// and its jobs' draft guard, without which a draft runs them.
+	// and its jobs' guard, without which a draft or a passed tree runs them.
 	if section, ok := customSections["after:all"]; ok {
 		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(section)))
 	}
@@ -884,7 +894,7 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
-	lines = append(lines, "    if: "+DraftGuard)
+	lines = append(lines, "    if: "+jobGuard(nil, ""), "    needs: "+AlreadyPassedJob)
 	lines = append(lines, fmt.Sprintf("    runs-on: %s", runners.runsOn(runner)))
 	if j.dir != "" && j.dir != "." {
 		lines = append(lines, "    defaults:", "      run:", fmt.Sprintf("        working-directory: %s", j.dir))
@@ -912,6 +922,64 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	}
 	return append(lines, "", cancelRunOnFailure)
 }
+
+// alreadyPassedLines is AlreadyPassedJob's lines. It starts no container, so it
+// takes the hooks job's runner. It reads GitHub's API alone, so it checks
+// nothing out, and its token writes nothing. It carries no step that cancels
+// the run, because in a release the run is the release.
+func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners Runners) ([]string, error) {
+	block, err := loadBlock(blocksFS, AlreadyPassedJob)
+	if err != nil {
+		return nil, err
+	}
+	if block == "" {
+		return nil, fmt.Errorf("no %s block, which every other job needs", AlreadyPassedJob)
+	}
+	title := blockTitle(block)
+	keys := ""
+	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
+		keys = hostedCacheKeyFiles
+	}
+	steps := strings.NewReplacer(
+		"{{title}}", title,
+		"{{workflowfile}}", filepath.Base(WorkflowPath),
+		"{{cachekeyfiles}}", keys,
+	).Replace(stripDescription(block))
+	lines := []string{
+		"",
+		fmt.Sprintf("  %s:", AlreadyPassedJob),
+		fmt.Sprintf("    name: %q", title),
+		"    if: " + alreadyPassedRuns,
+		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    timeout-minutes: 5",
+		"    permissions:",
+	}
+	lines = append(lines, permissionLines(validateScopes, "      ", true)...)
+	return append(lines,
+		"    outputs:",
+		"      passed: ${{ steps.find.outputs.passed }}",
+		"    steps:",
+		"",
+		indentComment(manifest.ApplyAll(steps)),
+	), nil
+}
+
+// testedCommitTitle is the workflow's run-name. On a pull request's run it is
+// the pull request's title and the merge commit the run checks out, which the
+// runs API returns as display_title. The already-passed block's find step
+// reads the commit back from the title's end. Anywhere else it is empty, and
+// GitHub titles the run as it would with no run-name.
+const testedCommitTitle = "${{ github.event_name == 'pull_request' && format('{0} (tests {1})', github.event.pull_request.title, github.sha) || '' }}"
+
+// hostedCacheKeyFiles matches a changed file's path where a cache that a
+// hosted runner saves is keyed on that file. Those caches are pre-commit's,
+// keyed on its config, setup-go's on go.sum, setup-node's on
+// package-lock.json, and setup-uv's on its default cache-dependency-glob. A
+// pull request's run saves its caches under its own ref, which no other pull
+// request restores from. So a push that changes one of these files runs every
+// job, and its run saves the new key on the default branch. A self-hosted
+// runner keeps these caches on its own disk, so there every push may skip.
+const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
 
 // cancelRunOnFailure is every job's last step. GitHub cancels the other jobs of
 // a run only inside one matrix, so without it a failed job leaves its siblings

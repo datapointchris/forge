@@ -405,13 +405,49 @@ failure mode is a duplicate run rather than an unvalidated main.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
-fixes they push then land before the run that tests them. Every generated job carries
-`ci.DraftGuard` as its `if:`, and `guardCustomJobs` gives each job in an `after:all` section the
-same guard. A job with its own one-line `if:` gets both conditions joined. A custom job keeps the
-guard that forge wrote into it. So when `DraftGuard` changes, its old text joins
-`earlierDraftGuards`, and the next regeneration replaces it rather than stacking both. `pull_request`
-lists `ready_for_review` among its types, because the default types never fire when a draft is
-marked ready.
+fixes they push then land before the run that tests them. Every generated job's `if:` holds
+`ci.DraftGuard`, inside the guard the next paragraph describes. `pull_request` lists
+`ready_for_review` among its types, because the default types never fire when a draft is marked
+ready.
+
+**A push whose commit tree a run of this workflow already passed skips every job but
+`already-passed`.** A release calls validate on each push to main, and a merged pull request's tree
+is usually the one its own run passed. So the first job, `already-passed`, runs only on a push. It
+reads GitHub's API for the commit's second parent and for the head of each pull request naming
+the commit, which covers a squash. A pull request's run checks out the pull request merged into its
+base, not its head. So the workflow's `run-name` writes that merge's sha at the end of the run's
+title, and the runs API returns it as `display_title`. A run on a candidate counts where the merge
+it records holds the pushed tree, and every job but `already-passed` concluded `success`. A run
+recording no merge counts for nothing, and so does a draft's run, which skips every job and still
+concludes success. On a repo with hosted runners, every job runs anyway where the push changed a
+file that a cache key hashes: `go.sum`, a lock, a manifest, or the pre-commit config. A pull request's
+run saves its caches under its own ref, which no other pull request restores from. So that push's
+run saves the new key on main, which every later pull request restores. `hostedCacheKeyFiles`
+names those files.
+
+Both steps run on `shell: bash`, carry `continue-on-error`, and end before the job's own deadline.
+Each read's status is tested apart from jq's, a failed read is named in the log, and `passed`
+stays false, so an unknown costs a repeat run. `already-passed` itself still passes, and a caller
+with `needs: validate` reads one passed job beside skipped ones as success. chris-birch's deploy
+run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `validateScopes` lists the
+token scopes the workflow uses, and its `permissions:`, the read-only block on `already-passed`,
+and `GrantValidateCallers` all render from it. It holds no `pull-requests: read`. A called job
+cannot ask for more than its caller grants, so where the pull request read is refused, the second
+parent is the only candidate.
+
+Every other job needs `already-passed`, and `jobGuard` writes its `if:`. GitHub prepends
+`success()` to a condition naming no status function. That would skip every job of a pull request,
+where `already-passed` skips. So the guard opens on not-canceled and checks each other need's
+success itself. A custom job whose own condition names a status function keeps that function
+instead. `always()` would start a job in a canceled run, so it is not used. `guardCustomJobs`
+gives each job in an `after:all` section the same guard, with the job's one-line `if:` as its last
+term, and adds `already-passed` to its `needs:`. It writes `guardMarker` on the line above, as the
+record of that write. A regeneration reads the job's own condition back from the last term under
+the marker, so a changed guard replaces the old one whatever the old one said. The one guard
+forge wrote with no marker sits in `unmarkedGuards`, frozen as it was written.
+`ci/already_passed_test.go` runs the step's script on the shell it names, against a stand-in
+`curl` answering from recorded payloads. `ci/workflow_expressions_test.go` simulates which jobs
+start on each event.
 
 **A newer push to a pull request cancels that pull request's run in progress.** The workflow's
 `concurrency` group is keyed to the pull request's number only on its own pull request run. Only
