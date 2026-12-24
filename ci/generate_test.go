@@ -421,7 +421,7 @@ func TestEachPythonComponentIsTestedAtItsDependencyFloors(t *testing.T) {
 			!strings.Contains(header, "        working-directory: "+dir+"\n") {
 			t.Errorf("no floors job for %s:\n%s", dir, header)
 		}
-		if steps := jobSteps(workflow, "python-"+dir+"-floors"); !strings.Contains(steps, "run: uv sync --resolution lowest-direct --all-extras --no-default-groups --inexact\n") {
+		if steps := jobSteps(workflow, "python-"+dir+"-floors"); !strings.Contains(steps, "run: uv sync --resolution lowest-direct --all-extras --no-default-groups\n") {
 			t.Errorf("the %s floors job does not install the floors:\n%s", dir, steps)
 		}
 	}

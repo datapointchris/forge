@@ -202,10 +202,12 @@ die holds the workflow back. A missing `.nvmrc` holds it back the same way. A jo
 
 Each Python component gets a second job, `<python job>-floors`. A lower bound in `pyproject.toml`
 claims the code works at that release, and the locked job never installs it. So this job moves the
-distribution's own dependencies to their floors with `uv sync --resolution lowest-direct`, keeping
-pytest and every dependency group at their locked releases. Then it imports every module and runs
+distribution's own dependencies to their floors with `uv sync --resolution lowest-direct`. Then it
+puts pytest and every dependency group back at their locked releases, imports every module and runs
 the tests. A module that fails to import under the lock as well, such as one that needs a package
-its host provides, does not fail the job.
+its host provides, does not fail the job. The job runs on its python job's Python. In a uv
+workspace that is the newest floor among the members, so a member that floors lower needs a job of
+its own at that floor.
 
 What forge refuses to overwrite:
 

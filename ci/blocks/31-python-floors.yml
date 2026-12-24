@@ -8,15 +8,15 @@
         with:
           version: "{{pin}}"
 
-      # The lock first, as the python job installs it, so pytest and every
-      # dependency group stay at the releases uv.lock holds.
+      # The lock first, as the python job installs it. The first import pass
+      # runs against it, and the groups come back later at its releases.
       - run: uv sync --all-extras --dev
 
-      # Every module of the distribution's packages is imported, so an import
-      # no test reaches still meets its floor, such as one from a dependency's
-      # private module. A package lives in src/ where there is one, and
-      # otherwise at the top, apart from the directories setuptools leaves out
-      # of a flat layout, such as tests/ and docs/. A __main__ module runs its
+      # Every module of the distribution is imported, so an import no test
+      # reaches still meets its floor, such as one from a dependency's private
+      # module. The code lives in src/ where there is one, and otherwise at the
+      # top, apart from what setuptools leaves out of a flat layout, such as
+      # tests/, docs/, setup.py and conftest.py. A __main__ module runs its
       # program on import, so it is left out.
       #
       # A module can need a package the distribution leaves to its host, such
@@ -30,12 +30,17 @@
           import pathlib
           import sys
 
-          flat_layout_excluded = {
+          flat_layout_excluded_packages = {
               "benchmark", "benchmarks", "bin", "build", "changelog", "ci", "debian", "dist",
               "doc", "docs", "documentation", "env", "example", "examples", "exercise",
               "exercises", "fabfile", "htmlcov", "manpages", "news", "newsfragments", "python",
               "requirements", "scripts", "site_scons", "tasks", "test", "tests", "tools",
               "unit_test", "unit_tests", "util", "utils", "venv",
+          }
+          flat_layout_excluded_modules = {
+              "benchmark", "benchmarks", "build", "conanfile", "conftest", "dodo", "example",
+              "examples", "exercise", "exercises", "fabfile", "htmlcov", "manage", "noxfile",
+              "pavement", "setup", "tasks", "test", "tests", "toxfile",
           }
           mode, failing_under_the_lock = sys.argv[1], pathlib.Path(sys.argv[2])
           src = pathlib.Path("src")
@@ -47,15 +52,17 @@
 
           names = []
           for entry in sorted(root.iterdir()):
-              if entry.name.startswith((".", "_")) or not entry.name.isidentifier():
+              name = entry.stem if entry.is_file() else entry.name
+              if name.startswith((".", "_")) or not name.isidentifier():
                   continue
-              if entry.is_dir() and (entry / "__init__.py").is_file() and (root == src or entry.name not in flat_layout_excluded):
-                  for path in sorted(entry.rglob("*.py")):
-                      parts = path.relative_to(root).with_suffix("").parts
-                      if parts[-1] != "__main__" and in_regular_packages(parts):
-                          names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
-              elif root == src and entry.suffix == ".py":
-                  names.append(entry.stem)
+              if entry.is_dir():
+                  if (entry / "__init__.py").is_file() and (root == src or name not in flat_layout_excluded_packages):
+                      for path in sorted(entry.rglob("*.py")):
+                          parts = path.relative_to(root).with_suffix("").parts
+                          if parts[-1] != "__main__" and in_regular_packages(parts):
+                              names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+              elif entry.suffix == ".py" and (root == src or name not in flat_layout_excluded_modules):
+                  names.append(name)
 
           failures = {}
           for name in names:
@@ -82,13 +89,43 @@
           PYTHON
           uv run --no-sync python "$RUNNER_TEMP/import_every_module.py" record "$RUNNER_TEMP/failing-under-the-lock.txt"
 
+      # The floors install below rewrites uv.lock, so the lock's releases are
+      # written down first: once with the groups the sync above installed, and
+      # once without them. uv picks the groups in both, as it did for that sync.
+      - name: Export the locked releases
+        run: |
+          uv export --quiet --frozen --no-hashes --no-annotate --no-header --no-emit-workspace --all-extras --dev -o "$RUNNER_TEMP/locked.txt"
+          uv export --quiet --frozen --no-hashes --no-annotate --no-header --no-emit-workspace --all-extras --no-default-groups -o "$RUNNER_TEMP/locked-without-groups.txt"
+
       # lowest-direct resolves past the lock. Each direct dependency of the
       # distribution and its extras takes the lowest release its bound admits,
-      # and each transitive one its newest. --no-default-groups leaves the
-      # groups out of that install, and --inexact keeps what the sync above
-      # installed, so only the distribution's own dependencies move.
+      # and each transitive one its newest. The install is exact, so it also
+      # removes what that resolution leaves out, such as a compiled partner of
+      # a package that moved, and every dependency group.
       - name: Move the dependencies to their floors
-        run: uv sync --resolution lowest-direct --all-extras --no-default-groups --inexact
+        run: uv sync --resolution lowest-direct --all-extras --no-default-groups
+
+      # pytest and the rest of the groups go back at the releases uv.lock
+      # holds, because the floors a group declares are no claim a user meets.
+      # A package goes back only where the groups alone brought it in and the
+      # floors install did not, so nothing the floors install chose is moved.
+      - name: Put the dependency groups back at their locked releases
+        run: |
+          uv run --no-sync python - "$RUNNER_TEMP/locked.txt" "$RUNNER_TEMP/locked-without-groups.txt" >"$RUNNER_TEMP/groups.txt" <<'PYTHON'
+          import importlib.metadata
+          import pathlib
+          import re
+          import sys
+
+          def key(requirement):
+              name = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+              return re.sub(r"[-_.]+", "-", name.group()).lower() if name else None
+
+          locked, without_groups = (pathlib.Path(path).read_text().splitlines() for path in sys.argv[1:])
+          kept = {key(line) for line in without_groups} | {key(dist.metadata["Name"]) for dist in importlib.metadata.distributions()}
+          sys.stdout.write("".join(f"{line}\n" for line in locked if key(line) and key(line) not in kept))
+          PYTHON
+          if [ -s "$RUNNER_TEMP/groups.txt" ]; then uv pip install --no-deps -r "$RUNNER_TEMP/groups.txt"; fi
 
       # A plain `uv run` would see the lock's resolution differ from its own,
       # resolve again at the newest releases and install those, so each step
