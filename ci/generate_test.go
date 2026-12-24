@@ -536,27 +536,46 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 
 // after:all is the section a job key does not terminate. It is appended below
 // the last job rather than among a job's steps, so a whole hand-written job is
-// its content — a repo whose deploy suite lives in one carries it that way.
-func TestAnAfterAllSectionKeepsItsWholeJob(t *testing.T) {
+// its content — a repo whose deploy suite lives in one carries it that way. Its
+// jobs gain the draft guard once, and a regeneration leaves them as they are.
+func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheDraftGuardOnce(t *testing.T) {
 	custom := map[string]string{
 		"after:all": "# > custom:after:all - the deploy suite\n" +
 			"  pyinfra:\n" +
 			"    runs-on: " + string(hostedRunner(t)) + "\n" +
 			"    steps:\n" +
-			"      - run: pytest",
+			"      - run: pytest\n" +
+			"  site:\n" +
+			"    if: github.event_name == 'pull_request'  # previews only\n" +
+			"    runs-on: " + string(hostedRunner(t)) + "\n" +
+			"    steps:\n" +
+			"      - run: npm run build",
 	}
+	guarded := "# > custom:after:all - the deploy suite\n" +
+		"  pyinfra:\n" +
+		"    if: " + DraftGuard + "\n" +
+		"    runs-on: " + string(hostedRunner(t)) + "\n" +
+		"    steps:\n" +
+		"      - run: pytest\n" +
+		"  site:\n" +
+		"    if: ${{ (" + DraftGuard + ") && (github.event_name == 'pull_request') }} # previews only\n" +
+		"    runs-on: " + string(hostedRunner(t)) + "\n" +
+		"    steps:\n" +
+		"      - run: npm run build"
 
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", custom, Ungated, nil, Everywhere(hostedRunner(t)))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
+	generate := func(sections map[string]string) string {
+		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", sections, Ungated, nil, Everywhere(hostedRunner(t)))
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		return workflow
 	}
-
-	extracted := precommit.ExtractCustomSections(workflow)
-	if !strings.Contains(extracted["after:all"], "pytest") {
-		t.Errorf("after:all lost its job body:\n%q", extracted["after:all"])
+	first := generate(custom)
+	if got := precommit.ExtractCustomSections(first)["after:all"]; got != guarded {
+		t.Errorf("after:all =\n%s\nwant\n%s", got, guarded)
 	}
-	if extracted["after:all"] != custom["after:all"] {
-		t.Errorf("after:all = %q, want it back unchanged", extracted["after:all"])
+	if second := generate(precommit.ExtractCustomSections(first)); second != first {
+		t.Error("regenerating from the guarded section must be a no-op")
 	}
 }
 

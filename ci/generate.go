@@ -599,7 +599,15 @@ func Generate(
 		)
 	}
 
-	lines = append(lines, "  pull_request:", "  workflow_call:")
+	// ready_for_review is the event that starts a draft's one tested run, since
+	// DraftGuard skips every job of a draft's own events.
+	lines = append(lines,
+		"  pull_request:",
+		"    types: [opened, synchronize, reopened, ready_for_review]",
+		"  workflow_call:",
+		"",
+	)
+	lines = append(lines, concurrencyLines...)
 	lines = append(
 		lines,
 		"",
@@ -707,9 +715,10 @@ func Generate(
 	}
 
 	// A custom section is the repo's own apart from its pins, which a version
-	// bump would otherwise leave behind in every one naming a declared action.
+	// bump would otherwise leave behind in every one naming a declared action,
+	// and its jobs' draft guard, without which a draft runs them.
 	if section, ok := customSections["after:all"]; ok {
-		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
+		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(section)))
 	}
 
 	lines = append(lines, "")
@@ -850,6 +859,7 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
+	lines = append(lines, "    if: "+DraftGuard)
 	lines = append(lines, fmt.Sprintf("    runs-on: %s", runners.runsOn(runner)))
 	if j.dir != "" && j.dir != "." {
 		lines = append(lines, "    defaults:", "      run:", fmt.Sprintf("        working-directory: %s", j.dir))
