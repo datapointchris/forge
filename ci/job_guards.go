@@ -8,10 +8,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// DraftGuard holds where a run is not a draft pull request's, so a draft's run
-// starts no job. A draft's review round runs before its CI, and marking it
-// ready starts the one run that tests it. Every other event, a call from a
-// release included, runs every job.
+// DraftGuard holds where a run is not a draft pull request's. A draft's review
+// round runs before its CI, and marking it ready starts the one run that tests
+// it. jobGuard joins it to every job's other terms.
 const DraftGuard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 
 // AlreadyPassedJob names the job that answers whether a run of this workflow
@@ -37,7 +36,9 @@ const canceledCheck = "cancelled()" //nolint:misspell // GitHub's spelling of it
 var statusFunctionRE = regexp.MustCompile(`\b(?:success|failure|always|` + strings.TrimSuffix(canceledCheck, "()") + `)\s*\(`)
 
 // jobGuard is the `if:` of a job that needs AlreadyPassedJob beside needs, its
-// other needs, and joins own, the job's own condition.
+// other needs, and joins own, the job's own condition. own is the last term,
+// parenthesized whole, and no other term ends the guard parenthesized, so
+// ownTerm reads own back from any guard written with guardMarker above it.
 //
 // GitHub's implicit success() would skip the job wherever AlreadyPassedJob
 // skipped, as on every pull request. So where own names no status function,
@@ -78,24 +79,25 @@ var concurrencyLines = []string{
 	"  cancel-in-progress: ${{ " + ownPullRequestRun + " && github.event.action == 'synchronize' }}",
 }
 
-// earlierGuards holds each guard that forge wrote into a custom job before
-// jobGuard, as `G` alone or as `(G) && (own)`. A custom job keeps the guard
-// forge wrote into it, so a changed guard would otherwise stack on the old one.
-// Add the old text here whenever a guard of that shape is replaced.
-var earlierGuards = []string{DraftGuard}
+// guardMarker is the whole line forge writes above each custom job's `if:`
+// that holds jobGuard. It records that write. Under it, ownTerm reads the
+// job's own condition back, and every other term is forge's, whatever forge's
+// terms said when it wrote them. So a changed guard replaces the one written
+// before rather than stacking on it.
+const guardMarker = "# forge guard: the job's own condition is the last term"
 
-// writtenGuardRE matches a condition that jobGuard wrote, capturing the job's
-// own condition.
-var writtenGuardRE = regexp.MustCompile(`^(?:` + regexp.QuoteMeta("!"+canceledCheck) + ` && )?\(` + regexp.QuoteMeta(DraftGuard) + `\) && ` +
-	regexp.QuoteMeta(notAlreadyPassed) + `(?: && needs\.[A-Za-z0-9_-]+\.result == 'success')*(?: && \((.*)\))?$`)
+// unmarkedGuards holds each guard that forge wrote into a custom job with no
+// guardMarker above it, as `G` alone or as `(G) && (own)`. Each is the text
+// forge wrote, so it holds when DraftGuard changes.
+var unmarkedGuards = []string{"github.event_name != 'pull_request' || !github.event.pull_request.draft"}
 
 // guardCustomJobs gives each job in an after:all section the guard every
 // generated job carries, and AlreadyPassedJob among its needs. A one-line
-// `if:` becomes the guard joined to the job's own condition. A guard forge
-// wrote before is replaced, and a job already holding the current one is left
-// alone, so a regeneration settles. A multi-line `if:`, a `needs:` in a shape
-// other than a name or a list of names, or a section that does not parse as
-// jobs, is returned as written.
+// `if:` becomes guardMarker and the guard joined to the job's own condition.
+// A guard forge wrote before is replaced, and a job already holding the
+// current one is left alone, so a regeneration settles. A multi-line `if:`, a
+// `needs:` in a shape other than a name or a list of names, or a section that
+// does not parse as jobs, is returned as written.
 func guardCustomJobs(section string) string {
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(section), &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
@@ -119,8 +121,9 @@ func guardCustomJobs(section string) string {
 			continue
 		}
 		var own, comment, needsLine string
+		marked := condition != nil && ifKey.Line >= 2 && strings.TrimSpace(lines[ifKey.Line-2]) == guardMarker
 		if condition != nil {
-			own = ownCondition(condition.Value)
+			own = ownCondition(condition.Value, marked)
 			if condition.LineComment != "" {
 				comment = " " + condition.LineComment
 			}
@@ -129,9 +132,12 @@ func guardCustomJobs(section string) string {
 			needsLine = "\n" + indent + "needs: " + AlreadyPassedJob
 		}
 		text := indent + "if: " + jobGuard(needs, own) + comment
+		marker := indent + guardMarker + "\n"
 		switch {
 		case condition == nil:
-			edits = append(edits, lineEdit{line: key.Line, text: text + needsLine})
+			edits = append(edits, lineEdit{line: key.Line, text: marker + text + needsLine})
+		case !marked:
+			edits = append(edits, lineEdit{line: ifKey.Line, replace: true, text: marker + text + needsLine})
 		case text != lines[ifKey.Line-1] || needsLine != "":
 			edits = append(edits, lineEdit{line: ifKey.Line, replace: true, text: text + needsLine})
 		}
@@ -219,13 +225,13 @@ func lineComment(line string) string {
 }
 
 // ownCondition is a custom job's `if:` without the guard that forge wrote into
-// it, in the current spelling or an earlier one.
-func ownCondition(value string) string {
+// it. marked says guardMarker sits above the `if:`.
+func ownCondition(value string, marked bool) string {
 	bare := bareExpression(value)
-	if match := writtenGuardRE.FindStringSubmatch(bare); match != nil {
-		return match[1]
+	if marked {
+		return ownTerm(bare)
 	}
-	for _, guard := range earlierGuards {
+	for _, guard := range unmarkedGuards {
 		if bare == guard {
 			return ""
 		}
@@ -234,6 +240,61 @@ func ownCondition(value string) string {
 		}
 	}
 	return bare
+}
+
+// ownTerm is the inside of an expression's last top-level `&&` term where
+// that term is parenthesized whole, or "". It reads past parentheses and
+// quoted strings, so an own condition holding `&&` stays whole.
+func ownTerm(expression string) string {
+	last := 0
+	outsideQuotes(expression, func(i, depth int) bool {
+		if depth == 0 && strings.HasPrefix(expression[i:], " && ") {
+			last = i + len(" && ")
+		}
+		return true
+	})
+	term := expression[last:]
+	if !strings.HasPrefix(term, "(") {
+		return ""
+	}
+	closes := -1
+	outsideQuotes(term, func(i, depth int) bool {
+		if depth == 0 && term[i] == ')' {
+			closes = i
+			return false
+		}
+		return true
+	})
+	if closes != len(term)-1 {
+		return ""
+	}
+	return term[1:closes]
+}
+
+// outsideQuotes calls visit at each byte of expression outside a quoted
+// string, with the depth of parentheses around it, until visit returns false.
+// A parenthesis counts at the depth outside it.
+func outsideQuotes(expression string, visit func(i, depth int) bool) {
+	depth, quoted := 0, false
+	for i := 0; i < len(expression); i++ {
+		c := expression[i]
+		if c == '\'' {
+			quoted = !quoted
+			continue
+		}
+		if quoted {
+			continue
+		}
+		if c == ')' {
+			depth--
+		}
+		if !visit(i, depth) {
+			return
+		}
+		if c == '(' {
+			depth++
+		}
+	}
 }
 
 // bareExpression is an `if:` value without the ${{ }} around it.

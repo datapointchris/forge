@@ -538,13 +538,15 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 // the last job rather than among a job's steps, so a whole hand-written job is
 // its content — a repo whose deploy suite lives in one carries it that way. Its
 // jobs gain the guard and the need on already-passed once, joined to their own
-// condition and needs, and a regeneration leaves them as they are. The guard
-// that forge wrote in an earlier spelling is replaced, not joined.
+// condition and needs, and a regeneration leaves them as they are. A guard
+// that forge wrote before is replaced, not joined, whether it carries the
+// marker or not, and whatever its terms said.
 func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 	runner := string(hostedRunner(t))
 	job := func(name string, header ...string) string {
 		return "  " + name + ":\n" + strings.Join(header, "") + "    runs-on: " + runner + "\n    steps:\n      - run: " + name
 	}
+	marker := "    " + guardMarker + "\n"
 	notPassed := "(" + DraftGuard + ") && needs.already-passed.outputs.passed != 'true'"
 	section := func(pyinfra, site, deploy, report []string) string {
 		return "# > custom:after:all - the deploy suite\n" + strings.Join([]string{
@@ -556,15 +558,17 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 		[]string{"    needs: pyinfra  # after the suite\n"},
 		[]string{"    if: always()\n", "    needs:\n", "      - pyinfra\n"})
 	guarded := section(
-		[]string{"    if: ${{ !" + canceledCheck + " && " + notPassed + " }}\n", "    needs: already-passed\n"},
-		[]string{"    if: ${{ !" + canceledCheck + " && " + notPassed + " && (github.event_name == 'pull_request') }} # previews only\n", "    needs: already-passed\n"},
-		[]string{"    if: ${{ !" + canceledCheck + " && " + notPassed + " && needs.pyinfra.result == 'success' }}\n", "    needs: [pyinfra, already-passed] # after the suite\n"},
-		[]string{"    if: ${{ " + notPassed + " && (always()) }}\n", "    needs:\n", "      - pyinfra\n", "      - already-passed\n"})
+		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + " }}\n", "    needs: already-passed\n"},
+		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + " && (github.event_name == 'pull_request') }} # previews only\n", "    needs: already-passed\n"},
+		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + " && needs.pyinfra.result == 'success' }}\n", "    needs: [pyinfra, already-passed] # after the suite\n"},
+		[]string{marker, "    if: ${{ " + notPassed + " && (always()) }}\n", "    needs:\n", "      - pyinfra\n", "      - already-passed\n"})
+	unmarked := unmarkedGuards[0]
 	drafted := section(
-		[]string{"    if: " + DraftGuard + "\n"},
-		[]string{"    if: ${{ (" + DraftGuard + ") && (github.event_name == 'pull_request') }} # previews only\n"},
-		[]string{"    if: " + DraftGuard + "\n", "    needs: pyinfra  # after the suite\n"},
-		[]string{"    if: ${{ (" + DraftGuard + ") && (always()) }}\n", "    needs:\n", "      - pyinfra\n"})
+		[]string{"    if: " + unmarked + "\n"},
+		[]string{"    if: ${{ (" + unmarked + ") && (github.event_name == 'pull_request') }} # previews only\n"},
+		[]string{"    if: " + unmarked + "\n", "    needs: pyinfra  # after the suite\n"},
+		[]string{"    if: ${{ (" + unmarked + ") && (always()) }}\n", "    needs:\n", "      - pyinfra\n"})
+	respelled := strings.ReplaceAll(guarded, "("+DraftGuard+")", "(github.event_name != 'pull_request' || github.event.pull_request.draft == false)")
 
 	generate := func(sections map[string]string) string {
 		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", sections, Ungated, nil, Everywhere(hostedRunner(t)))
@@ -582,6 +586,9 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 	}
 	if got := guardCustomJobs(drafted); got != guarded {
 		t.Errorf("the draft guard forge wrote before stays beside the current one:\n%s", got)
+	}
+	if got := guardCustomJobs(respelled); got != guarded {
+		t.Errorf("a marked guard whose terms changed stays beside the current one:\n%s", got)
 	}
 }
 
