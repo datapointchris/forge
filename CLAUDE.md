@@ -403,6 +403,26 @@ declared-never-detected rule, deliberately: the failure is someone adding a rele
 forgetting a flag, which a flag cannot prevent. Every unknown answers false and keeps `push`, so the
 failure mode is a duplicate run rather than an unvalidated main.
 
+**Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
+Queued workers open their pull requests as drafts, so that the review round comes before CI. The
+fixes they push then land before the run that tests them. Every generated job carries
+`ci.DraftGuard` as its `if:`, and `guardCustomJobs` gives each job in an `after:all` section the
+same guard. A job with its own one-line `if:` gets both conditions joined. A custom job keeps the
+guard that forge wrote into it. So when `DraftGuard` changes, its old text joins
+`earlierDraftGuards`, and the next regeneration replaces it rather than stacking both. `pull_request`
+lists `ready_for_review` among its types, because the default types never fire when a draft is
+marked ready.
+
+**A newer push to a pull request cancels that pull request's run in progress.** The workflow's
+`concurrency` group is keyed to the pull request's number only on its own pull request run. Only
+`synchronize` cancels. Marking a draft ready tests the same commit, so its run waits for the
+draft's run to end. Cancelling that run would leave a cancelled run on a commit that passed.
+Inside a called workflow every `github` value is the caller's, so `github.workflow_ref` is what
+tells the two apart. A release, or any other caller, is keyed to its own run id, so nothing
+cancels it. A caller's group must differ from validate's, because GitHub cancels a called workflow
+that shares its caller's group as a deadlock. `ci/workflow_expressions_test.go` evaluates both
+expressions against forge's own `release.yml`.
+
 **CI runs the hooks themselves, never copies of their checks.** A copy is a second spelling of the
 check, and the two drift: a CI step pinning a different release, or checking a different scope,
 passes what the hook fails. So a stack job holds only what no hook runs — the full test suite where
