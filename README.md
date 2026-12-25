@@ -184,6 +184,13 @@ them would go stale:
 - The hook that refuses a major-release marker goes to a versioned Go repo when one of its workflows
   runs go-semantic-release.
 
+The Go block's test hook runs `go test -short` without each variable that a repo lists in
+`.go-test-unset-variables` at its root, one name per line with a comment after it. Go reuses a
+cached test result only while every variable the test read holds the same value. So a run id or a
+session id that the environment sets anew would make each package that reads it run again. The
+hook also runs without git's exec path at the head of `PATH` and without the caller's trace
+context, which every repo meets.
+
 The same die deploys the tool configs those hooks read, from `pre-commit/configs/`. Where the
 registry declares the repo, it installs the git hooks for every stage the config names, because an
 uninstalled stage is hooks that silently never run.

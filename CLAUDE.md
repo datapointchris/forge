@@ -303,6 +303,20 @@ module as it was, and the next commit touching one of those files fails on a cha
 So the Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it
 loads anyway. The tekwizely hooks walk every go.mod themselves and stay one copy.
 
+**go-test-repo-mod runs `go test` without each variable that a repo lists in
+`.go-test-unset-variables`.** Go keys a cached test result on the go command's value of every
+variable a test reads. So a run id or a session id that the environment sets anew makes every
+package that reads it run again, though nothing in it changed. The entry already drops git's exec
+path from the head of `PATH` and the caller's trace context, which every repo meets. Other such
+variables belong to the environment a repo is worked in, so the repo names them in that file at
+its root, one per line, each with a comment after the name. The entry takes each line's leading
+name and unsets it, and a repo without the file runs as before. The block names only the file, so
+a universal tool's hook names nothing of the fleet's. `TestNoBlockNamesAFleetVariable` refuses a
+block that names a `FLEET_` variable.
+`TestTheGoTestHookRunsWithoutTheListedVariablesAndKeepsItsResult` runs the entry twice on a scratch
+module and requires `(cached)`. *Rejected:* a registry key rendered into the entry. Each change to the list would then take a registry edit and a regeneration, away from the
+repo's own tests of what its code reads.
+
 **gitleaks runs beside detect-private-key in every repo, over the files that pre-commit passes.**
 It reads each file as it stands, never the git index or history. So CI's hooks job scans what a
 push changed, and a whole tree where the push widens its scope. `gitleaks dir` takes one path. Given
