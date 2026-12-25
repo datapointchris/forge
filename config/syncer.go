@@ -126,11 +126,11 @@ type Toolchain struct {
 	// repo's Docker set, and nearly always takes a Docker slot it has no use
 	// for. Refused beside RunnerLabels, which a daemon-free set carries none of.
 	// A component declaring RunnerLabels of its own keeps its jobs on the pool
-	// with those labels, and every other generated job takes this set.
+	// with those labels, and every other component's jobs take this set.
 	RunnerSet string `json:"runner_set,omitempty" yaml:"runner_set,omitempty"`
-	// HooksRunnerSet names the scale set the generated hooks job takes in place
-	// of RunnerLabels, such as "ci-runners-fleet" where a component's job needs
-	// a Docker daemon and the hooks job does not. A repo with both kinds of set
+	// HooksRunnerSet names the scale set that every generated job but a
+	// component's own takes, such as "ci-runners-fleet" where a component's job
+	// needs a Docker daemon and the hooks job does not. A repo with both kinds of set
 	// otherwise spends its Docker slots on a job that starts no container.
 	HooksRunnerSet string `json:"hooks_runner_set,omitempty" yaml:"hooks_runner_set,omitempty"`
 	// ReleaseRunnerSets says each of the repo's scale sets has a -release twin
@@ -191,10 +191,12 @@ type Component struct {
 	TerraformCLI string `json:"terraform_cli,omitempty" yaml:"terraform_cli,omitempty"`
 	// RunnerLabels are added to the self-hosted pool on this component's
 	// generated jobs alone, such as "docker" where its tests start a container.
-	// Every other generated job then takes the repo's RunnerSet, as the hooks job
-	// takes HooksRunnerSet, so a job that starts no container keeps off the
-	// Docker seats. Declared on a private repo with a RunnerSet only, and never
-	// beside the repo's own RunnerLabels, which already reach every job.
+	// Every other component's jobs then take the repo's RunnerSet, so a job that
+	// starts no container keeps off the Docker seats. Every job that is not a
+	// component's own takes HooksRunnerSet where the row declares one, and
+	// RunnerSet otherwise. Declared on a private repo with a RunnerSet only, on
+	// a component with a job of its own, and never beside the repo's own
+	// RunnerLabels, which already reach every job.
 	RunnerLabels []string `json:"runner_labels,omitempty" yaml:"runner_labels,omitempty"`
 }
 

@@ -655,8 +655,9 @@ custom job asking for the pool with any of its labels. The generated `actionlint
 private repo declares all of them, because a hand-written job asks for `docker` whatever the
 generated jobs ask for.
 
-**`toolchain.hooks_runner_set` sends the hooks and added-findings jobs to a named daemon-free scale
-set.** Neither starts a container. A job asking for the pool alone also matches a repo's Docker
+**`toolchain.hooks_runner_set` sends every generated job that is not a component's own to a named
+daemon-free scale set.** Those are the hooks, added-findings, already-passed and cancel jobs, and
+none starts a container. A job asking for the pool alone also matches a repo's Docker
 set, so it can take a Docker slot it has no use for.
 A scale set always carries its own name as a label, so `[self-hosted, private-ci, ci-runners-fleet]`
 reaches that set and no other. A new label would not do this: ARC sends a set's labels to GitHub
@@ -666,21 +667,26 @@ only when it creates the set, so a live set never gains one. `RunnersFor` refuse
 
 **`toolchain.runner_set` sends every generated job to a named daemon-free scale set**, for a repo
 whose generated jobs start no container while a hand-written job still needs its Docker set.
-`hooks_runner_set` still overrides it for the hooks and added-findings jobs. `RunnersFor` checks it
+`hooks_runner_set` still overrides it for every job that is not a component's own. `RunnersFor` checks it
 as it checks the hooks set, and refuses it beside `runner_labels`, because a daemon-free set
 carries none of them.
 
 **A component's own `runner_labels` joins the pool on that component's jobs alone, and every other
-generated job takes `toolchain.runner_set`.** This suits a repo where one component's tests start a
-container and the rest start none. A job asking for the pool alone also matches the repo's Docker
-set, so a component with no labels names the daemon-free set, as the hooks job does. A Python
-component's floors job runs its tests too, so it takes the component's labels. On release sets, a
-labeled job takes the Docker release twin on main, and every other job its own set's twin.
-`WithComponentLabels` refuses a component label in three cases, and each refusal names the row:
+component's jobs take `toolchain.runner_set`.** This suits a repo where one component's tests start
+a container and the rest start none. A job asking for the pool alone also matches the repo's Docker
+set, so a component with no labels names the daemon-free set, as the hooks job does. Every job
+that is not a component's own takes `hooks_runner_set` where the row declares one, and
+`runner_set` otherwise. A Python component's floors job runs its tests too, so it takes the
+component's labels. On release sets, a labeled job takes the Docker release twin on main, and
+every other job its own set's twin. `WithComponentLabels` refuses a component label in three
+cases, and each refusal names the row:
 
 - on a repo not declared private
 - beside the repo's own `runner_labels`, which already reach every job
 - on a row with no `runner_set` to send the other jobs to
+
+`Generate` also refuses a label on a component with no job of its own, such as a shell, docker or
+actions component. Its checks run in the hooks job, so the label would reach no job.
 
 A row moves one component's jobs off the Docker seats like this: drop the repo's `runner_labels`,
 set `runner_set` to the repo's `ci-runners-<repo>` set, and put `"runner_labels": ["docker"]` on

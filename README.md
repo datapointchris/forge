@@ -501,10 +501,10 @@ top-level `owner`.
   clone.
 - `visibility` picks the runner a generated workflow names.
 - On a private repo, `toolchain.runner_labels` adds labels such as `docker` to the self-hosted pool
-  on every generated job. `runner_set` sends every generated job to a daemon-free scale set, and
-  `hooks_runner_set` sends the hooks and added-findings jobs to one. A component's own
-  `runner_labels` reaches that component's jobs alone, and every other job then takes
-  `runner_set`.
+  on every generated job. `runner_set` sends every generated job to a daemon-free scale set.
+  `hooks_runner_set` sends every generated job that is not a component's own to one. A
+  component's own `runner_labels` reaches that component's jobs alone, and every other
+  component's jobs then take `runner_set`.
 - `toolchain.components` is what the generators and `forge test` read. `toolchain` also takes
   `sql_dialect`, `shellcheck_disable`, `exclude`, and `compose_projects`: the compose files a
   repo's env file interpolates, merged as Compose merges them.

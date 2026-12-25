@@ -734,8 +734,13 @@ func Generate(
 		}
 		// A stack whose every check is a hook, such as shell, leaves them all to
 		// the hooks job. So does a declared stack with no CI block, such as
-		// docker, which keeps the map free to declare more than CI builds.
+		// docker, which keeps the map free to declare more than CI builds. Its
+		// checks run in the hooks job, so runner labels on it would reach no job.
 		if checks == "" {
+			if len(component.RunnerLabels) > 0 {
+				return "", fmt.Errorf("runner_labels %s are declared on the %s component, whose checks run in the hooks job; expected them on a component with a job of its own",
+					strings.Join(component.RunnerLabels, ", "), JobName(component))
+			}
 			continue
 		}
 		jobs++
