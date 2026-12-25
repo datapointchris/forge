@@ -47,6 +47,7 @@ func TestCheckoutActsOnTheWorktreeAndSelectsOnlyItsRepo(t *testing.T) {
 	t.Cleanup(func() { cfgPath, checkoutPaths, repos.asJSON, repos.filterNames = "", nil, false, nil })
 
 	listed := func(checkout string) ([]struct{ Name, Path string }, error) {
+		checkoutPaths = nil // a repeatable flag appends to what the last run left
 		var out bytes.Buffer
 		original := os.Args
 		os.Args = []string{"forge", "repos", "list", "--json", "-c", registry, "--checkout", checkout}
@@ -68,6 +69,19 @@ func TestCheckoutActsOnTheWorktreeAndSelectsOnlyItsRepo(t *testing.T) {
 	wantPath, _ := filepath.EvalSymlinks(worktree)
 	if len(rows) != 1 || rows[0].Name != "app" || rows[0].Path != wantPath {
 		t.Errorf("--checkout <worktree>/sub listed %+v, want only app at %s", rows, wantPath)
+	}
+
+	// A queued worker clones outside every registry path, and its origin still names the repo.
+	clone := filepath.Join(t.TempDir(), "repo")
+	git(primary, "clone", "--quiet", primary, clone)
+	git(clone, "remote", "set-url", "origin", "https://github.com/me/app.git")
+	rows, err = listed(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantClone, _ := filepath.EvalSymlinks(clone)
+	if len(rows) != 1 || rows[0].Name != "app" || rows[0].Path != wantClone {
+		t.Errorf("--checkout <clone whose origin is me/app> listed %+v, want only app at %s", rows, wantClone)
 	}
 
 	if _, err := listed(unregistered); !errors.Is(err, goclikit.ErrUsage) {

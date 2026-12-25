@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,9 @@ import (
 // The registry names each repo's primary checkout. A session that works in a
 // linked worktree names the worktree, so forge writes where that session
 // commits. A checkout belongs to the entry whose path is its main worktree, as
-// git lists it, so any worktree of a registry repo answers for that repo.
+// git lists it, so any worktree of a registry repo answers for that repo. A
+// clone made outside every registry path, such as a queued worker's, belongs
+// to the entry whose owner and name its origin remote names on GitHub.
 func (c *SyncerConfig) CheckoutOf(ctx context.Context, path string) (name, top string, err error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -43,7 +46,46 @@ func (c *SyncerConfig) CheckoutOf(ctx context.Context, path string) (name, top s
 			return repo.Name, top, nil
 		}
 	}
-	return "", "", fmt.Errorf("a checkout of %s, which no registry entry names", main)
+	if name, ok := c.entryAtOrigin(ctx, top); ok {
+		return name, top, nil
+	}
+	return "", "", fmt.Errorf("a checkout of %s, which no registry entry names by its path or its origin", main)
+}
+
+// entryAtOrigin names the entry whose owner and name the checkout's origin
+// remote points at on GitHub.
+func (c *SyncerConfig) entryAtOrigin(ctx context.Context, top string) (string, bool) {
+	remote, err := gitIn(ctx, top, "remote", "get-url", "origin")
+	if err != nil {
+		return "", false
+	}
+	owner, name, ok := githubOwnerAndName(remote)
+	if !ok {
+		return "", false
+	}
+	for _, repo := range c.Repos {
+		if strings.EqualFold(repo.Owner, owner) && strings.EqualFold(repo.Name, name) {
+			return repo.Name, true
+		}
+	}
+	return "", false
+}
+
+// githubOwnerAndName reads the owner and name from a GitHub remote, written as
+// an https or ssh URL or in scp's `git@github.com:owner/name` form. Credentials
+// in an https URL are ignored.
+func githubOwnerAndName(remote string) (owner, name string, ok bool) {
+	var repoPath string
+	if after, found := strings.CutPrefix(remote, "git@github.com:"); found {
+		repoPath = after
+	} else if parsed, err := url.Parse(remote); err == nil && strings.EqualFold(parsed.Hostname(), "github.com") {
+		repoPath = parsed.Path
+	} else {
+		return "", "", false
+	}
+	repoPath = strings.TrimSuffix(strings.Trim(repoPath, "/"), ".git")
+	owner, name, ok = strings.Cut(repoPath, "/")
+	return owner, name, ok && owner != "" && name != "" && !strings.Contains(name, "/")
 }
 
 // gitIn runs git in dir with the variables that aim it elsewhere removed,
