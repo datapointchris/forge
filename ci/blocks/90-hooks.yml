@@ -278,9 +278,9 @@
       # found, so one push reports every failing hook rather than the first.
       # None runs where a step before the scope failed.
       #
-      # GITHUB_TOKEN is for the tflint hook, whose --init installs the plugins a
-      # .tflint.hcl names from GitHub, which rate-limits a runner that does not
-      # authenticate.
+      # GITHUB_TOKEN reaches the tflint hook's step alone. Its --init installs
+      # the plugins a .tflint.hcl names from GitHub, which rate-limits a runner
+      # that does not authenticate. Every other hook's step has no env.
       - name: pre-commit run {{hook}}
         if: ${{ !cancelled() && steps.hook-scope.outcome == 'success' }}
         env:

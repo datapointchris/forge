@@ -12,11 +12,17 @@ type tokenScope struct {
 	name, access string
 }
 
-// validateScopes is each GITHUB_TOKEN scope the generated workflow uses, at
-// the most access any of its jobs needs. The workflow's permissions name each,
-// and GrantValidateCallers grants each to every caller. AlreadyPassedJob reads
-// with each, and writes with none.
-var validateScopes = []tokenScope{{"actions", "write"}, {"contents", "read"}}
+// workflowScopes is the generated workflow's own permissions, which every job
+// takes unless it declares its own.
+var workflowScopes = []tokenScope{{"contents", "read"}}
+
+// cancelJobScopes is a cancel job's whole permissions.
+var cancelJobScopes = []tokenScope{{"actions", "write"}}
+
+// validateScopes is each GITHUB_TOKEN scope the generated workflow's jobs use.
+// GrantValidateCallers grants each to every caller. AlreadyPassedJob reads with
+// each, and writes with none.
+var validateScopes = slices.Concat(cancelJobScopes, workflowScopes)
 
 // permissionLines are scopes as the lines of a permissions block, each
 // indented by indent. readOnly grants every scope read alone.

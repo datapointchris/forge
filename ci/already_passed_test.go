@@ -89,7 +89,9 @@ func recordedAPI(t *testing.T, title string) map[string]any {
 		return value
 	}
 	jobs := read("jobs.json").(map[string]any)
-	jobs["jobs"] = append(jobs["jobs"].([]any), map[string]any{"name": title, "status": "completed", "conclusion": "skipped"})
+	jobs["jobs"] = append(jobs["jobs"].([]any),
+		map[string]any{"name": title, "status": "completed", "conclusion": "skipped"},
+		map[string]any{"name": cancelJobTitlePrefix + "go fails", "status": "completed", "conclusion": "skipped"})
 	runs := read("runs.json").(map[string]any)
 	run := runs["workflow_runs"].([]any)[0].(map[string]any)
 	run["display_title"] = run["display_title"].(string) + " (tests " + recordedTested + ")"

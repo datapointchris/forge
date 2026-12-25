@@ -420,7 +420,7 @@ func imageChange(image dockerfile, want string) (reconcile.Change, bool) {
 		if reason != "" {
 			return reconcile.Change{
 				Item: image.rel, Verdict: reconcile.Stale, Repair: reconcile.ByHand,
-				Detail:   fmt.Sprintf("%s has `%s`, which %s; expected Go %s", image.rel, line, reason, want),
+				Detail:   fmt.Sprintf("%s has %#q, which %s; expected Go %s", image.rel, line, reason, want),
 				Observed: line,
 				Advice:   fmt.Sprintf("set the image to Go %s by hand", want),
 			}, true
@@ -436,7 +436,7 @@ func imageChange(image dockerfile, want string) (reconcile.Change, bool) {
 		Item:     image.rel,
 		Verdict:  reconcile.Stale,
 		Repair:   reconcile.Automatic,
-		Detail:   fmt.Sprintf("%s has `%s`; expected Go %s, the release CI tests", image.rel, stale, want),
+		Detail:   fmt.Sprintf("%s has %#q; expected Go %s, the release CI tests", image.rel, stale, want),
 		Observed: stale,
 	}, true
 }

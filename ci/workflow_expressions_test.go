@@ -45,8 +45,9 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 		t.Errorf("pull_request runs on %v, which never starts a run when a draft is marked ready", parsed.On.PullRequest.Types)
 	}
 	every := []string{AlreadyPassedJob, "go", "vue-web", AddedFindingsJob, "k3s", "deploy", "report"}
-	if len(parsed.Jobs) != len(every) {
-		t.Fatalf("jobs %v, want %v", slices.Sorted(maps.Keys(parsed.Jobs)), every)
+	cancels := []string{CancelJobPrefix + "go", CancelJobPrefix + "vue-web", CancelJobPrefix + AddedFindingsJob}
+	if len(parsed.Jobs) != len(every)+len(cancels) {
+		t.Fatalf("jobs %v, want %v and %v", slices.Sorted(maps.Keys(parsed.Jobs)), every, cancels)
 	}
 	allBut := func(skipped string) []string {
 		return slices.DeleteFunc(slices.Clone(every), func(name string) bool { return name == skipped })
@@ -65,24 +66,30 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	for name, c := range map[string]struct {
 		github  map[string]any
 		passed  func(t *testing.T) string
+		failing string
 		started []string
 	}{
-		"a draft's event":                                 {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, nil},
-		"a pull request marked ready":                     {pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, allBut(AlreadyPassedJob)},
-		"a push whose tree its pull request's run passed": {release["github"].(map[string]any), answer(func(map[string]any) {}), []string{AlreadyPassedJob}},
+		"a draft's event":             {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, "", nil},
+		"a pull request marked ready": {pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, "", allBut(AlreadyPassedJob)},
+		"a pull request whose go job fails": {
+			pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, "go",
+			append(allBut(AlreadyPassedJob), CancelJobPrefix+"go"),
+		},
+		"a push whose already-passed job fails":           {release["github"].(map[string]any), func(*testing.T) string { return "" }, AlreadyPassedJob, every},
+		"a push whose tree its pull request's run passed": {release["github"].(map[string]any), answer(func(map[string]any) {}), "", []string{AlreadyPassedJob}},
 		"a push whose tree differs from the one its pull request's run tested": {release["github"].(map[string]any), answer(func(api map[string]any) {
 			api["git/commits/"+recordedTested] = map[string]any{"sha": recordedTested, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
-		}), every},
+		}), "", every},
 		"a push whose pull request's only run was a draft's": {release["github"].(map[string]any), answer(func(api map[string]any) {
 			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = map[string]any{"jobs": []any{
 				map[string]any{"name": "Go tests and vulnerabilities", "conclusion": "skipped"},
 				map[string]any{"name": step.title, "conclusion": "skipped"},
 			}}
-		}), every},
+		}), "", every},
 	} {
 		t.Run(name, func(t *testing.T) {
 			passed := func() string { return c.passed(t) }
-			if got := startedJobs(t, parsed.Jobs, c.github, passed); !slices.Equal(got, sortedCopy(c.started)) {
+			if got := startedJobs(t, parsed.Jobs, c.github, passed, c.failing); !slices.Equal(got, sortedCopy(c.started)) {
 				t.Errorf("started %v, want %v", got, sortedCopy(c.started))
 			}
 		})
@@ -110,12 +117,14 @@ func (n *needsList) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // startedJobs runs one run of jobs, as GitHub decides it, and names the jobs it
-// started, sorted. Each started job passes, and already-passed's output is what
-// passed answers once it starts. GitHub prepends success() to a condition naming
+// started, sorted. Each started job passes but failing, which fails, and
+// already-passed's output is what passed answers once it starts. GitHub prepends success() to a condition naming
 // no status function, and success() holds where every needed job passed.
-func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, passed func() string) []string {
+// failure() holds where any ancestor failed, as GitHub documents for a job.
+func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, passed func() string, failing string) []string {
 	t.Helper()
 	results := map[string]map[string]any{}
+	ancestorFailed := map[string]bool{}
 	for len(results) < len(jobs) {
 		progressed := false
 		for name, job := range jobs {
@@ -127,8 +136,9 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, 
 			for _, need := range job.Needs {
 				needs[need] = results[need]
 				succeeded = succeeded && results[need]["result"] == "success"
-				failed = failed || results[need]["result"] == "failure"
+				failed = failed || results[need]["result"] == "failure" || ancestorFailed[need]
 			}
+			ancestorFailed[name] = failed
 			condition := bareExpression(job.If)
 			if !statusFunctionRE.MatchString(condition) {
 				condition = "success() && (" + cmp.Or(condition, "true") + ")"
@@ -138,6 +148,9 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, 
 			result := map[string]any{"result": "skipped", "outputs": map[string]any{}}
 			if truthy(evaluate(t, condition, ctx)) {
 				result["result"] = "success"
+				if name == failing {
+					result["result"] = "failure"
+				}
 				if name == AlreadyPassedJob {
 					result["outputs"] = map[string]any{"passed": passed()}
 				}
@@ -151,7 +164,7 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, 
 	}
 	var started []string
 	for name, result := range results {
-		if result["result"] == "success" {
+		if result["result"] != "skipped" {
 			started = append(started, name)
 		}
 	}
