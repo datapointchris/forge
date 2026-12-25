@@ -670,6 +670,23 @@ whose generated jobs start no container while a hand-written job still needs its
 as it checks the hooks set, and refuses it beside `runner_labels`, because a daemon-free set
 carries none of them.
 
+**A component's own `runner_labels` joins the pool on that component's jobs alone, and every other
+generated job takes `toolchain.runner_set`.** This suits a repo where one component's tests start a
+container and the rest start none. A job asking for the pool alone also matches the repo's Docker
+set, so a component with no labels names the daemon-free set, as the hooks job does. A Python
+component's floors job runs its tests too, so it takes the component's labels. On release sets, a
+labeled job takes the Docker release twin on main, and every other job its own set's twin.
+`WithComponentLabels` refuses a component label in three cases, and each refusal names the row:
+
+- on a repo not declared private
+- beside the repo's own `runner_labels`, which already reach every job
+- on a row with no `runner_set` to send the other jobs to
+
+A row moves one component's jobs off the Docker seats like this: drop the repo's `runner_labels`,
+set `runner_set` to the repo's `ci-runners-<repo>` set, and put `"runner_labels": ["docker"]` on
+each component whose tests start a container. A `hooks_runner_set` naming the same set is then
+redundant.
+
 **The hosted image is a pinned release, `runners.hosted` in the declaration.** `ubuntu-latest` moves
 to a new release on GitHub's schedule, and a job that passed the day before then fails with nothing
 in the repo changed. Both loaders refuse a declaration naming no release, or naming `ubuntu-latest`.

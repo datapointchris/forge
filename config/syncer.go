@@ -117,13 +117,16 @@ type Toolchain struct {
 	// generates, such as "docker" where a custom section inside a generated
 	// job starts a container. The die writes that job's runs-on, so the
 	// section cannot ask for the label itself. Declared on a private repo only,
-	// and each one a label the pool's runners carry.
+	// and each one a label the pool's runners carry. Component.RunnerLabels
+	// reaches one component's jobs instead.
 	RunnerLabels []string `json:"runner_labels,omitempty" yaml:"runner_labels,omitempty"`
 	// RunnerSet names the daemon-free scale set every generated job takes in
 	// place of the pool, such as "ci-runners-app" where no generated job
 	// starts a container. A job asking for the pool alone also matches the
 	// repo's Docker set, and nearly always takes a Docker slot it has no use
 	// for. Refused beside RunnerLabels, which a daemon-free set carries none of.
+	// A component declaring RunnerLabels of its own keeps its jobs on the pool
+	// with those labels, and every other generated job takes this set.
 	RunnerSet string `json:"runner_set,omitempty" yaml:"runner_set,omitempty"`
 	// HooksRunnerSet names the scale set the generated hooks job takes in place
 	// of RunnerLabels, such as "ci-runners-fleet" where a component's job needs
@@ -186,6 +189,13 @@ type Component struct {
 	// refuses OpenTofu's state encryption block. The stack stays terraform,
 	// since the standards and the fleet's audits select a repo by its stack.
 	TerraformCLI string `json:"terraform_cli,omitempty" yaml:"terraform_cli,omitempty"`
+	// RunnerLabels are added to the self-hosted pool on this component's
+	// generated jobs alone, such as "docker" where its tests start a container.
+	// Every other generated job then takes the repo's RunnerSet, as the hooks job
+	// takes HooksRunnerSet, so a job that starts no container keeps off the
+	// Docker seats. Declared on a private repo with a RunnerSet only, and never
+	// beside the repo's own RunnerLabels, which already reach every job.
+	RunnerLabels []string `json:"runner_labels,omitempty" yaml:"runner_labels,omitempty"`
 }
 
 // The stacks a component can declare and forge acts on. A block category that

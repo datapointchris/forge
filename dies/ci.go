@@ -122,6 +122,9 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	if err != nil {
 		return nil, err
 	}
+	if runners, err = runners.WithComponentLabels(t.Repo.Name, components); err != nil {
+		return nil, err
+	}
 	if runners, err = runners.WithReleaseSets(releaseRepo, dockerSet); err != nil {
 		return nil, err
 	}

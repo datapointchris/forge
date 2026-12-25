@@ -11,6 +11,7 @@ import (
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
+	"github.com/datapointchris/forge/precommit"
 	"github.com/datapointchris/forge/reconcile"
 )
 
@@ -535,4 +536,112 @@ func mustObserve(t *testing.T, target reconcile.Target) reconcile.Observation {
 		t.Fatalf("Observe: %s", err)
 	}
 	return observed
+}
+
+// componentLabelsRow is a row whose warehouse component's tests start a
+// container, beside two Go components whose tests start none.
+func componentLabelsRow() (*config.Toolchain, map[string]string) {
+	declared := &config.Toolchain{
+		Components: []config.Component{
+			{Stack: "python", Dir: "warehouse", RunnerLabels: []string{ci.DockerLabel}},
+			{Stack: "go", Dir: "cli"},
+			{Stack: "go", Dir: "client"},
+		},
+		RunnerSet: "ci-runners-fixture",
+	}
+	files := map[string]string{
+		"warehouse/pyproject.toml": "[project]\nname = \"warehouse\"\nrequires-python = \">=3.12\"\n",
+		"cli/go.mod":               "module cli\n\ngo 1.26.5\n",
+		"client/go.mod":            "module client\n\ngo 1.26.5\n",
+	}
+	return declared, files
+}
+
+// runsOnByJob maps each job of the workflow the die would write to its runs-on.
+func runsOnByJob(t *testing.T, target reconcile.Target) map[string]string {
+	t.Helper()
+	byJob := map[string]string{}
+	for _, file := range mustObserve(t, target).(ciState).files {
+		if file.rel != ci.WorkflowPath {
+			continue
+		}
+		job := ""
+		for _, line := range strings.Split(file.want, "\n") {
+			if match := precommit.JobHeader.FindStringSubmatch(line); match != nil {
+				job = match[1]
+			} else if value, ok := strings.CutPrefix(line, "    runs-on: "); ok {
+				byJob[job] = value
+			}
+		}
+	}
+	if len(byJob) == 0 {
+		t.Fatal("the die would write no workflow")
+	}
+	return byJob
+}
+
+// Only the labeled component's jobs, its floors job among them, ask for a
+// Docker seat. Every other job names the repo's daemon-free set, because the
+// pool's labels alone also match the Docker set.
+func TestAComponentsRunnerLabelsReachOnlyThatComponentsJobs(t *testing.T) {
+	declared, files := componentLabelsRow()
+	docker := []string{"python-warehouse", "python-warehouse-floors"}
+
+	byJob := runsOnByJob(t, privateFixture(t, declared, files))
+	for _, job := range append([]string{"go-cli", "go-client", "added-findings"}, docker...) {
+		if _, ok := byJob[job]; !ok {
+			t.Fatalf("no %s job in %v", job, byJob)
+		}
+	}
+	for job, runsOn := range byJob {
+		want := "[self-hosted, private-ci, ci-runners-fixture]"
+		if slices.Contains(docker, job) {
+			want = "[self-hosted, private-ci, docker]"
+		}
+		if runsOn != want {
+			t.Errorf("%s runs on %s, want %s", job, runsOn, want)
+		}
+	}
+
+	declared.ReleaseRunnerSets = true
+	for job, runsOn := range runsOnByJob(t, privateFixture(t, declared, files)) {
+		want := `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","ci-runners-fixture-release"]') || fromJSON('["self-hosted","private-ci","ci-runners-fixture"]') }}`
+		if slices.Contains(docker, job) {
+			want = `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-fixture-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`
+		}
+		if runsOn != want {
+			t.Errorf("with release sets, %s runs on %s, want %s", job, runsOn, want)
+		}
+	}
+}
+
+// Each refusal names the row, so the registry edit it asks for is findable.
+func TestAComponentLabelThatCannotHoldIsRefusedNamingTheRow(t *testing.T) {
+	cases := []struct {
+		name    string
+		declare func(*config.Toolchain)
+		private bool
+		says    string
+	}{
+		{"no daemon-free set for the other jobs", func(d *config.Toolchain) { d.RunnerSet = "" }, true, "no runner_set"},
+		{"beside the repo's own labels", func(d *config.Toolchain) {
+			d.RunnerSet, d.RunnerLabels = "", []string{ci.DockerLabel}
+		}, true, "own runner_labels"},
+		{"on a repo not declared private", func(d *config.Toolchain) { d.RunnerSet = "" }, false, "not declared private"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			declared, files := componentLabelsRow()
+			tc.declare(declared)
+			target := fixture(t, declared, files)
+			if tc.private {
+				target.Repo.Visibility = "private"
+			}
+			_, err := CI{}.Observe(t.Context(), target)
+			if err == nil || !strings.Contains(err.Error(), "fixture declares runner_labels docker on its python-warehouse component") ||
+				!strings.Contains(err.Error(), tc.says) {
+				t.Errorf("err = %v, want a refusal naming the row and saying %q", err, tc.says)
+			}
+		})
+	}
 }

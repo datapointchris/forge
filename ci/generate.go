@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -136,11 +137,9 @@ func Hosted(manifest *toolchain.Toolchain) Runner {
 // hosted image carries no custom label and every job would queue. A label no
 // self-hosted runner carries is refused for the same reason.
 func RunnerFor(private bool, labels []string, manifest *toolchain.Toolchain) (Runner, error) {
-	for _, label := range labels {
-		if !slices.Contains(poolLabels, label) {
-			return "", fmt.Errorf("runner label %q is carried by no self-hosted runner; expected one of %s",
-				label, strings.Join(poolLabels, ", "))
-		}
+	pool, err := poolWith(labels)
+	if err != nil {
+		return "", err
 	}
 	if !private {
 		if len(labels) > 0 {
@@ -148,6 +147,18 @@ func RunnerFor(private bool, labels []string, manifest *toolchain.Toolchain) (Ru
 				strings.Join(labels, ", "))
 		}
 		return Hosted(manifest), nil
+	}
+	return pool, nil
+}
+
+// poolWith is the self-hosted pool with labels beside it, in poolLabels'
+// order. A label no self-hosted runner carries is refused.
+func poolWith(labels []string) (Runner, error) {
+	for _, label := range labels {
+		if !slices.Contains(poolLabels, label) {
+			return "", fmt.Errorf("runner label %q is carried by no self-hosted runner; expected one of %s",
+				label, strings.Join(poolLabels, ", "))
+		}
 	}
 	names := []string{"self-hosted", RunnerLabel}
 	for _, label := range poolLabels {
@@ -160,10 +171,13 @@ func RunnerFor(private bool, labels []string, manifest *toolchain.Toolchain) (Ru
 
 // Runners says where each kind of generated job runs. The hooks job starts no
 // container even where a component's job does, so it can take a set with no
-// daemon.
+// daemon. So can each component whose tests start none.
 type Runners struct {
 	Jobs  Runner
 	Hooks Runner
+	// Components is the runner of each component that declares runner labels,
+	// by JobName. Every other component's jobs take Jobs.
+	Components map[string]Runner
 	// ReleaseRepo names the repo whose -release scale sets take its runs on
 	// main, "" where it keeps none. Where set, each generated job asks for its
 	// release set on main and its own runner everywhere else.
@@ -199,6 +213,53 @@ func (r Runners) WithReleaseSets(repo, dockerSet string) (Runners, error) {
 	r.ReleaseRepo = repo
 	r.DockerReleaseSet = dockerSet
 	return r, nil
+}
+
+// WithComponentLabels sends the jobs of each component declaring runner labels
+// to the pool with those labels, and leaves every other job where it is. repo
+// names the registry row in each refusal.
+//
+// The pool's labels alone also match the repo's Docker set, so a component
+// label needs every other job already on a daemon-free set, which the repo's
+// runner set names. The repo's own runner labels already reach every job, so a
+// component's labels beside them are refused as well.
+func (r Runners) WithComponentLabels(repo string, components []config.Component) (Runners, error) {
+	for _, component := range components {
+		if len(component.RunnerLabels) == 0 {
+			continue
+		}
+		named := fmt.Sprintf("%s declares runner_labels %s on its %s component", repo,
+			strings.Join(component.RunnerLabels, ", "), JobName(component))
+		if !r.Jobs.IsSelfHosted() {
+			return Runners{}, fmt.Errorf("%s and is not declared private; a hosted image carries none of them", named)
+		}
+		own, err := poolWith(component.RunnerLabels)
+		if err != nil {
+			return Runners{}, fmt.Errorf("%s: %w", named, err)
+		}
+		jobs := r.Jobs.labels()
+		switch {
+		case slices.ContainsFunc(jobs, func(label string) bool { return slices.Contains(poolLabels, label) }):
+			return Runners{}, fmt.Errorf("%s beside the repo's own runner_labels, which already reach every job; expected the labels on the component alone, with runner_set naming the repo's daemon-free set", named)
+		case !slices.ContainsFunc(jobs, func(label string) bool { return strings.HasPrefix(label, DaemonFreeSetPrefix) }):
+			return Runners{}, fmt.Errorf("%s and no runner_set to send its other jobs to; expected runner_set naming the repo's daemon-free set, such as %s%s", named, DaemonFreeSetPrefix, repo)
+		}
+		r.Components = maps.Clone(r.Components)
+		if r.Components == nil {
+			r.Components = map[string]Runner{}
+		}
+		r.Components[JobName(component)] = own
+	}
+	return r, nil
+}
+
+// ForComponent is the runner a component's generated jobs take: its own where
+// WithComponentLabels chose one, and Jobs otherwise.
+func (r Runners) ForComponent(component config.Component) Runner {
+	if own, ok := r.Components[JobName(component)]; ok {
+		return own
+	}
+	return r.Jobs
 }
 
 // ReleaseSetLabels names the repo's two release sets, for actionlint.yaml, and
@@ -679,12 +740,13 @@ func Generate(
 		}
 		jobs++
 		jobCategories = append(jobCategories, category)
-		setupSteps := applyGoCache(stripDescription(setup), component.Dir, []string{component.Dir}, runners.Jobs)
+		own := runners.ForComponent(component)
+		setupSteps := applyGoCache(stripDescription(setup), component.Dir, []string{component.Dir}, own)
 		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), component), dir: component.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(checks))}
 		if floor, ok := pythonFloors[component.Dir]; ok && category == config.StackPython && floor != highest {
 			job.uvPython = floor
 		}
-		lines = append(lines, job.render(manifest, customSections, runners.Jobs, runners)...)
+		lines = append(lines, job.render(manifest, customSections, own, runners)...)
 
 		if category != config.StackPython {
 			continue
@@ -706,7 +768,7 @@ func Generate(
 			block:    stripDescription(floors),
 			uvPython: job.uvPython,
 		}
-		lines = append(lines, floorsJob.render(manifest, customSections, runners.Jobs, runners)...)
+		lines = append(lines, floorsJob.render(manifest, customSections, own, runners)...)
 	}
 
 	hooks := slices.DeleteFunc(HooksToRun(preCommitConfig), func(id string) bool {
