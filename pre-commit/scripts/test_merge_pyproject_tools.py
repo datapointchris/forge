@@ -7,7 +7,16 @@ import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from merge_pyproject_tools import apply_standard, flatten, format_path, format_value, main, read_managed_paths
+from merge_pyproject_tools import (
+    RETIRED_TABLE_COMMENTS,
+    apply_standard,
+    comment_above,
+    flatten,
+    format_path,
+    format_value,
+    main,
+    read_managed_paths,
+)
 
 import tomlkit
 
@@ -405,6 +414,31 @@ def test_a_table_created_mid_file_is_separated_from_the_next_header():
         assert target_path.read_text() == written
 
 
+def test_a_stranded_forge_comment_moves_above_its_table_in_the_current_words():
+    """A block in an earlier template's words is forge's, wherever a whole-section sync left it."""
+    template_path = Path(__file__).parent.parent / 'configs' / 'pyproject-tools.toml'
+    current = '\n'.join(comment_above(template_path.read_text().split('\n'), '[tool.pyright]'))
+    retired = '\n'.join(RETIRED_TABLE_COMMENTS[('pyright',)][0])
+    assert current.startswith('#')
+    with tempfile.TemporaryDirectory() as tmp:
+        target_path = Path(tmp) / 'pyproject.toml'
+        target_path.write_text(
+            '[tool.mypy]\npretty = true\ncheck_untyped_defs = true\nwarn_return_any = false\n\n'
+            f'{retired}\n\n'
+            '[tool.pytest.ini_options]\nminversion = "8.0"\n\n'
+            '[tool.pyright]\ntypeCheckingMode = "standard"\n'
+        )
+
+        assert main([str(template_path), str(target_path)]) == 0
+        written = target_path.read_text()
+        assert main([str(template_path), str(target_path)]) == 0
+
+        assert retired not in written
+        assert f'{current}\n[tool.pyright]\n' in written
+        assert 'warn_return_any = false\n\n[tool.pytest.ini_options]' in written
+        assert target_path.read_text() == written
+
+
 def merge_with_pin(target_text, *pins, check=False):
     """Run main with `--pin` arguments against a written target, returning (file text, report)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -510,6 +544,7 @@ if __name__ == '__main__':
     test_full_pyproject_roundtrip()
     test_the_shipped_template_records_a_module_alias_as_one_key_and_resyncs_clean()
     test_a_table_created_mid_file_is_separated_from_the_next_header()
+    test_a_stranded_forge_comment_moves_above_its_table_in_the_current_words()
     test_a_pin_is_added_to_the_dev_group_when_no_list_names_it()
     test_a_pin_rewrites_the_spec_and_leaves_its_neighbors_in_order()
     test_a_pin_reaches_every_group_and_extra_that_names_it()

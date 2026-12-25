@@ -43,6 +43,14 @@ outright rather than gated like a key, because the pre-commit hook already runs
 that version at every commit: a dev spec that differs is a second answer to a
 question CI settles, never a choice with a comment arguing for it.
 
+A comment is the project's, with one exception: a block in the words the
+template puts above one of its tables, or in words an earlier template put
+there. Only forge wrote those exact lines, so the sync owns them. It moves each
+one directly above its table, in the template's current words. tomlkit keeps a
+comment above a header as the tail of the table before it, so when a sync that
+replaced whole sections moved a table, the comment stayed behind. A repo whose
+file holds none of those lines gets no comment written.
+
 Usage: merge_pyproject_tools.py [--check] [--pin NAME==VERSION ...] <standard.toml> <target-pyproject.toml>
 
 stdout is one JSON object, and forge's pyproject die is its reader:
@@ -95,6 +103,19 @@ PINNED_COMMENT_LINES = [
     'Dependencies held at the version the pre-commit hook runs, in every group',
     'and extra that names them, so a local run and CI cannot disagree.',
 ]
+
+# Each comment block an earlier template put directly above one of its tables,
+# keyed by the table's path under [tool]. The template's current block for each
+# table is read from the template itself.
+RETIRED_TABLE_COMMENTS = {
+    ('pyright',): [
+        [
+            '# `standard` replaces the per-rule opt-outs repos used to accumulate; basedpyright',
+            '# defaults to `recommended`, which turns every one of them back on. Named',
+            '# `pyright` so both basedpyright and Pylance read it.',
+        ],
+    ],
+}
 
 
 def flatten(table, prefix=()):
@@ -402,6 +423,55 @@ def inline(value):
     return value
 
 
+def comment_above(lines, header):
+    """The comment lines directly above a header line, empty where it has none or is absent."""
+    if header not in lines:
+        return []
+    end = lines.index(header)
+    start = end
+    while start > 0 and lines[start - 1].startswith('#'):
+        start -= 1
+    return lines[start:end]
+
+
+def find_block(lines, block):
+    """The index where `block` starts as consecutive whole lines, or None."""
+    for start in range(len(lines) - len(block) + 1):
+        if lines[start : start + len(block)] == block:
+            return start
+    return None
+
+
+def move_forge_comments_above_their_tables(text, template_text):
+    """Put each table's forge-written comment directly above the table, in the template's words.
+
+    A block is forge's when it matches, line for line, the comment the template
+    puts above the table or one in RETIRED_TABLE_COMMENTS. Each one is taken out
+    wherever it sits, with one of the blank lines around it, and the template's
+    block goes directly above the table's header. Where the file holds none, it
+    is left as it is.
+    """
+    lines = text.split('\n')
+    template_lines = template_text.split('\n')
+    for path, retired in RETIRED_TABLE_COMMENTS.items():
+        header = f'[tool.{format_path(path)}]'
+        current = comment_above(template_lines, header)
+        found = False
+        for block in [current, *retired]:
+            if not block:
+                continue
+            while (start := find_block(lines, block)) is not None:
+                end = start + len(block)
+                if 0 < start and end < len(lines) and lines[start - 1] == '' and lines[end] == '':
+                    end += 1
+                del lines[start:end]
+                found = True
+        if found and current and header in lines:
+            at = lines.index(header)
+            lines[at:at] = current
+    return '\n'.join(lines)
+
+
 def main(argv):
     usage = f'usage: {sys.argv[0]} [--check] [--pin NAME==VERSION ...] <standard.toml> <target.toml>'
     check = False
@@ -429,7 +499,8 @@ def main(argv):
     standard_file, target_file = Path(positional[0]), Path(positional[1])
     original = target_file.read_text()
 
-    standard = tomlkit.parse(standard_file.read_text())
+    standard_text = standard_file.read_text()
+    standard = tomlkit.parse(standard_text)
     target = tomlkit.parse(original)
 
     if 'tool' not in standard:
@@ -451,7 +522,7 @@ def main(argv):
     # header. When it lands at EOF there is no next header, and end-of-file-fixer
     # strips the blank on commit — leaving the sync and the hook to undo each
     # other on every run. Normalizing here settles it in the sync's favor.
-    merged = tomlkit.dumps(target).rstrip('\n') + '\n'
+    merged = move_forge_comments_above_their_tables(tomlkit.dumps(target), standard_text).rstrip('\n') + '\n'
 
     changed = merged != original
     patch = ''
