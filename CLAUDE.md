@@ -349,6 +349,19 @@ config has learned:
   stays out because it flags `yaml.BaseLoader`, which constructs no objects.
 - `golangci.yml` goes to Go repos, and `.sqlfluff` — narrowed and lint-only, so it never reformats —
   wherever a `sql_dialect` is declared.
+- **gosec joins `golangci.yml` one rule at a time, under `settings.gosec.includes`, never whole.**
+  On 2026-12-25, golangci-lint 2.16.0 ran gosec 2.30.0 alone over the 44 Go modules of the active
+  repos and reported 1,696 findings. Of those, 1,310 came from four rules: G304 on a file path
+  from a variable, G301 and G306 on a file or directory mode, and G204 on a subprocess started
+  with a variable. A CLI does each on purpose, as with ruff's S603. The included rules are the
+  hazards that the fleet never commits on purpose. They cover SQL built with a format string, TLS
+  verification off, broken ciphers, an HTTP server with no timeout, and an unchecked SSH host key.
+  G702 stays out, because it flags a tool that execs itself or `$EDITOR`. G204 reports the same
+  line and hides G702's finding, so G702 reads as clean until G204 is excluded. G401, G501 and
+  G505 stay out, because md5 and sha1 have uses that a protocol requires, such as a hashed
+  `known_hosts` name. Go has no counterpart to Python's `usedforsecurity=False`. G202 stays out,
+  because it flags a constant SQL fragment joined to placeholders. A rule joins after the sweep
+  that brings every module to zero on it.
 - **`rust-toolchain.toml` is the one template the declaration fills.** Its channel is
   `languages.rust.toolchain`, named by the entry's `toolchainOf`. A declaration without one refuses
   every Rust repo, because a channel rustup cannot resolve fails every cargo call there.
