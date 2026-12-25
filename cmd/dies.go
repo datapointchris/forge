@@ -14,7 +14,7 @@ import (
 
 	"github.com/datapointchris/forge/dies"
 	"github.com/datapointchris/forge/reconcile"
-	"github.com/datapointchris/forge/timewindow"
+	"github.com/datapointchris/goclikit/timewindow"
 )
 
 var (
