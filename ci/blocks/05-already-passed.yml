@@ -34,8 +34,9 @@
       # request's run tests the pull request merged into its base, and its
       # title records that merge. A run whose title records none counts for
       # nothing. A run counts only where every job but this one concluded
-      # success. A draft's run skips every job and still concludes success, so
-      # that run counts for nothing.
+      # success. A job named with CANCEL_JOBS is left out of that count, because
+      # it runs only once another job fails. A draft's run skips every job and
+      # still concludes success, so that run counts for nothing.
       #
       # Where CACHE_KEY_FILES matches a file this push changed, every job runs,
       # so that its run saves the cache that key names on this branch.
@@ -52,6 +53,7 @@
           GH_TOKEN: ${{ github.token }}
           OWN_JOB: "{{title}}"
           WORKFLOW_FILE: "{{workflowfile}}"
+          CANCEL_JOBS: "{{canceljobs}}"
           CACHE_KEY_FILES: '{{cachekeyfiles}}'
         run: |
           passed=false
@@ -112,7 +114,7 @@
                 continue
               fi
               if ! body=$(api "actions/runs/$run/jobs?per_page=100") ||
-                ! verdict=$(jq -r --arg own "$OWN_JOB" '[.jobs[] | select(.name != $own)] | length > 0 and all(.conclusion == "success")' <<<"$body"); then
+                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" '[.jobs[] | select(.name != $own and (.name | startswith($cancel) | not))] | length > 0 and all(.conclusion == "success")' <<<"$body"); then
                 unread+=("the jobs of run $run")
                 continue
               fi

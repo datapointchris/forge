@@ -616,12 +616,13 @@ func Generate(
 	lines = append(
 		lines,
 		"",
-		"# actions: write lets a failed job cancel the rest of its run. A workflow",
-		"# that calls this one grants it to the calling job, as GrantValidateCallers",
-		"# writes.",
+		"# Every job reads the repo and writes nothing. A cancel-run-after job alone",
+		"# holds actions: write, and runs nothing but the request that cancels the",
+		"# run. A workflow that calls this one grants that scope to the calling job,",
+		"# as GrantValidateCallers writes.",
 		"permissions:",
+		"  contents: read",
 	)
-	lines = append(lines, permissionLines(validateScopes, "  ", false)...)
 	lines = append(lines, "")
 	highest := highestFloor(pythonFloors)
 	if highest != "" {
@@ -920,13 +921,13 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if section, ok := customSections["after:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	return append(lines, "", cancelRunOnFailure)
+	return append(lines, cancelJobLines(j.name, runners)...)
 }
 
 // alreadyPassedLines is AlreadyPassedJob's lines. It starts no container, so it
 // takes the hooks job's runner. It reads GitHub's API alone, so it checks
-// nothing out, and its token writes nothing. It carries no step that cancels
-// the run, because in a release the run is the release.
+// nothing out, and its token writes nothing. No job cancels the run after it,
+// because in a release the run is the release.
 func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners Runners) ([]string, error) {
 	block, err := loadBlock(blocksFS, AlreadyPassedJob)
 	if err != nil {
@@ -944,6 +945,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		"{{title}}", title,
 		"{{workflowfile}}", filepath.Base(WorkflowPath),
 		"{{cachekeyfiles}}", keys,
+		"{{canceljobs}}", cancelJobTitlePrefix,
 	).Replace(stripDescription(block))
 	lines := []string{
 		"",
@@ -953,6 +955,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
 		"    timeout-minutes: 5",
 		"    permissions:",
+		"      # The find step lists this workflow's earlier runs and their jobs.",
 	}
 	lines = append(lines, permissionLines(validateScopes, "      ", true)...)
 	return append(lines,
@@ -981,25 +984,50 @@ const testedCommitTitle = "${{ github.event_name == 'pull_request' && format('{0
 // runner keeps these caches on its own disk, so there every push may skip.
 const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
 
-// cancelRunOnFailure is every job's last step. GitHub cancels the other jobs of
-// a run only inside one matrix, so without it a failed job leaves its siblings
-// holding runners until they finish. In a called workflow the run id is the
-// caller's, so a release ends before any job that waits on this one starts.
-// Every release workflow's tagging job waits on validate, so no tag is left
-// without its release. GitHub then concludes the run as canceled. fleet's CI
-// reader counts a canceled run that holds a failed job as failed. Its marker
-// ends the job's after: section, so a regeneration reads that section back
-// without this step.
-const cancelRunOnFailure = `      # generated:cancel-run-on-failure
-      - name: Cancel the rest of this run, since this job failed
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          curl -fsS -X POST
-          -H "Authorization: Bearer $GH_TOKEN"
-          -H "Accept: application/vnd.github+json"
-          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"`
+// CancelJobPrefix opens the id of the job that cancels a run once the job it is
+// named after fails.
+const CancelJobPrefix = "cancel-run-after-"
+
+// cancelJobTitlePrefix opens every cancel job's name in the run's listing. The
+// already-passed block's find step leaves out each job whose name opens with
+// it, because a cancel job concludes skipped in a run that passed.
+const cancelJobTitlePrefix = "Cancel the run when "
+
+// cancelJobLines is the job that cancels the rest of a run once job fails.
+// GitHub cancels the other jobs of a run only inside one matrix, so without it
+// a failed job leaves its siblings holding runners until they finish. It is a
+// job of its own, one per job, so that actions: write sits beside no code but
+// its one request: the job it follows runs a repo's hooks, tests and install
+// scripts. One job needing every other would start only once all of them
+// ended. It starts no container, so it takes the hooks job's runner. In a
+// called workflow the run id is the caller's, so a release ends before any job
+// that waits on this one starts. Every release workflow's tagging job waits on
+// validate, so no tag is left without its release. GitHub then concludes the
+// run as canceled. fleet's CI reader counts a canceled run that holds a failed
+// job as failed.
+func cancelJobLines(job string, runners Runners) []string {
+	return []string{
+		"",
+		fmt.Sprintf("  %s%s:", CancelJobPrefix, job),
+		fmt.Sprintf("    name: %q", cancelJobTitlePrefix+job+" fails"),
+		"    if: failure()",
+		"    needs: " + job,
+		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    timeout-minutes: 2",
+		"    permissions:",
+		"      # The cancel request below is the one call any job makes with it.",
+		"      actions: write",
+		"    steps:",
+		"      - name: Cancel the rest of this run",
+		"        env:",
+		"          GH_TOKEN: ${{ github.token }}",
+		"        run: >-",
+		"          curl -fsS -X POST",
+		`          -H "Authorization: Bearer $GH_TOKEN"`,
+		`          -H "Accept: application/vnd.github+json"`,
+		`          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"`,
+	}
+}
 
 // HooksJob names the job running the repo's pre-commit hooks, and the block it
 // is built from.
@@ -1089,6 +1117,9 @@ const hookPlaceholder = "{{hook}}"
 // applyHooks repeats the hooks block's hook step once per hook, a blank line
 // apart. That step runs from the first line naming hookPlaceholder to the next
 // blank line, so the comments above it are written once.
+//
+// The step's env holds GITHUB_TOKEN alone, and only a hook that callsGitHub
+// keeps it. Every other hook runs third-party code, which gets no token.
 func applyHooks(block string, hooks []string) (string, error) {
 	lines := strings.Split(block, "\n")
 	start := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, hookPlaceholder) })
@@ -1099,12 +1130,27 @@ func applyHooks(block string, hooks []string) (string, error) {
 	for end < len(lines) && strings.TrimSpace(lines[end]) != "" {
 		end++
 	}
-	template := strings.Join(lines[start:end], "\n")
+	withToken := strings.Join(lines[start:end], "\n")
+	tokenless := strings.Join(slices.DeleteFunc(slices.Clone(lines[start:end]), func(line string) bool {
+		field := strings.TrimSpace(line)
+		return field == "env:" || strings.HasPrefix(field, "GITHUB_TOKEN:")
+	}), "\n")
 	steps := make([]string, len(hooks))
 	for i, hook := range hooks {
+		template := tokenless
+		if callsGitHub(hook) {
+			template = withToken
+		}
 		steps[i] = strings.ReplaceAll(template, hookPlaceholder, hook)
 	}
 	return strings.Join(slices.Concat(lines[:start], []string{strings.Join(steps, "\n\n")}, lines[end:]), "\n"), nil
+}
+
+// callsGitHub reports whether hook is tflint, at the root or suffixed with a
+// component's directory. Its --init installs the plugins a .tflint.hcl names
+// from GitHub, which rate-limits a runner that does not authenticate.
+func callsGitHub(hook string) bool {
+	return hook == "tflint" || strings.HasPrefix(hook, "tflint-")
 }
 
 // applyForgeFiles resolves the hooks block's {{forgefiles}} placeholder to a
