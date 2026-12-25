@@ -75,6 +75,7 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 			pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, "go",
 			append(allBut(AlreadyPassedJob), CancelJobPrefix+"go"),
 		},
+		"a push whose already-passed job fails":           {release["github"].(map[string]any), func(*testing.T) string { return "" }, AlreadyPassedJob, every},
 		"a push whose tree its pull request's run passed": {release["github"].(map[string]any), answer(func(map[string]any) {}), "", []string{AlreadyPassedJob}},
 		"a push whose tree differs from the one its pull request's run tested": {release["github"].(map[string]any), answer(func(api map[string]any) {
 			api["git/commits/"+recordedTested] = map[string]any{"sha": recordedTested, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
@@ -119,9 +120,11 @@ func (n *needsList) UnmarshalYAML(node *yaml.Node) error {
 // started, sorted. Each started job passes but failing, which fails, and
 // already-passed's output is what passed answers once it starts. GitHub prepends success() to a condition naming
 // no status function, and success() holds where every needed job passed.
+// failure() holds where any ancestor failed, as GitHub documents for a job.
 func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, passed func() string, failing string) []string {
 	t.Helper()
 	results := map[string]map[string]any{}
+	ancestorFailed := map[string]bool{}
 	for len(results) < len(jobs) {
 		progressed := false
 		for name, job := range jobs {
@@ -133,8 +136,9 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, 
 			for _, need := range job.Needs {
 				needs[need] = results[need]
 				succeeded = succeeded && results[need]["result"] == "success"
-				failed = failed || results[need]["result"] == "failure"
+				failed = failed || results[need]["result"] == "failure" || ancestorFailed[need]
 			}
+			ancestorFailed[name] = failed
 			condition := bareExpression(job.If)
 			if !statusFunctionRE.MatchString(condition) {
 				condition = "success() && (" + cmp.Or(condition, "true") + ")"

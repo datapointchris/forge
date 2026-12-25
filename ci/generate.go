@@ -616,13 +616,13 @@ func Generate(
 	lines = append(
 		lines,
 		"",
-		"# Every job reads the repo and writes nothing. A cancel-run-after job alone",
-		"# holds actions: write, and runs nothing but the request that cancels the",
-		"# run. A workflow that calls this one grants that scope to the calling job,",
-		"# as GrantValidateCallers writes.",
+		"# The workflow's token reads the repo and writes nothing. A job that needs",
+		"# more declares it: each cancel-run-after job holds actions: write alone, for",
+		"# the one request that cancels the run. A workflow that calls this one grants",
+		"# that scope to the calling job, as GrantValidateCallers writes.",
 		"permissions:",
-		"  contents: read",
 	)
+	lines = append(lines, permissionLines(workflowScopes, "  ", false)...)
 	lines = append(lines, "")
 	highest := highestFloor(pythonFloors)
 	if highest != "" {
@@ -1001,22 +1001,26 @@ const cancelJobTitlePrefix = "Cancel the run when "
 // scripts. One job needing every other would start only once all of them
 // ended. It starts no container, so it takes the hooks job's runner. In a
 // called workflow the run id is the caller's, so a release ends before any job
-// that waits on this one starts. Every release workflow's tagging job waits on
+// that waits on this one starts. A job's failure() also holds once any ancestor
+// fails, and already-passed is every job's ancestor, so the condition names the
+// one job's own result. Every release workflow's tagging job waits on
 // validate, so no tag is left without its release. GitHub then concludes the
 // run as canceled. fleet's CI reader counts a canceled run that holds a failed
 // job as failed.
 func cancelJobLines(job string, runners Runners) []string {
-	return []string{
+	lines := []string{
 		"",
 		fmt.Sprintf("  %s%s:", CancelJobPrefix, job),
 		fmt.Sprintf("    name: %q", cancelJobTitlePrefix+job+" fails"),
-		"    if: failure()",
+		fmt.Sprintf("    if: ${{ failure() && needs.%s.result == 'failure' }}", job),
 		"    needs: " + job,
 		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
 		"    timeout-minutes: 2",
 		"    permissions:",
 		"      # The cancel request below is the one call any job makes with it.",
-		"      actions: write",
+	}
+	lines = append(lines, permissionLines(cancelJobScopes, "      ", false)...)
+	return append(lines,
 		"    steps:",
 		"      - name: Cancel the rest of this run",
 		"        env:",
@@ -1026,7 +1030,7 @@ func cancelJobLines(job string, runners Runners) []string {
 		`          -H "Authorization: Bearer $GH_TOKEN"`,
 		`          -H "Accept: application/vnd.github+json"`,
 		`          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"`,
-	}
+	)
 }
 
 // HooksJob names the job running the repo's pre-commit hooks, and the block it
@@ -1118,8 +1122,9 @@ const hookPlaceholder = "{{hook}}"
 // apart. That step runs from the first line naming hookPlaceholder to the next
 // blank line, so the comments above it are written once.
 //
-// The step's env holds GITHUB_TOKEN alone, and only a hook that callsGitHub
-// keeps it. Every other hook runs third-party code, which gets no token.
+// A hook that callsGitHub keeps the step's GITHUB_TOKEN. Every other hook's
+// step drops it, so third-party code holds a token only where GitHub's rate
+// limit demands one.
 func applyHooks(block string, hooks []string) (string, error) {
 	lines := strings.Split(block, "\n")
 	start := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, hookPlaceholder) })
@@ -1131,10 +1136,7 @@ func applyHooks(block string, hooks []string) (string, error) {
 		end++
 	}
 	withToken := strings.Join(lines[start:end], "\n")
-	tokenless := strings.Join(slices.DeleteFunc(slices.Clone(lines[start:end]), func(line string) bool {
-		field := strings.TrimSpace(line)
-		return field == "env:" || strings.HasPrefix(field, "GITHUB_TOKEN:")
-	}), "\n")
+	tokenless := strings.Join(withoutToken(lines[start:end]), "\n")
 	steps := make([]string, len(hooks))
 	for i, hook := range hooks {
 		template := tokenless
@@ -1144,6 +1146,19 @@ func applyHooks(block string, hooks []string) (string, error) {
 		steps[i] = strings.ReplaceAll(template, hookPlaceholder, hook)
 	}
 	return strings.Join(slices.Concat(lines[:start], []string{strings.Join(steps, "\n\n")}, lines[end:]), "\n"), nil
+}
+
+// withoutToken is a step's lines with no GITHUB_TOKEN, and with no env: where
+// the token was all it held.
+func withoutToken(step []string) []string {
+	kept := slices.DeleteFunc(slices.Clone(step), func(line string) bool {
+		return strings.HasPrefix(strings.TrimSpace(line), "GITHUB_TOKEN:")
+	})
+	indent := func(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
+	return slices.DeleteFunc(kept, func(line string) bool {
+		at := slices.Index(kept, line)
+		return strings.TrimSpace(line) == "env:" && (at+1 == len(kept) || indent(kept[at+1]) <= indent(line))
+	})
 }
 
 // callsGitHub reports whether hook is tflint, at the root or suffixed with a

@@ -430,8 +430,8 @@ Each read's status is tested apart from jq's, a failed read is named in the log,
 stays false, so an unknown costs a repeat run. `already-passed` itself still passes, and a caller
 with `needs: validate` reads one passed job beside skipped ones as success. chris-birch's deploy
 run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `validateScopes` lists the
-token scopes the workflow's jobs use, and the read-only block on `already-passed` and
-`GrantValidateCallers` both render from it. It holds no `pull-requests: read`. A called job
+token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`. The
+read-only block on `already-passed` and `GrantValidateCallers` both render from it. It holds no `pull-requests: read`. A called job
 cannot ask for more than its caller grants, so where the pull request read is refused, the second
 parent is the only candidate.
 
@@ -451,8 +451,10 @@ start on each event.
 
 **Each rendered job is followed by `cancel-run-after-<job>`, which cancels the run once that job
 fails.** GitHub cancels a run's other jobs only inside one matrix, so a failed job would otherwise
-leave its siblings holding runners. The cancel job needs its one job, runs on `if: failure()`, and
-holds `actions: write` as its only permission. Its one step is the cancel request. The workflow's
+leave its siblings holding runners. The cancel job needs its one job and holds `actions: write` as
+its only permission. Its one step is the cancel request. Its `if:` is `failure()` and that job's
+own `failure` result, because a job's `failure()` also holds once any ancestor fails, and
+`already-passed` is every job's ancestor. The workflow's
 own `permissions:` is `contents: read` alone, so no job that runs a repo's hooks, tests or install
 scripts holds a token that can cancel or re-run a workflow. `cancelJobLines` says why there is one
 per job. It takes the hooks job's runner, so on a self-hosted pool whose every seat is taken, the

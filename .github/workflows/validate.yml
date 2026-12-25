@@ -18,10 +18,10 @@ concurrency:
   group: validate-${{ github.event_name == 'pull_request' && contains(github.workflow_ref, '/.github/workflows/validate.yml@') && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && contains(github.workflow_ref, '/.github/workflows/validate.yml@') && github.event.action == 'synchronize' }}
 
-# Every job reads the repo and writes nothing. A cancel-run-after job alone
-# holds actions: write, and runs nothing but the request that cancels the
-# run. A workflow that calls this one grants that scope to the calling job,
-# as GrantValidateCallers writes.
+# The workflow's token reads the repo and writes nothing. A job that needs
+# more declares it: each cancel-run-after job holds actions: write alone, for
+# the one request that cancels the run. A workflow that calls this one grants
+# that scope to the calling job, as GrantValidateCallers writes.
 permissions:
   contents: read
 
@@ -253,7 +253,7 @@ jobs:
 
   cancel-run-after-go:
     name: "Cancel the run when go fails"
-    if: failure()
+    if: ${{ failure() && needs.go.result == 'failure' }}
     needs: go
     runs-on: ubuntu-26.04
     timeout-minutes: 2
@@ -692,7 +692,7 @@ jobs:
 
   cancel-run-after-hooks:
     name: "Cancel the run when hooks fails"
-    if: failure()
+    if: ${{ failure() && needs.hooks.result == 'failure' }}
     needs: hooks
     runs-on: ubuntu-26.04
     timeout-minutes: 2
@@ -894,7 +894,7 @@ jobs:
 
   cancel-run-after-added-findings:
     name: "Cancel the run when added-findings fails"
-    if: failure()
+    if: ${{ failure() && needs.added-findings.result == 'failure' }}
     needs: added-findings
     runs-on: ubuntu-26.04
     timeout-minutes: 2

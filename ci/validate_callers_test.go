@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"cmp"
 	"maps"
 	"os"
 	"strings"
@@ -35,6 +36,7 @@ func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 	for name, job := range generated.Jobs {
 		for scope, access := range job.Permissions {
 			if access != "write" {
+				asked[scope] = cmp.Or(asked[scope], access)
 				continue
 			}
 			asked[scope] = access
