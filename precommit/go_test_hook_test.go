@@ -77,8 +77,8 @@ func TestReadsOneListedAndOneKeptVariable(t *testing.T) {
 	}
 }
 
-// Every block lands in every repo's config, universal tools' repos among them,
-// and those name nothing of the fleet's.
+// A block lands in every repo whose stack it serves, universal tools' repos
+// among them, and those name nothing of the fleet's.
 func TestNoBlockNamesAFleetVariable(t *testing.T) {
 	blocks := realBlocks(t)
 	err := fs.WalkDir(blocks, ".", func(path string, entry fs.DirEntry, err error) error {

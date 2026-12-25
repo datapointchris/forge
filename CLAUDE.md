@@ -311,10 +311,10 @@ path from the head of `PATH` and the caller's trace context, which every repo me
 variables belong to the environment a repo is worked in, so the repo names them in that file at
 its root, one per line, each with a comment after the name. The entry takes each line's leading
 name and unsets it, and a repo without the file runs as before. The block names only the file, so
-a universal tool's hook names nothing of the fleet's. `TestNoBlockNamesAFleetVariable` holds every
-block to that. `TestTheGoTestHookRunsWithoutTheListedVariablesAndKeepsItsResult` runs the entry
-twice on a scratch module and requires `(cached)`. *Rejected:* a registry key rendered into the
-entry. Each change to the list would then take a registry edit and a regeneration, away from the
+a universal tool's hook names nothing of the fleet's. `TestNoBlockNamesAFleetVariable` refuses a
+block that names a `FLEET_` variable.
+`TestTheGoTestHookRunsWithoutTheListedVariablesAndKeepsItsResult` runs the entry twice on a scratch
+module and requires `(cached)`. *Rejected:* a registry key rendered into the entry. Each change to the list would then take a registry edit and a regeneration, away from the
 repo's own tests of what its code reads.
 
 **gitleaks runs beside detect-private-key in every repo, over the files that pre-commit passes.**
