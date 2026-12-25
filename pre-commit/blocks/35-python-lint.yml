@@ -16,7 +16,7 @@
   # The probe takes the same flags, because `uv run` syncs exactly, and a probe
   # without them would uninstall what the check then installs again.
   #
-  # No --install-types: mypy installs stubs with `python -m pip`, and a uv
+  # mypy's own stub installer stays off. It runs `python -m pip`, and a uv
   # environment holds no pip. A repo declares its typeshed stubs in a group.
   #
   # mypy runs only where the project declares it. Without the guard, `uv run`
