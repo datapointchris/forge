@@ -52,18 +52,16 @@ def test_forces_a_key_the_record_already_claims():
 def test_reports_a_conflict_rather_than_inverting_a_project_value():
     """A key the project set, and the record does not claim, is not forge's.
 
-    Built from lambda-durable-functions, which sets `ignore_missing_imports =
-    false` under a comment explaining that an unresolved SDK import turns every
-    decorated handler into Any. The first sync inverted the value and left the
-    comment arguing for the old one, so the file asserted both.
+    A project value usually sits under a comment arguing for it. Inverting the
+    value and keeping the comment leaves a file that asserts both.
     """
     target, conflicts = sync_conflicts(
-        '[mypy]\nignore_missing_imports = true\npretty = true\n',
-        '[mypy]\nignore_missing_imports = false\n',
+        '[mypy]\ncheck_untyped_defs = true\npretty = true\n',
+        '[mypy]\ncheck_untyped_defs = false\n',
     )
 
-    assert conflicts == [(('mypy', 'ignore_missing_imports'), False, True)]
-    assert target['mypy']['ignore_missing_imports'] is False
+    assert conflicts == [(('mypy', 'check_untyped_defs'), False, True)]
+    assert target['mypy']['check_untyped_defs'] is False
     # The rest of the standard still lands; one disagreement stops one key.
     assert target['mypy']['pretty'] is True
     # And forge never claims what it did not write, so retraction cannot reach it.
@@ -72,13 +70,13 @@ def test_reports_a_conflict_rather_than_inverting_a_project_value():
 
 def test_a_conflicted_key_stays_out_of_the_record_across_repeat_syncs():
     """The conflict does not decay into an adoption on the second run."""
-    standard = '[mypy]\nignore_missing_imports = true\n'
-    target, _ = sync_conflicts(standard, '[mypy]\nignore_missing_imports = false\n')
+    standard = '[mypy]\ncheck_untyped_defs = true\n'
+    target, _ = sync_conflicts(standard, '[mypy]\ncheck_untyped_defs = false\n')
 
     _, conflicts = apply_standard(tomlkit.parse(standard), target)
 
-    assert conflicts == [(('mypy', 'ignore_missing_imports'), False, True)]
-    assert target['mypy']['ignore_missing_imports'] is False
+    assert conflicts == [(('mypy', 'check_untyped_defs'), False, True)]
+    assert target['mypy']['check_untyped_defs'] is False
 
 
 def test_adopts_a_key_the_project_already_agrees_on():
@@ -262,8 +260,8 @@ def test_a_conflict_alone_is_reported_under_current():
     with tempfile.TemporaryDirectory() as tmp:
         standard_path = Path(tmp) / 'standard.toml'
         target_path = Path(tmp) / 'pyproject.toml'
-        standard_path.write_text('[tool.mypy]\nignore_missing_imports = true\npretty = true\n')
-        target_path.write_text('[tool.mypy]\nignore_missing_imports = false\n')
+        standard_path.write_text('[tool.mypy]\ncheck_untyped_defs = true\npretty = true\n')
+        target_path.write_text('[tool.mypy]\ncheck_untyped_defs = false\n')
 
         # The first run adopts `pretty` and writes the record, so the file moves.
         assert main([str(standard_path), str(target_path)]) == 0
@@ -271,7 +269,7 @@ def test_a_conflict_alone_is_reported_under_current():
 
         report = run_main([str(standard_path), str(target_path)])
         assert report['status'] == 'current'
-        assert report['conflicts'] == [{'key': 'mypy.ignore_missing_imports', 'project': 'false', 'standard': 'true'}]
+        assert report['conflicts'] == [{'key': 'mypy.check_untyped_defs', 'project': 'false', 'standard': 'true'}]
         assert target_path.read_text() == settled
 
 

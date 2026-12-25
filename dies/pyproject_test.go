@@ -116,27 +116,23 @@ func TestPyprojectKeepsTheProjectsOwnSettings(t *testing.T) {
 	}
 }
 
-// The key is `mypy.ignore_missing_imports` because the real template sets it.
+// The key is `mypy.check_untyped_defs` because the real template sets it.
 // A synthetic key would prove the conflict machinery runs and nothing about the
 // standard this die actually deploys. A gate over a configuration has to probe
 // a member of the population that configuration selects.
-//
-// Built from lambda-durable-functions, which sets it to false under a comment
-// explaining that an unresolved SDK import turns every decorated handler into
-// Any and hides the call-arity errors basedpyright reports.
 func TestPyprojectReportsADisagreementItMayNotRepair(t *testing.T) {
 	ctx := t.Context()
 	requireUV(t)
 	target := fixture(t, stacks("python"), map[string]string{
 		"pyproject.toml": "[project]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n" +
-			"[tool.mypy]\nignore_missing_imports = false\n",
+			"[tool.mypy]\ncheck_untyped_defs = false\n",
 	})
 
 	measured := reconcile.Assess(ctx, target, Pyproject{})
 
 	var conflict *reconcile.Change
 	for i, change := range measured.Changes {
-		if strings.Contains(change.Item, "ignore_missing_imports") {
+		if strings.Contains(change.Item, "check_untyped_defs") {
 			conflict = &measured.Changes[i]
 		}
 	}
@@ -160,8 +156,8 @@ func TestPyprojectApplyLeavesADisagreedValueAlone(t *testing.T) {
 	requireUV(t)
 	target := fixture(t, stacks("python"), map[string]string{
 		"pyproject.toml": "[project]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n" +
-			"[tool.mypy]\n# An unresolved import must fail rather than become Any.\n" +
-			"ignore_missing_imports = false\n",
+			"[tool.mypy]\n# The generated clients' bodies are untyped until their schema is.\n" +
+			"check_untyped_defs = false\n",
 	})
 
 	outcomes := applyAll(t, target, Pyproject{})
@@ -176,16 +172,16 @@ func TestPyprojectApplyLeavesADisagreedValueAlone(t *testing.T) {
 	if !strings.Contains(got, "pretty = true") {
 		t.Fatalf("the merge did not run: the standard's own mypy key is absent:\n%s", got)
 	}
-	if !strings.Contains(got, "ignore_missing_imports = false") {
+	if !strings.Contains(got, "check_untyped_defs = false") {
 		t.Errorf("apply inverted a value the project chose:\n%s", got)
 	}
 	// The comment argues for the value beneath it. Inverting one and keeping the
 	// other is what left a file asserting two contradictory things.
-	if !strings.Contains(got, "must fail rather than become Any") {
+	if !strings.Contains(got, "untyped until their schema is") {
 		t.Errorf("apply dropped the comment explaining the value:\n%s", got)
 	}
 	// Never recorded, so retraction cannot reach it on a later run either.
-	if strings.Contains(got, `["mypy", "ignore_missing_imports"]`) {
+	if strings.Contains(got, `["mypy", "check_untyped_defs"]`) {
 		t.Errorf("forge claimed a key it did not write:\n%s", got)
 	}
 }

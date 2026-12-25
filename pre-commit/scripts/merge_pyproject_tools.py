@@ -48,7 +48,7 @@ Usage: merge_pyproject_tools.py [--check] [--pin NAME==VERSION ...] <standard.to
 stdout is one JSON object, and forge's pyproject die is its reader:
 
     {"status": "would-update",
-     "conflicts": [{"key": "mypy.ignore_missing_imports", "project": "false", "standard": "true"}],
+     "conflicts": [{"key": "mypy.check_untyped_defs", "project": "false", "standard": "true"}],
      "retracted": ["ruff.lint.select"],
      "patch": "--- pyproject.toml (current)\\n+++ ..."}
 
