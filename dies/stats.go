@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/datapointchris/forge/config"
-	"github.com/datapointchris/forge/timewindow"
+	"github.com/datapointchris/goclikit/timewindow"
 )
 
 // StatsPath is the run log under forge's data directory, which `dies stats`
