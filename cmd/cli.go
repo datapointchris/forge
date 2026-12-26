@@ -54,9 +54,9 @@ binary is on PATH. A repo declares one as binary in its registry entry, as a
 pyproject.toml [project.scripts] key, or as binary: or project_name: in its
 goreleaser config. The first of those found on PATH is the one read.
 
-A repo whose declared binary is not on PATH is listed on stderr, or under
-unresolved with --json. A repo that declares none is not listed, because it
-ships no command.`,
+A repo whose declared binary is not on PATH, or printed no help, is listed on
+stderr with the step that gets it read, or under unresolved with --json. A repo
+that declares none is not listed, because it ships no command.`,
 	Example: "  forge cli spec\n  forge cli spec alpha beta --json",
 	RunE:    runCLISpec,
 }
@@ -151,7 +151,7 @@ func runCLISnapshot(cmd *cobra.Command, args []string) error {
 	// A snapshot holds surfaces only, so a repo with no binary is reported here
 	// rather than written into it where nothing ever read it back.
 	for _, u := range unresolved {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no binary on PATH for %s (tried %v)\n", u.Repo, u.Tried)
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), u.Diagnosis())
 	}
 	return nil
 }
@@ -272,7 +272,7 @@ func resolveTools(cmd *cobra.Command, args []string, opts clisurface.Options) ([
 		if err != nil {
 			// Discovery saw the binary on PATH, so failing to read it now is a
 			// gap in this run rather than a reason to abandon the sweep.
-			unresolved = append(unresolved, cliaudit.Unresolved{Repo: c.Repo, Tried: []string{c.Binary}})
+			unresolved = append(unresolved, cliaudit.Unresolved{Repo: c.Repo, Tried: []string{c.Binary}, Unreadable: true})
 			continue
 		}
 		tools = append(tools, tool)
@@ -299,7 +299,7 @@ func runCLISpec(cmd *cobra.Command, args []string) error {
 	// A repo whose binary was not found is a diagnostic, not data — it belongs
 	// on stderr so `forge cli spec | ...` stays parseable.
 	for _, u := range unresolved {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no binary on PATH for %s (tried %v)\n", u.Repo, u.Tried)
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), u.Diagnosis())
 	}
 	return nil
 }

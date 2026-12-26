@@ -1,6 +1,7 @@
 package cliaudit
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,9 +26,25 @@ type Candidate struct {
 // A repo with no declared entry point is not listed — that is a library, a
 // config repo, or a webapp without a CLI, and there are far more of those than
 // there are tools.
+//
+// Unreadable marks the other way a declared tool goes unread: its binary is on
+// PATH, and it printed no help when the surface was read.
 type Unresolved struct {
-	Repo  string
-	Tried []string
+	Repo       string
+	Tried      []string
+	Unreadable bool `json:",omitempty"`
+}
+
+// Diagnosis is the line a person reads for the repo, naming the step that
+// gets its surface read. A binary that printed no help can fail for many
+// reasons this cannot tell apart, so that line names the call that was made
+// and blames none of them.
+func (u Unresolved) Diagnosis() string {
+	if u.Unreadable && len(u.Tried) > 0 {
+		return fmt.Sprintf("%s: %s is on PATH but printed no help. Run `%s --help` to see why.", u.Repo, u.Tried[0], u.Tried[0])
+	}
+	return fmt.Sprintf("%s: no %s on PATH. Install %s, or set binary in %s's registry entry to the command it installs.",
+		u.Repo, strings.Join(u.Tried, " or "), u.Tried[0], u.Repo)
 }
 
 var (
