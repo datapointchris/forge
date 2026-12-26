@@ -164,6 +164,7 @@ func TestAPublicRepoRunsOnTheImageTheDeclarationPins(t *testing.T) {
 // silent until it fails the repo's hook on the next commit.
 func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 	manifest := testManifest(t)
+	manifest.SelfHostedLabels = []string{"self-hosted", "release", "daemon-free"}
 	for _, runner := range []Runner{Hosted(manifest), SelfHosted} {
 		workflow, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", nil, Ungated, nil, Everywhere(runner))
 		if err != nil {
@@ -193,6 +194,16 @@ func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 		if runner.IsSelfHosted() && !slices.Contains(parsed.SelfHostedRunner.Labels, DockerLabel) {
 			t.Errorf("a private repo's self-hosted-runner.labels is %v, without %q for a hand-written job starting a container",
 				parsed.SelfHostedRunner.Labels, DockerLabel)
+		}
+		// A hand-written job asks for any label of the vocabulary, and the
+		// vocabulary repeats self-hosted, which the list holds once.
+		vocabulary := slices.Contains(parsed.SelfHostedRunner.Labels, "release") && slices.Contains(parsed.SelfHostedRunner.Labels, "daemon-free")
+		if vocabulary != runner.IsSelfHosted() {
+			t.Errorf("%s: self-hosted-runner.labels is %v; the vocabulary's labels belong on a private repo's list alone",
+				runner, parsed.SelfHostedRunner.Labels)
+		}
+		if runner.IsSelfHosted() && strings.Count(config, "    - self-hosted\n") != 1 {
+			t.Errorf("self-hosted is declared more than once:\n%s", config)
 		}
 	}
 }
