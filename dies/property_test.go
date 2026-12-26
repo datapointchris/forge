@@ -27,10 +27,11 @@ func driftedDirectory(t *testing.T) reconcile.Target {
 
 // driftedStacks puts a Go module beside the Python project, with a Dockerfile
 // on a floating golang tag, so gomod reads both files it can write. It declares
-// the OpenBao login, so openbao-login has a missing script to find.
+// the OpenBao login, so openbao-login has a missing script to find. A site at
+// the root puts the mkdocs block in the config the precommit die renders.
 func driftedStacks() *config.Toolchain {
 	declared := stacks("python")
-	declared.Components = append(declared.Components, config.Component{Stack: "go", Dir: "api"})
+	declared.Components = append(declared.Components, config.Component{Stack: "go", Dir: "api"}, config.Component{Stack: "mkdocs", Dir: "."})
 	declared.OpenBaoLogin = true
 	return declared
 }

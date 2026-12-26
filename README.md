@@ -191,6 +191,12 @@ session id that the environment sets anew would make each package that reads it 
 hook also runs without git's exec path at the head of `PATH` and without the caller's trace
 context, which every repo meets.
 
+A `mkdocs` component builds its site with `mkdocs build --strict` at each commit that changes its
+`mkdocs.yml` or a file under its `docs/`. A broken link, anchor or nav entry then refuses the commit
+rather than failing the deploy. The build runs from the component's directory, with the mkdocs that
+the project's own dependency groups or extras install. A project that declares no mkdocs fails the
+hook. The stack gets no CI job, because the hooks job runs the hook.
+
 The same die deploys the tool configs those hooks read, from `pre-commit/configs/`. Where the
 registry declares the repo, it installs the git hooks for every stage the config names, because an
 uninstalled stage is hooks that silently never run.

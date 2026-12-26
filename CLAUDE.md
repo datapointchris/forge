@@ -335,6 +335,15 @@ whose per-platform packages carry the release binary from the npm registry. The 
 `hooks` stays the one declaration of the release: `hookPinnedTools` maps the package to that repo,
 and `ApplyDependencyVersions` fills the quoted item with its rev.
 
+**The mkdocs block runs the project's own mkdocs as `python -m mkdocs`, never a bare `uv run
+mkdocs`.** Where the project declares no mkdocs, uv falls back to one on `PATH`. A workstation's
+then passes the commit, and a runner has none. The hook takes the mypy hook's uv flags, so a repo
+may keep mkdocs in a docs group that a plain `uv run` leaves out. `--directory {{dir}}` builds from
+the component's `mkdocs.yml` and finds the project from there. Its `files` selects only the
+component's `docs/` and `mkdocs.yml`. So a page that `docs/` reaches through a symlink into another
+directory changes no file the hook selects. The stack has no CI block. The hooks job installs uv
+for every repo and runs the hook by id.
+
 **Every template in `pre-commit/configs/` that forge deploys whole carries `# forge-managed` on its
 first line.** `handWritten` reads it, and a file at a managed path without it is reported rather
 than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). The exception is a file
