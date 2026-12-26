@@ -138,15 +138,19 @@ binaries:
   - name: jq
     version: fixture-jq
     sha256: "4444444444444444444444444444444444444444444444444444444444444444"
+    sha256_arm64: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
   - name: yq
     version: fixture-yq
     sha256: "5555555555555555555555555555555555555555555555555555555555555555"
+    sha256_arm64: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
   - name: rg
     version: fixture-rg
     sha256: "6666666666666666666666666666666666666666666666666666666666666666"
+    sha256_arm64: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
   - name: cargo_audit
     version: fixture-cargo-audit
     sha256: "7777777777777777777777777777777777777777777777777777777777777777"
+    sha256_arm64: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   - name: terraform
     version: fixture-terraform
   - name: tofu
@@ -154,9 +158,11 @@ binaries:
   - name: docker_compose
     version: fixture-docker-compose
     sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    sha256_arm64: "0000000000000000000000000000000000000000000000000000000000000000"
   - name: trivy
     version: fixture-trivy
     sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    sha256_arm64: "1111111111111111111111111111111111111111111111111111111111111111"
 
 runtimes:
   - name: node

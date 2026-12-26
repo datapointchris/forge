@@ -53,7 +53,7 @@ var (
 	// include one and let backtracking find the final `_version`. Without that a
 	// multi-word tool silently never matches, and ships whatever version the
 	// block happens to name — the exact drift the manifest exists to prevent.
-	binaryLineRE = regexp.MustCompile(`^(\s*)([a-z0-9_]+)_(version|sha256|commit)="\S+"\s*$`)
+	binaryLineRE = regexp.MustCompile(`^(\s*)([a-z0-9_]+)_(version|sha256_arm64|sha256|commit)="\S+"\s*$`)
 	sha256RE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	uvxLineRE    = regexp.MustCompile(`^(.*\buvx\s+)([a-z0-9-]+)@(\S+)(.*)$`)
 	// uvx naming the interpreter its tool runs on.
@@ -172,8 +172,11 @@ type Toolchain struct {
 type Binary struct {
 	Name    string `yaml:"name" json:"name"`
 	Version string `yaml:"version" json:"version"`
-	// Sha256 is the digest of the release asset CI downloads.
+	// Sha256 is the digest of the x86_64 release asset CI downloads.
 	Sha256 string `yaml:"sha256" json:"sha256"`
+	// Sha256Arm64 is the digest of the arm64 release asset, which a step
+	// downloads where the runner's architecture is ARM64.
+	Sha256Arm64 string `yaml:"sha256_arm64" json:"sha256_arm64"`
 	// Commit is the commit the version's tag points at, for a tool CI clones.
 	Commit string `yaml:"commit" json:"commit"`
 }
@@ -369,8 +372,10 @@ func (t *Toolchain) refuseDerivedBinaries() error {
 		if repo, derived := hookPinnedTools[binary.Name]; derived {
 			return fmt.Errorf("binaries pins %s, whose CI version is the release its hook pin %s wraps — remove the binaries entry", binary.Name, repo)
 		}
-		if binary.Sha256 != "" && !sha256RE.MatchString(binary.Sha256) {
-			return fmt.Errorf("binaries pins %s to sha256 %q, which is not 64 lowercase hex digits", binary.Name, binary.Sha256)
+		for field, digest := range map[string]string{"sha256": binary.Sha256, "sha256_arm64": binary.Sha256Arm64} {
+			if digest != "" && !sha256RE.MatchString(digest) {
+				return fmt.Errorf("binaries pins %s to %s %q, which is not 64 lowercase hex digits", binary.Name, field, digest)
+			}
 		}
 		if binary.Commit != "" && !commitRE.MatchString(binary.Commit) {
 			return fmt.Errorf("binaries pins %s to commit %q, which is not a full 40-character commit id", binary.Name, binary.Commit)
@@ -1044,16 +1049,20 @@ func (t *Toolchain) BinaryVersion(name string) (string, bool) {
 	return "", false
 }
 
-// binaryIntegrity returns the sha256 or commit the manifest pins for a released
-// binary. An entry that leaves the field empty does not manage it, so a block
-// line asking for it keeps its placeholder and Unpinned refuses the file.
+// binaryIntegrity returns the sha256, arm64 sha256 or commit the manifest pins
+// for a released binary. An entry that leaves the field empty does not manage
+// it, so a block line asking for it keeps its placeholder and Unpinned refuses
+// the file.
 func (t *Toolchain) binaryIntegrity(name, field string) (string, bool) {
 	for _, binary := range t.Binaries {
 		if binary.Name != name {
 			continue
 		}
 		value := binary.Sha256
-		if field == "commit" {
+		switch field {
+		case "sha256_arm64":
+			value = binary.Sha256Arm64
+		case "commit":
 			value = binary.Commit
 		}
 		return value, value != ""
@@ -1061,8 +1070,9 @@ func (t *Toolchain) binaryIntegrity(name, field string) (string, bool) {
 	return "", false
 }
 
-// ApplyBinaryVersions rewrites `<name>_version="X"`, `<name>_sha256="X"` and
-// `<name>_commit="X"` shell assignments in a block to what the manifest pins.
+// ApplyBinaryVersions rewrites `<name>_version="X"`, `<name>_sha256="X"`,
+// `<name>_sha256_arm64="X"` and `<name>_commit="X"` shell assignments in a
+// block to what the manifest pins.
 // An unmanaged name is left alone, so a block can still use the same shape for
 // a version the manifest does not own.
 func (t *Toolchain) ApplyBinaryVersions(content string) string {
