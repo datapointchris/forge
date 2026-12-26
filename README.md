@@ -191,6 +191,12 @@ session id that the environment sets anew would make each package that reads it 
 hook also runs without git's exec path at the head of `PATH` and without the caller's trace
 context, which every repo meets.
 
+A `mkdocs` component builds its site with `mkdocs build --strict` at each commit that changes its
+`mkdocs.yml` or a file under its `docs/`. A broken link, anchor or nav entry then refuses the commit
+rather than failing the deploy. The build runs from the component's directory, with the mkdocs that
+the project's own dependency groups or extras install. A project that declares no mkdocs fails the
+hook. The stack gets no CI job, because the hooks job runs the hook.
+
 The same die deploys the tool configs those hooks read, from `pre-commit/configs/`. Where the
 registry declares the repo, it installs the git hooks for every stage the config names, because an
 uninstalled stage is hooks that silently never run.
@@ -225,7 +231,9 @@ What forge refuses to overwrite:
   hand-written pipeline takes by default, and generating over one would destroy work nothing could
   recover. A `validate.yml` without forge's stamp is reported and left alone.
 - **A hand-written tool config.** Every tool config forge deploys whole carries `# forge-managed` on
-  its first line. A file at a managed path without it is reported rather than overwritten.
+  its first line. A file at a managed path without it is reported rather than overwritten, unless
+  its settings already match forge's template. Forge then adopts that file and replaces its comments
+  with the template's.
 - **A custom hook.** A repo's own hooks sit under a marker, and regeneration keeps them. A hook in
   the config with no marker blocks regeneration and is reported by `check`.
 
@@ -237,8 +245,10 @@ What forge refuses to overwrite:
 
 Blocks name no version. Every rev, action version, language floor and binary pin comes from the
 declaration, and a pin the declaration cannot fill is a refusal rather than a placeholder shipped
-to a repo. The `ci` die also rewrites the declared pins in hand-written workflows, and changes
-nothing else in them.
+to a repo. The `ci` die also writes two things into hand-written workflows. It rewrites the
+declared pins. In a job that calls `validate.yml`, it adds each token permission that
+`validate.yml`'s jobs use and the job lacks. A called workflow gets no more than its caller grants.
+The rest of each file stays as the repo wrote it.
 
 The pre-commit config and the files the `ci` die writes open with `# forge-toolchain: N`, where N
 is the declaration's `stamp.version`. The stamp is how a rollout tells a repo on the current
@@ -289,8 +299,9 @@ maintained_directories:
         - {stack: shell, dir: .}
 
   # An empty components list still declares the directory, and it gets the
-  # blocks no stack gates. Omitting toolchain leaves a directory forge has never
-  # written to untouched.
+  # blocks no stack gates. Omitting toolchain keeps generated configs out of the
+  # directory. The gitignore die still removes a line that forge retired, such as
+  # .planning, from the directory's .gitignore.
   - name: notes
     path: ~/documents/notes
     toolchain:

@@ -336,9 +336,9 @@ func WriteText(out io.Writer, rep *Report) error {
 	}
 
 	if len(rep.Unresolved) > 0 {
-		fmt.Fprintf(w, "\nNO BINARY ON PATH (%d)\n", len(rep.Unresolved))
+		fmt.Fprintf(w, "\nNOT READ (%d)\n", len(rep.Unresolved))
 		for _, u := range rep.Unresolved {
-			fmt.Fprintf(w, "  %-14s tried: %s\n", u.Repo, strings.Join(u.Tried, ", "))
+			fmt.Fprintf(w, "  %s\n", u.Diagnosis())
 		}
 	}
 

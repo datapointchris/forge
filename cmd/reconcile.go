@@ -161,8 +161,8 @@ Naming a die applies that one. Omitting it applies them all, which is the other
 half of the terraform loop and is gated by a confirmation rather than by being
 untypeable — the plan printed above the prompt is what you are confirming.
 
-Only Automatic repairs are ever performed. A finding check reports is
-structurally unreachable from here, whether or not a die was named.`,
+apply makes only the changes plan prints. It never acts on a finding that
+check reports for a person to fix, whether or not a die was named.`,
 		Example: "  " + verb + "apply precommit -F " + n.member + "\n" +
 			"  " + verb + "apply precommit\n" +
 			"  " + verb + "apply --yes",
@@ -190,7 +190,7 @@ would change", which is ` + "`plan`" + `.`,
 		cmd.Flags().BoolVar(&n.asJSON, "json", false, "output as JSON to stdout")
 		root.AddCommand(cmd)
 	}
-	apply.Flags().BoolVar(&n.yes, "yes", false, "apply without confirming, for the unaliased form")
+	apply.Flags().BoolVar(&n.yes, "yes", false, "skip the confirmation when no die is named")
 	for _, cmd := range []*cobra.Command{check, plan} {
 		cmd.Flags().BoolVarP(&n.all, "all", "a", false, "print converged rows too")
 	}

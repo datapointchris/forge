@@ -76,7 +76,7 @@ func runDirectories(n *reconcileNoun, cmd *cobra.Command, rebuild bool) error {
 		index := directory.IndexFor(target)
 		if rebuild {
 			if err := index.Discard(); err != nil {
-				return err
+				return refused(err)
 			}
 		}
 

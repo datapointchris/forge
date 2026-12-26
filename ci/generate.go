@@ -438,9 +438,10 @@ func yamlSingleQuoted(value string) string {
 //
 // A private repo gets every label a generated job may ask for, whatever its
 // own generated jobs ask for. A hand-written job starting a container asks for
-// DockerLabel in a repo whose generated jobs need no daemon. extra are the
-// scale set names only this repo's hand-written jobs name, each "" where it
-// names none.
+// DockerLabel in a repo whose generated jobs need no daemon. It also gets every
+// label of the manifest's runner label vocabulary, so a hand-written job may
+// ask for any of them. extra are the scale set names only this repo's
+// hand-written jobs name, each "" where it names none.
 //
 // A private repo's labels are strict, and self-hosted is listed with them.
 // jactionlint 2 accepts any label beside self-hosted unless the list is
@@ -458,11 +459,10 @@ func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...str
 	labels := "    - " + manifest.HostedRunner + "\n"
 	if runner.IsSelfHosted() {
 		strict = "  strict-labels: true\n"
-		for _, label := range append([]string{"self-hosted"}, jobLabels...) {
-			labels += "    - " + label + "\n"
-		}
-		for i, label := range extra {
-			if label != "" && !slices.Contains(extra[:i], label) {
+		var written []string
+		for _, label := range slices.Concat([]string{"self-hosted"}, jobLabels, manifest.SelfHostedLabels, extra) {
+			if label != "" && !slices.Contains(written, label) {
+				written = append(written, label)
 				labels += "    - " + label + "\n"
 			}
 		}

@@ -335,11 +335,22 @@ whose per-platform packages carry the release binary from the npm registry. The 
 `hooks` stays the one declaration of the release: `hookPinnedTools` maps the package to that repo,
 and `ApplyDependencyVersions` fills the quoted item with its rev.
 
+**The mkdocs block runs the project's own mkdocs as `python -m mkdocs`, never a bare `uv run
+mkdocs`.** Where the project declares no mkdocs, uv falls back to one on `PATH`. A workstation's
+then passes the commit, and a runner has none. The hook takes the mypy hook's uv flags, so a repo
+may keep mkdocs in a docs group that a plain `uv run` leaves out. `--directory {{dir}}` builds from
+the component's `mkdocs.yml` and finds the project from there. Its `files` selects only the
+component's `docs/` and `mkdocs.yml`. So a page that `docs/` reaches through a symlink into another
+directory changes no file the hook selects. The stack has no CI block. The hooks job installs uv
+for every repo and runs the hook by id.
+
 **Every template in `pre-commit/configs/` that forge deploys whole carries `# forge-managed` on its
 first line.** `handWritten` reads it, and a file at a managed path without it is reported rather
-than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). `pyproject-tools.toml` is
-merged into a repo's `pyproject.toml` rather than deployed, so it carries none. What each deployed
-config has learned:
+than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). The exception is a file
+whose settings, its lines other than comments and blanks, match the template. `unattributable`
+reads that file as forge's own output from before the marker, so forge adopts it and writes the
+template over it, comments and marker included. `pyproject-tools.toml` is merged into a repo's
+`pyproject.toml` rather than deployed, so it carries none. What each deployed config has learned:
 
 - **markdownlint and prettier are YAML, not JSON**, because JSON cannot carry the marker and prettier
   warns on an unknown key every run. Both tools prefer the JSON file when both exist, so
@@ -726,6 +737,13 @@ pool is declared only where the workflow names it. A repo that turns public has 
 hand-written config at `.yaml` or `.yml` is reported and left alone. The die lints against that
 config too, and holds back `validate.yml` or a repin it refuses.
 
+**A private repo's config also declares every label in the runner label vocabulary.** The
+declaration's `runners.self_hosted_labels` names that file, by a path relative to the declaration.
+`LoadFile` reads the name of each entry under its `labels`, and nothing else in the file. So a
+hand-written job may ask for any label a set carries, such as `daemon-free` or `release`, with no
+registry field naming it. When the declaration names no vocabulary, forge declares only its own
+labels. `LoadFile` refuses the declaration where the named file cannot be read or names no label.
+
 **The same config sets `profile: correctness` and makes a private repo's labels strict.**
 jactionlint 2's default profile adds security rules. Its `unpinned-uses` rule flags every
 first-party action, because forge pins those by tag. jactionlint 1 refuses a `--profile` flag and
@@ -799,9 +817,11 @@ the `versions_file` config key, and unset is an error, because forge ships no pi
 **The declared pins reach workflows forge did not write.** The `ci` die rewrites the declared action,
 the release a downloading action installs, and `go install`, uvx and binary versions in every
 hand-written workflow and in every custom section of the generated one, through
-`ApplyWorkflowPins`, and changes nothing else in them. A runtime version is left alone, because a
-hand-written matrix may test several on purpose. So is a commit pin on an action the declaration
-names by tag alone, because the tag would loosen it.
+`ApplyWorkflowPins`. In a hand-written workflow, `GrantValidateCallers` also adds to each job that
+calls `validate.yml` every scope of `validateScopes` that the job lacks. GitHub refuses a called
+workflow that asks for more than its caller grants. Nothing else in those files changes. A runtime
+version is left alone, because a hand-written matrix may test several on purpose. So is a commit
+pin on an action the declaration names by tag alone, because the tag would loosen it.
 
 **A third-party action is used by commit, a first-party one by tag.** An action outside `actions/*`
 declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,

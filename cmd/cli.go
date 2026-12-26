@@ -28,12 +28,9 @@ worth finding is a noun that performs a read when invoked with no verb, and
 running it to find out would fire that read.
 
 ` + "`audit`" + ` compares tools to each other, and variation there is reported, never
-failed. standards/cli-design.md holds two registers: machine contracts
-that bind, and design guidance that names a default and its alternatives. audit
-covers the second, so a difference is worth a look, not a bug — read the
-distribution, since one tool differing from ten is drift while an even split
-usually means the fleet found a distinction the standard has not written down
-yet.
+failed. A difference is worth a look rather than a bug. Read the distribution:
+one tool differing from ten is drift, while an even split usually marks a
+distinction the fleet draws on purpose.
 
 ` + "`snapshot`" + ` and ` + "`diff`" + ` compare one tool to its own past. That is the register
 that does bind: a command or flag that was there and is not is a broken
@@ -57,9 +54,9 @@ binary is on PATH. A repo declares one as binary in its registry entry, as a
 pyproject.toml [project.scripts] key, or as binary: or project_name: in its
 goreleaser config. The first of those found on PATH is the one read.
 
-A repo whose declared binary is not on PATH is listed on stderr, or under
-unresolved with --json. A repo that declares none is not listed, because it
-ships no command.`,
+A repo whose declared binary is not on PATH, or printed no help, is listed on
+stderr with the step that gets it read, or under unresolved with --json. A repo
+that declares none is not listed, because it ships no command.`,
 	Example: "  forge cli spec\n  forge cli spec alpha beta --json",
 	RunE:    runCLISpec,
 }
@@ -70,11 +67,10 @@ var cliAuditCmd = &cobra.Command{
 	Long: `Compare the extracted surfaces and report the variations.
 
 Four things are reported. Verb spellings, as a distribution per job, so the
-shape of the split is visible. Bare nouns that act, which cli-design.md asks be
-namespaced or justified. Hyphenated verb-noun commands, which read as a
-namespace that was never created. And commands whose help carries no example,
-which help.md asks of every node, the root included. Some commands need none,
-so each is one to read rather than one to fix.
+shape of the split is visible. Bare nouns that act when run with no verb.
+Hyphenated verb-noun commands, which read as a namespace that was never
+created. And commands whose help carries no example, the root included. Some
+commands need none, so each is one to read rather than one to fix.
 
 Exits 0 whatever it finds.`,
 	Example: "  forge cli audit\n  forge cli audit --json\n  forge cli audit alpha beta",
@@ -155,7 +151,7 @@ func runCLISnapshot(cmd *cobra.Command, args []string) error {
 	// A snapshot holds surfaces only, so a repo with no binary is reported here
 	// rather than written into it where nothing ever read it back.
 	for _, u := range unresolved {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no binary on PATH for %s (tried %v)\n", u.Repo, u.Tried)
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), u.Diagnosis())
 	}
 	return nil
 }
@@ -276,7 +272,7 @@ func resolveTools(cmd *cobra.Command, args []string, opts clisurface.Options) ([
 		if err != nil {
 			// Discovery saw the binary on PATH, so failing to read it now is a
 			// gap in this run rather than a reason to abandon the sweep.
-			unresolved = append(unresolved, cliaudit.Unresolved{Repo: c.Repo, Tried: []string{c.Binary}})
+			unresolved = append(unresolved, cliaudit.Unresolved{Repo: c.Repo, Tried: []string{c.Binary}, Unreadable: true})
 			continue
 		}
 		tools = append(tools, tool)
@@ -303,7 +299,7 @@ func runCLISpec(cmd *cobra.Command, args []string) error {
 	// A repo whose binary was not found is a diagnostic, not data — it belongs
 	// on stderr so `forge cli spec | ...` stays parseable.
 	for _, u := range unresolved {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no binary on PATH for %s (tried %v)\n", u.Repo, u.Tried)
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), u.Diagnosis())
 	}
 	return nil
 }
