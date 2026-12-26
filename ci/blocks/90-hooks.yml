@@ -241,8 +241,8 @@
           # setup-go exports GOTOOLCHAIN=local. Under local, a later setup-go
           # ignores its go.mod's toolchain line, and a module's go refuses a
           # go.mod asking for a newer release than the one set up. auto lets
-          # each module's go switch to the toolchain its go.mod names. It is exported in the script, where no GITHUB_ENV
-          # write can override it.
+          # each module's go switch to the toolchain its go.mod names. It is
+          # exported in the script, where no GITHUB_ENV write can override it.
           #
           # A hook that passes prints a line ending in Passed, and one with no
           # files to check prints Skipped, both exiting 0.
