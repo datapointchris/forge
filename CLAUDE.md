@@ -717,8 +717,8 @@ config too, and holds back `validate.yml` or a repin it refuses.
 declaration's `runners.self_hosted_labels` names that file, by a path relative to the declaration.
 `LoadFile` reads the name of each entry under its `labels`, and nothing else in the file. So a
 hand-written job may ask for any label a set carries, such as `daemon-free` or `release`, with no
-registry field naming it. A declaration that names no vocabulary declares only forge's own labels.
-A named file that cannot be read, or that names no label, refuses the declaration.
+registry field naming it. When the declaration names no vocabulary, forge declares only its own
+labels. `LoadFile` refuses the declaration where the named file cannot be read or names no label.
 
 **The same config sets `profile: correctness` and makes a private repo's labels strict.**
 jactionlint 2's default profile adds security rules. Its `unpinned-uses` rule flags every
