@@ -28,12 +28,9 @@ worth finding is a noun that performs a read when invoked with no verb, and
 running it to find out would fire that read.
 
 ` + "`audit`" + ` compares tools to each other, and variation there is reported, never
-failed. standards/cli-design.md holds two registers: machine contracts
-that bind, and design guidance that names a default and its alternatives. audit
-covers the second, so a difference is worth a look, not a bug — read the
-distribution, since one tool differing from ten is drift while an even split
-usually means the fleet found a distinction the standard has not written down
-yet.
+failed. A difference is worth a look rather than a bug. Read the distribution:
+one tool differing from ten is drift, while an even split usually marks a
+distinction the fleet draws on purpose.
 
 ` + "`snapshot`" + ` and ` + "`diff`" + ` compare one tool to its own past. That is the register
 that does bind: a command or flag that was there and is not is a broken
@@ -70,11 +67,10 @@ var cliAuditCmd = &cobra.Command{
 	Long: `Compare the extracted surfaces and report the variations.
 
 Four things are reported. Verb spellings, as a distribution per job, so the
-shape of the split is visible. Bare nouns that act, which cli-design.md asks be
-namespaced or justified. Hyphenated verb-noun commands, which read as a
-namespace that was never created. And commands whose help carries no example,
-which help.md asks of every node, the root included. Some commands need none,
-so each is one to read rather than one to fix.
+shape of the split is visible. Bare nouns that act when run with no verb.
+Hyphenated verb-noun commands, which read as a namespace that was never
+created. And commands whose help carries no example, the root included. Some
+commands need none, so each is one to read rather than one to fix.
 
 Exits 0 whatever it finds.`,
 	Example: "  forge cli audit\n  forge cli audit --json\n  forge cli audit alpha beta",
