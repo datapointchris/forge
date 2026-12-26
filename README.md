@@ -196,7 +196,10 @@ registry declares the repo, it installs the git hooks for every stage the config
 uninstalled stage is hooks that silently never run.
 
 The `ci` die composes `.github/workflows/validate.yml` from `ci/blocks/`. It runs on pull requests
-and is callable through `workflow_call`, so a release workflow can `needs:` it. Each declared
+and is callable through `workflow_call`, so a release workflow can `needs:` it. The file is a
+caller of the shared `validate-stacks.yml`, at the release the toolchain declaration pins, and it
+passes the repo's stacks, components and hooks as inputs. A job holding a repo's own steps stays
+whole in the caller, and so does the hooks job beside it. Each declared
 component with checks of its own gets one job, holding what no hook runs, such as its full test
 suite, a vulnerability scan or a build. One more job, `hooks`, runs the standard hooks from the
 committed pre-commit config that can grade a pushed tree. So it leaves out any hook off the
@@ -500,11 +503,12 @@ top-level `owner`.
 - `owner` names the GitHub owner. An entry whose owner differs from the registry's is a reference
   clone.
 - `visibility` picks the runner a generated workflow names.
-- On a private repo, `toolchain.runner_labels` adds labels such as `docker` to the self-hosted pool
-  on every generated job. `runner_set` sends every generated job to a daemon-free scale set.
-  `hooks_runner_set` sends every generated job that is not a component's own to one. A
-  component's own `runner_labels` reaches that component's jobs alone, and every other
-  component's jobs then take `runner_set`.
+- On a private repo, every generated job asks the self-hosted pool for `daemon-free` seats.
+  `toolchain.runner_labels` asks for `docker` seats on every generated job instead. A
+  component's own `runner_labels` asks for them on that component's jobs alone.
+  `release_runner_sets` sends each generated job on main to `release` seats. No generated job
+  reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`. The repo's generated
+  `actionlint.yaml` declares the first two set names for its hand-written jobs.
 - `toolchain.components` is what the generators and `forge test` read. `toolchain` also takes
   `sql_dialect`, `shellcheck_disable`, `exclude`, and `compose_projects`: the compose files a
   repo's env file interpolates, merged as Compose merges them.

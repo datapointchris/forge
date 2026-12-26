@@ -82,41 +82,55 @@ const ActionlintConfigAltPath = ".github/actionlint.yml"
 // binaries without it being reported.
 const ActionlintHookRepo = "https://github.com/jdx/jactionlint"
 
-// RunnerLabel is the pool every self-hosted runner is registered with. It names
-// the pool rather than the box, so a second runner joining the pool needs no
-// generated workflow to change.
+// The labels below are the fleet library's runner label vocabulary, as a job
+// asks for them. A self-hosted job asks self-hosted, one trust and one pod:
+// RunnerLabel or ReleaseLabel, then DaemonFreeLabel or DockerLabel. GitHub
+// offers a job only to a set that carries every label it asks for.
+
+// RunnerLabel promises pull request trust. Every pull request set carries it,
+// and no release set does.
 const RunnerLabel = "private-ci"
 
-// DockerLabel is carried by every self-hosted runner with a Docker daemon. A
-// job that starts a container asks for it, so a runner with no daemon never
-// takes that job.
+// ReleaseLabel promises main's trust. Only a repo's -release sets carry it, so
+// a release never waits behind pull request CI.
+const ReleaseLabel = "release"
+
+// DaemonFreeLabel is carried by every set with no Docker daemon. A job that
+// starts no container asks for it, so it never takes a Docker seat.
+const DaemonFreeLabel = "daemon-free"
+
+// DockerLabel is carried by every set with a Docker daemon. A job that starts
+// a container asks for it, so a runner with no daemon never takes that job.
 const DockerLabel = "docker"
 
-// poolLabels are the labels a self-hosted runner may carry beside RunnerLabel.
-// A repo's declared runner labels must come from here. GitHub holds a job
-// whose labels no runner carries in the queue for a day before failing it, and
-// says nothing in that time.
+// poolLabels are the labels a repo or a component may declare as its runner
+// labels. A job declaring none asks DaemonFreeLabel. GitHub holds a job whose
+// labels no runner carries in the queue for a day before failing it, and says
+// nothing in that time.
 var poolLabels = []string{DockerLabel}
 
-// DaemonFreeSetPrefix opens the name of a scale set with no Docker daemon. A
-// scale set always carries its own name as a label, so a job naming the set
-// reaches it alone, where the pool's labels also match the repo's Docker set.
-const DaemonFreeSetPrefix = "ci-runners-"
+// jobLabels are every label a generated job may ask for beside self-hosted.
+var jobLabels = []string{RunnerLabel, ReleaseLabel, DaemonFreeLabel, DockerLabel}
 
-// Runner is the runs-on value every job in a generated workflow carries.
+// scaleSetNamePrefixes open the name of a scale set. ARC labels each set with
+// its own name, so a job asking for one reaches a self-hosted runner whatever
+// else it asks. A hand-written job names a set until it asks by label.
+var scaleSetNamePrefixes = []string{"ci-", "docker-ci-runners-"}
+
+// Runner is the runs-on value of a generated job.
 //
 // A named type rather than a bool beside the release gate: two adjacent
 // booleans at a call site are swappable, and swapping these two points a public
 // repo at a private network.
 type Runner string
 
-// SelfHosted is a runner inside a private network. GitHub bills Actions
-// minutes for hosted runners only, so a private repo has no other way to run CI
-// at all.
+// SelfHosted is a runner inside a private network, for a job that starts no
+// container. GitHub bills Actions minutes for hosted runners only, so a private
+// repo has no other way to run CI at all.
 //
 // Linux and X64 are added by GitHub and are not written here. The self-hosted
 // label is, and it is the first token of this value.
-const SelfHosted Runner = "[self-hosted, " + RunnerLabel + "]"
+const SelfHosted Runner = "[self-hosted, " + RunnerLabel + ", " + DaemonFreeLabel + "]"
 
 // Hosted is GitHub's own image, at the release the declaration pins. Actions is
 // unmetered on a public repo, so the minutes it spends cost nothing.
@@ -124,7 +138,7 @@ func Hosted(manifest *toolchain.Toolchain) Runner {
 	return Runner(manifest.HostedRunner)
 }
 
-// RunnerFor picks the runner a repo's generated workflows may name.
+// RunnerFor picks the runner a repo's generated jobs ask for.
 //
 // Anything not positively declared private takes the hosted image, and the
 // direction of that default is the whole safety property. A fork's pull request
@@ -132,10 +146,10 @@ func Hosted(manifest *toolchain.Toolchain) Runner {
 // a self-hosted runner sits inside a private network. A repo the registry does
 // not describe therefore stays hosted.
 //
-// labels are the repo's declared runner labels, added to the pool on every
-// generated job. They are refused on a repo that is not private, because a
-// hosted image carries no custom label and every job would queue. A label no
-// self-hosted runner carries is refused for the same reason.
+// labels are the repo's declared runner labels, asked on every generated job
+// that starts a container. They are refused on a repo that is not private,
+// because a hosted image carries no custom label and every job would queue. A
+// label no self-hosted runner carries is refused for the same reason.
 func RunnerFor(private bool, labels []string, manifest *toolchain.Toolchain) (Runner, error) {
 	pool, err := poolWith(labels)
 	if err != nil {
@@ -151,8 +165,8 @@ func RunnerFor(private bool, labels []string, manifest *toolchain.Toolchain) (Ru
 	return pool, nil
 }
 
-// poolWith is the self-hosted pool with labels beside it, in poolLabels'
-// order. A label no self-hosted runner carries is refused.
+// poolWith is the self-hosted pool asked with labels, or with DaemonFreeLabel
+// where labels name no pod. A label no self-hosted runner carries is refused.
 func poolWith(labels []string) (Runner, error) {
 	for _, label := range labels {
 		if !slices.Contains(poolLabels, label) {
@@ -160,69 +174,44 @@ func poolWith(labels []string) (Runner, error) {
 				label, strings.Join(poolLabels, ", "))
 		}
 	}
-	names := []string{"self-hosted", RunnerLabel}
-	for _, label := range poolLabels {
-		if slices.Contains(labels, label) {
-			names = append(names, label)
-		}
+	if !slices.Contains(labels, DockerLabel) {
+		return SelfHosted, nil
 	}
-	return Runner("[" + strings.Join(names, ", ") + "]"), nil
+	return Runner("[self-hosted, " + RunnerLabel + ", " + DockerLabel + "]"), nil
 }
 
 // Runners says where each kind of generated job runs. The hooks job starts no
-// container even where a component's job does, so it can take a set with no
-// daemon. So can each component whose tests start none.
+// container even where a component's job does, so it takes a daemon-free
+// runner. So does each component whose tests start none.
 type Runners struct {
 	Jobs  Runner
 	Hooks Runner
 	// Components is the runner of each component that declares runner labels,
 	// by JobName. Every other component's jobs take Jobs.
 	Components map[string]Runner
-	// ReleaseRepo names the repo whose -release scale sets take its runs on
-	// main, "" where it keeps none. Where set, each generated job asks for its
-	// release set on main and its own runner everywhere else.
-	ReleaseRepo string
-	// DockerReleaseSet names the repo's Docker release set in place of
-	// docker-ci-runners-<repo>-release, "" where that name stands. ARC refuses a
-	// scale set name past 45 characters, which a long repo name reaches.
-	DockerReleaseSet string
+	// Release says the repo keeps -release sets, so each job's runs on main ask
+	// ReleaseLabel in place of RunnerLabel.
+	Release bool
 }
 
-// DockerSetPrefix opens the name of a scale set whose runners carry a Docker
-// daemon.
-const DockerSetPrefix = "docker-" + DaemonFreeSetPrefix
-
-// ReleaseSetSuffix closes the name of a scale set that takes only runs on main.
-// It carries self-hosted and its own name, and no RunnerLabel, so no pull
-// request's job matches it.
-const ReleaseSetSuffix = "-release"
-
-// WithReleaseSets sends each generated job's runs on main to repo's -release
-// sets, its Docker one named dockerSet where that is not "". A hosted image
-// has no such set, so it is refused off the self-hosted pool.
-func (r Runners) WithReleaseSets(repo, dockerSet string) (Runners, error) {
-	if repo == "" {
-		if dockerSet != "" {
-			return Runners{}, fmt.Errorf("a Docker release runner set, %s, is declared on a repo that keeps no release runner sets", dockerSet)
-		}
+// WithReleaseRuns sends each generated job's runs on main to the repo's
+// -release sets where release holds. A hosted image has no such set, so repo
+// is refused off the self-hosted pool.
+func (r Runners) WithReleaseRuns(repo string, release bool) (Runners, error) {
+	if !release {
 		return r, nil
 	}
 	if !r.Jobs.IsSelfHosted() {
 		return Runners{}, fmt.Errorf("release runner sets are declared on %s, a repo not declared private; a hosted image has no scale set", repo)
 	}
-	r.ReleaseRepo = repo
-	r.DockerReleaseSet = dockerSet
+	r.Release = true
 	return r, nil
 }
 
 // WithComponentLabels sends the jobs of each component declaring runner labels
 // to the pool with those labels, and leaves every other job where it is. repo
-// names the registry row in each refusal.
-//
-// The pool's labels alone also match the repo's Docker set, so a component
-// label needs every other job already on a daemon-free set, which the repo's
-// runner set names. The repo's own runner labels already reach every job, so a
-// component's labels beside them are refused as well.
+// names the registry row in each refusal. The repo's own runner labels already
+// reach every job, so a component's labels beside them are refused.
 func (r Runners) WithComponentLabels(repo string, components []config.Component) (Runners, error) {
 	for _, component := range components {
 		if len(component.RunnerLabels) == 0 {
@@ -237,12 +226,8 @@ func (r Runners) WithComponentLabels(repo string, components []config.Component)
 		if err != nil {
 			return Runners{}, fmt.Errorf("%s: %w", named, err)
 		}
-		jobs := r.Jobs.labels()
-		switch {
-		case slices.ContainsFunc(jobs, func(label string) bool { return slices.Contains(poolLabels, label) }):
-			return Runners{}, fmt.Errorf("%s beside the repo's own runner_labels, which already reach every job; expected the labels on the component alone, with runner_set naming the repo's daemon-free set", named)
-		case !slices.ContainsFunc(jobs, func(label string) bool { return strings.HasPrefix(label, DaemonFreeSetPrefix) }):
-			return Runners{}, fmt.Errorf("%s and no runner_set to send its other jobs to; expected runner_set naming the repo's daemon-free set, such as %s%s", named, DaemonFreeSetPrefix, repo)
+		if slices.ContainsFunc(r.Jobs.labels(), func(label string) bool { return slices.Contains(poolLabels, label) }) {
+			return Runners{}, fmt.Errorf("%s beside the repo's own runner_labels, which already reach every job; expected the labels on the component alone", named)
 		}
 		r.Components = maps.Clone(r.Components)
 		if r.Components == nil {
@@ -262,36 +247,19 @@ func (r Runners) ForComponent(component config.Component) Runner {
 	return r.Jobs
 }
 
-// ReleaseSetLabels names the repo's two release sets, for actionlint.yaml, and
-// none where it keeps no release sets.
-func (r Runners) ReleaseSetLabels() []string {
-	if r.ReleaseRepo == "" {
-		return nil
+// onMain is the runner own's runs on main take: own with ReleaseLabel in place
+// of RunnerLabel where the repo keeps release sets, and own otherwise.
+func (r Runners) onMain(own Runner) Runner {
+	if !r.Release || !own.IsSelfHosted() {
+		return own
 	}
-	return []string{DaemonFreeSetPrefix + r.ReleaseRepo + ReleaseSetSuffix, r.dockerReleaseSet()}
-}
-
-func (r Runners) dockerReleaseSet() string {
-	if r.DockerReleaseSet != "" {
-		return r.DockerReleaseSet
-	}
-	return DockerSetPrefix + r.ReleaseRepo + ReleaseSetSuffix
-}
-
-// releaseSet is the runner own's runs on main take: the release twin of the
-// scale set own names, the repo's Docker release set where own asks for the
-// Docker label, and its daemon-free release set otherwise.
-func (r Runners) releaseSet(own Runner) Runner {
-	set := DaemonFreeSetPrefix + r.ReleaseRepo + ReleaseSetSuffix
-	for _, label := range own.labels() {
-		switch {
-		case strings.HasPrefix(label, DaemonFreeSetPrefix):
-			set = label + ReleaseSetSuffix
-		case label == DockerLabel:
-			set = r.dockerReleaseSet()
+	labels := own.labels()
+	for i, label := range labels {
+		if label == RunnerLabel {
+			labels[i] = ReleaseLabel
 		}
 	}
-	return Runner("[self-hosted, " + set + "]")
+	return Runner("[" + strings.Join(labels, ", ") + "]")
 }
 
 // labels is the pool runner's labels, and none for a hosted image.
@@ -308,14 +276,21 @@ func (r Runner) labels() []string {
 }
 
 // runsOn is what a generated job's runs-on says: its own runner, or, where the
-// repo keeps release sets, its release set on main and its own runner
+// repo keeps release sets, its release runner on main and its own runner
 // everywhere else.
 func (r Runners) runsOn(own Runner) Runner {
-	if r.ReleaseRepo == "" {
-		return own
+	if main := r.onMain(own); main != own {
+		return Runner(fmt.Sprintf("${{ github.ref == 'refs/heads/main' && fromJSON('%s') || fromJSON('%s') }}",
+			main.JSON(), own.JSON()))
 	}
-	return Runner(fmt.Sprintf("${{ github.ref == 'refs/heads/main' && fromJSON('%s') || fromJSON('%s') }}",
-		r.releaseSet(own).JSON(), own.JSON()))
+	return own
+}
+
+// labelsInput is own as an input of the shared workflow reads it, a JSON array
+// of labels, as a YAML value: one array, or, where the repo keeps release sets,
+// an expression choosing the release array on main.
+func (r Runners) labelsInput(own Runner) string {
+	return onMainOr(r.onMain(own).labelsJSON(), own.labelsJSON())
 }
 
 // overridableRE matches the runs-on runsOn writes, capturing the job's own
@@ -339,15 +314,21 @@ func ownRunner(value string) (Runner, bool) {
 // JSON is the runner as GitHub's fromJSON reads it: a list of labels for the
 // pool, a string for a hosted image.
 func (r Runner) JSON() string {
-	value := any(string(r))
-	if inner, ok := strings.CutPrefix(string(r), "["); ok {
-		labels := strings.Split(strings.TrimSuffix(inner, "]"), ",")
-		for i := range labels {
-			labels[i] = strings.TrimSpace(labels[i])
-		}
-		value = labels
+	if !strings.HasPrefix(string(r), "[") {
+		encoded, _ := json.Marshal(string(r))
+		return string(encoded)
 	}
-	encoded, _ := json.Marshal(value)
+	return r.labelsJSON()
+}
+
+// labelsJSON is the runner as a JSON array of labels, a hosted image's one
+// label included.
+func (r Runner) labelsJSON() string {
+	labels := r.labels()
+	if labels == nil {
+		labels = []string{string(r)}
+	}
+	encoded, _ := json.Marshal(labels)
 	return string(encoded)
 }
 
@@ -356,46 +337,18 @@ func Everywhere(runner Runner) Runners {
 	return Runners{Jobs: runner, Hooks: runner}
 }
 
-// RunnersFor picks the runners a repo's generated workflows may name:
-// RunnerFor's for every job, or the daemon-free scale set jobsSet names, and
-// for the hooks job the set hooksSet names, where it names one. A set is
-// refused off the pool, because a hosted image carries no such label and the
-// job would queue for a day. jobsSet is refused beside labels, because a
-// daemon-free set carries none of them.
-func RunnersFor(private bool, labels []string, jobsSet, hooksSet string, manifest *toolchain.Toolchain) (Runners, error) {
+// RunnersFor picks the runners a repo's generated jobs ask for: RunnerFor's
+// for every job, and for the jobs that start no container the pool asking
+// DaemonFreeLabel, where the repo is private.
+func RunnersFor(private bool, labels []string, manifest *toolchain.Toolchain) (Runners, error) {
 	runner, err := RunnerFor(private, labels, manifest)
 	if err != nil {
 		return Runners{}, err
 	}
-	if jobsSet != "" {
-		if len(labels) > 0 {
-			return Runners{}, fmt.Errorf("runner set %q is declared beside runner labels %s; a daemon-free set carries none of them",
-				jobsSet, strings.Join(labels, ", "))
-		}
-		if runner, err = onSet(runner, "runner set", jobsSet); err != nil {
-			return Runners{}, err
-		}
-	}
-	if hooksSet == "" {
+	if !runner.IsSelfHosted() {
 		return Everywhere(runner), nil
 	}
-	hooks, err := onSet(runner, "hooks runner set", hooksSet)
-	if err != nil {
-		return Runners{}, err
-	}
-	return Runners{Jobs: runner, Hooks: hooks}, nil
-}
-
-// onSet is the runner naming one daemon-free scale set, which only a job
-// already on the self-hosted pool may take.
-func onSet(pool Runner, field, set string) (Runner, error) {
-	if !pool.IsSelfHosted() {
-		return "", fmt.Errorf("%s %q is declared on a repo not declared private; a hosted image carries no scale set's name", field, set)
-	}
-	if !strings.HasPrefix(set, DaemonFreeSetPrefix) {
-		return "", fmt.Errorf("%s %q names no daemon-free scale set; expected %s<repo>", field, set, DaemonFreeSetPrefix)
-	}
-	return Runner("[self-hosted, " + RunnerLabel + ", " + set + "]"), nil
+	return Runners{Jobs: runner, Hooks: SelfHosted}, nil
 }
 
 // IsSelfHosted reports whether this runner is the self-hosted pool, with or
@@ -405,8 +358,8 @@ func (r Runner) IsSelfHosted() bool {
 }
 
 // onThePool reports whether a runs-on value names the self-hosted pool, with
-// any of the labels its runners carry. A job asking for one of them reaches a
-// runner, whatever the repo's generated jobs ask for.
+// one trust and any of the labels its runners carry. A job asking for one of
+// them reaches a runner, whatever the repo's generated jobs ask for.
 func onThePool(value string) bool {
 	inner, ok := strings.CutPrefix(value, "[")
 	if !ok {
@@ -420,15 +373,25 @@ func onThePool(value string) bool {
 	for i := range labels {
 		labels[i] = strings.TrimSpace(labels[i])
 	}
-	if len(labels) < 2 || labels[0] != "self-hosted" || labels[1] != RunnerLabel {
+	if len(labels) < 2 || labels[0] != "self-hosted" || (labels[1] != RunnerLabel && labels[1] != ReleaseLabel) {
 		return false
 	}
 	for _, label := range labels[2:] {
-		if !slices.Contains(poolLabels, label) && !strings.HasPrefix(label, DaemonFreeSetPrefix) {
+		if !slices.Contains(jobLabels, label) && !namesAScaleSet(label) {
 			return false
 		}
 	}
 	return true
+}
+
+// namesAScaleSet reports whether label is a scale set's own name.
+func namesAScaleSet(label string) bool {
+	return slices.ContainsFunc(scaleSetNamePrefixes, func(prefix string) bool { return strings.HasPrefix(label, prefix) })
+}
+
+// yamlSingleQuoted is value as a single-quoted YAML scalar.
+func yamlSingleQuoted(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 // ActionlintConfig declares to jactionlint the runner labels it cannot
@@ -444,11 +407,11 @@ func onThePool(value string) bool {
 // pool. jactionlint 2 accepts it, because a public repo's list stays loose. So
 // the ci die reports that job itself, through SelfHostedJobs.
 //
-// A private repo gets every label the pool's runners carry, whatever its
-// generated jobs ask for. A hand-written job starting a container asks for
+// A private repo gets every label a generated job may ask for, whatever its
+// own generated jobs ask for. A hand-written job starting a container asks for
 // DockerLabel in a repo whose generated jobs need no daemon. extra are the
-// labels only this repo's jobs name: the scale set its hooks job takes and the
-// runner its release keeps, each "" where it names none.
+// scale set names only this repo's hand-written jobs name, each "" where it
+// names none.
 //
 // A private repo's labels are strict, and self-hosted is listed with them.
 // jactionlint 2 accepts any label beside self-hosted unless the list is
@@ -466,7 +429,7 @@ func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...str
 	labels := "    - " + manifest.HostedRunner + "\n"
 	if runner.IsSelfHosted() {
 		strict = "  strict-labels: true\n"
-		for _, label := range append([]string{"self-hosted", RunnerLabel}, poolLabels...) {
+		for _, label := range append([]string{"self-hosted"}, jobLabels...) {
 			labels += "    - " + label + "\n"
 		}
 		for i, label := range extra {
@@ -598,23 +561,66 @@ func handWrittenWorkflowsMatch(root string, ref *regexp.Regexp) (bool, error) {
 	return false, unread
 }
 
-// Generate composes the workflow from the repo's declared components.
+// ValidateJob names the job of a repository's validate.yml that calls the
+// shared workflow. A check of the shared workflow is listed under its name, as
+// `validate / <job name>`.
+const ValidateJob = "validate"
+
+// SharedValidateUses is what a caller's uses names, without its ref, and the
+// actions entry in the declaration that pins its release.
+const SharedValidateUses = SharedWorkflowsRepo + "/" + SharedValidatePath
+
+// sharedValidateRef is the uses value of the validate job: the shared workflow
+// at the commit the declaration pins, with its release beside it, or at the
+// release alone where the declaration names no commit.
+func sharedValidateRef(manifest *toolchain.Toolchain) (string, error) {
+	action, ok := manifest.ActionFor(SharedValidateUses)
+	if !ok || action.Version == "" {
+		return "", fmt.Errorf("the versions file pins no release of %s, which every generated validate.yml calls; expected an actions entry naming it", SharedValidateUses)
+	}
+	if action.Sha != "" {
+		return SharedValidateUses + "@" + action.Sha + " # " + action.Version, nil
+	}
+	return SharedValidateUses + "@" + action.Version, nil
+}
+
+// sharedComponent is one component as the shared workflow's components input
+// lists it. RunsOn and UVPython are set only where they differ from the
+// runs-on and uv-python inputs.
+type sharedComponent struct {
+	Dir      string          `json:"dir"`
+	RunsOn   json.RawMessage `json:"runs-on,omitempty"`
+	UVPython string          `json:"uv-python,omitempty"`
+}
+
+// declaredComponent is a component with the blocks its category renders.
+type declaredComponent struct {
+	config.Component
+	category, terraformBinary, setup, checks string
+}
+
+// Generate composes the repo's validate.yml from its declared components. It
+// is a caller of the shared workflow that GenerateSharedValidate renders from
+// the same blocks, at the release the declaration pins. Each fact of the repo
+// is an input: its stacks, its components with their directories and labels,
+// the hooks to run, the Terraform binary, its Python and its runner labels.
 //
-// Each component becomes its own job with a working-directory, because a repo
-// can hold several of the same stack in different places — an api/ and a cli/
-// that are both Go modules, deliberately isolated. One serial job would hide
-// which one failed and force them to share a setup step.
+// A generated job holding a custom section is one no input can carry, because
+// the section's steps run inside that job. So that job stays whole in this
+// file beside the call, its floors job with it, and the shared workflow is
+// passed the other components. The hooks job then stays here too, because the
+// shared hooks job sets each stack up from the components it is passed. A job
+// here runs beside the call rather than after it, so it never waits for the
+// shared jobs, and it runs again on a push whose tree already passed.
 //
-// A stack job runs only what no hook runs, such as a whole test suite or an
-// advisory scan. preCommitConfig is the repo's committed pre-commit config, or
-// "" where forge maintains none, and HooksJob runs its hooks.
+// An after:all section's jobs stay here as well, each needing the call. Each
+// skips where the call's already-passed job found the tree passed, from the
+// first release of the shared workflow that names that output.
 //
-// A stack's setup block puts on PATH what its hooks call, so it opens both the
-// stack's own job and HooksJob. A stack with no checks of its own gets no job.
-//
-// pythonFloors is PythonFloors for the repo. The workflow's UV_PYTHON is the
-// highest of them, so a custom section's job runs on a Python every component
-// admits. A python job whose own floor is lower runs on that one.
+// preCommitConfig is the repo's committed pre-commit config, or "" where forge
+// maintains none, and the hooks job runs its hooks. pythonFloors is
+// PythonFloors for the repo. uv runs on the highest of them, and a python job
+// whose own floor is lower runs on that one.
 func Generate(
 	blocksFS fs.FS,
 	manifest *toolchain.Toolchain,
@@ -628,25 +634,153 @@ func Generate(
 	if err := config.TerraformCLIError(components); err != nil {
 		return "", err
 	}
+	uses, err := sharedValidateRef(manifest)
+	if err != nil {
+		return "", err
+	}
 	checkout, err := loadBlock(blocksFS, "checkout")
 	if err != nil {
 		return "", err
 	}
 	shared := stripDescription(checkout)
 
-	var lines []string
-	lines = append(
-		lines,
+	declared, err := declare(blocksFS, components)
+	if err != nil {
+		return "", err
+	}
+	kept := keptInCaller(declared, customSections)
+	keepHooks := len(kept) > 0 || hasSection(customSections, HooksJob)
+	highest := highestFloor(pythonFloors)
+
+	var (
+		jobs                         int
+		jobCategories                []string
+		stacks                       = []string{}
+		hookSetups, keptLines        []string
+		terraformCLI                 string
+		prComponents, mainComponents = map[string][]sharedComponent{}, map[string][]sharedComponent{}
+	)
+	pass := func(c declaredComponent, own Runner, uvPython string) {
+		for _, entries := range []struct {
+			into   map[string][]sharedComponent
+			runner Runner
+			jobs   Runner
+		}{{prComponents, own, runners.Jobs}, {mainComponents, runners.onMain(own), runners.onMain(runners.Jobs)}} {
+			entry := sharedComponent{Dir: workspacePath(c.Dir), UVPython: uvPython}
+			if entries.runner != entries.jobs {
+				entry.RunsOn = json.RawMessage(entries.runner.labelsJSON())
+			}
+			entries.into[c.category] = append(entries.into[c.category], entry)
+		}
+		if !slices.Contains(stacks, c.category) {
+			stacks = append(stacks, c.category)
+		}
+	}
+	hookGoModules := goModules(components)
+	for _, c := range declared {
+		if c.terraformBinary != "terraform" {
+			terraformCLI = c.terraformBinary
+		}
+		// Rendered for its directory here, because the hooks job carries one
+		// for every component and has no directory of its own. Two components
+		// rendering the same setup need it once.
+		if c.setup != "" {
+			rendered := applyGoCache(fillDir(stripDescription(c.setup), pathOf(c.Dir)), c.Dir, hookGoModules, runners.Hooks)
+			if !slices.Contains(hookSetups, rendered) {
+				hookSetups = append(hookSetups, rendered)
+			}
+		}
+		// A stack whose every check is a hook, such as shell, leaves them all to
+		// the hooks job. So does a declared stack with no CI block, such as
+		// docker, which keeps the map free to declare more than CI builds. Its
+		// checks run in the hooks job, so runner labels on it would reach no job.
+		if c.checks == "" {
+			if len(c.RunnerLabels) > 0 {
+				return "", fmt.Errorf("runner_labels %s are declared on the %s component, whose checks run in the hooks job; expected them on a component with a job of its own",
+					strings.Join(c.RunnerLabels, ", "), JobName(c.Component))
+			}
+			// The shared hooks job sets a stack up from its components.
+			if c.setup != "" && !keepHooks {
+				pass(c, runners.Jobs, "")
+			}
+			continue
+		}
+		jobs++
+		jobCategories = append(jobCategories, c.category)
+		own := runners.ForComponent(c.Component)
+		uvPython := ""
+		if floor, ok := pythonFloors[c.Dir]; ok && c.category == config.StackPython && floor != highest {
+			uvPython = floor
+		}
+		if !kept[JobName(c.Component)] {
+			pass(c, own, uvPython)
+			continue
+		}
+
+		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
+		job := workflowJob{name: JobName(c.Component), title: jobTitle(blockTitle(c.checks), pathOf(c.Dir)), dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython}
+		keptLines = append(keptLines, job.render(manifest, customSections, own, runners)...)
+		if c.category != config.StackPython {
+			continue
+		}
+		floors, err := loadBlock(blocksFS, pythonFloorsBlock)
+		if err != nil {
+			return "", err
+		}
+		if floors == "" {
+			return "", fmt.Errorf("no %s block to test %s at its dependency floors in", pythonFloorsBlock, job.name)
+		}
+		floorsJob := workflowJob{
+			name:     FloorsJobName(c.Component),
+			title:    jobTitle(blockTitle(floors), pathOf(c.Dir)),
+			dir:      c.Dir,
+			checkout: shared,
+			repeated: repeatedSection(customSections["before:"+job.name]),
+			block:    stripDescription(floors),
+			uvPython: uvPython,
+		}
+		keptLines = append(keptLines, floorsJob.render(manifest, customSections, own, runners)...)
+	}
+
+	hooks := slices.DeleteFunc(HooksToRun(preCommitConfig), func(id string) bool {
+		return slices.ContainsFunc(jobCategories, func(category string) bool {
+			return slices.Contains(runInFullByStackJob[category], id)
+		})
+	})
+	if len(hooks) > 0 {
+		jobs++
+	}
+	if jobs == 0 {
+		return "", ErrNoJobs
+	}
+	if len(hooks) > 0 && keepHooks {
+		block, err := loadBlock(blocksFS, HooksJob)
+		if err != nil {
+			return "", err
+		}
+		if block == "" {
+			return "", fmt.Errorf("no %s block to run %s in", HooksJob, strings.Join(hooks, ", "))
+		}
+		hookSteps, err := applyHooks(applyForgeFiles(stripDescription(block)), hooks)
+		if err != nil {
+			return "", err
+		}
+		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...)}
+		keptLines = append(keptLines, job.render(manifest, customSections, runners.Hooks, runners)...)
+		hooks = nil
+	}
+
+	lines := []string{
 		manifest.Stamp(),
 		"name: CI",
 		"",
 		"# A pull request's run tests the pull request merged into its base. Its",
-		"# title records that merge, whose tree the "+AlreadyPassedJob+" job compares",
-		"# with a pushed tree. Every other run takes GitHub's default title.",
-		"run-name: "+testedCommitTitle,
+		"# title records that merge, whose tree the shared workflow's " + AlreadyPassedJob,
+		"# job compares with a pushed tree. Every other run takes GitHub's default title.",
+		"run-name: " + testedCommitTitle,
 		"",
 		"on:",
-	)
+	}
 
 	// Development here is trunk-based: work lands on main directly and there are
 	// rarely pull requests, so pull_request alone validates almost nothing. A
@@ -672,20 +806,14 @@ func Generate(
 		"    types: [opened, synchronize, reopened, ready_for_review]",
 		"  workflow_call:",
 		"",
-	)
-	lines = append(lines, concurrencyFor(ownPullRequestRun)...)
-	lines = append(
-		lines,
-		"",
-		"# The workflow's token reads the repo and writes nothing. A job that needs",
-		"# more declares it: each cancel-run-after job holds actions: write alone, for",
-		"# the one request that cancels the run. A workflow that calls this one grants",
-		"# that scope to the calling job, as GrantValidateCallers writes.",
+		"# The workflow's token reads the repo and writes nothing. The validate job",
+		"# grants the shared workflow the scopes its jobs use, and each of those jobs",
+		"# declares its own. A workflow that calls this one grants the validate job the",
+		"# same, as GrantValidateCallers writes. A job here that needs more declares it.",
 		"permissions:",
 	)
 	lines = append(lines, permissionLines(workflowScopes, "  ", false)...)
 	lines = append(lines, "")
-	highest := highestFloor(pythonFloors)
 	if highest != "" {
 		lines = append(lines,
 			"# uv runs on this Python rather than whatever the runner happens to",
@@ -695,134 +823,43 @@ func Generate(
 			"",
 		)
 	}
-	lines = append(lines, "jobs:")
-
-	keys := ""
-	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
-		keys = hostedCacheKeyFiles
+	lines = append(lines,
+		"jobs:",
+		"",
+		"  # The shared workflow runs forge's CI blocks for the stacks and components",
+		"  # named here, at the release the toolchain stamp above was written with.",
+		"  "+ValidateJob+":",
+		"    uses: "+uses,
+		"    permissions:",
+	)
+	lines = append(lines, permissionLines(validateScopes, "      ", false)...)
+	lines = append(lines,
+		"    with:",
+		"      stacks: "+yamlSingleQuoted(jsonOf(stacks)),
+	)
+	if len(prComponents) > 0 {
+		lines = append(lines, "      components: "+onMainOr(jsonOf(mainComponents), jsonOf(prComponents)))
 	}
-	passed, err := alreadyPassedLines(blocksFS, manifest, string(runners.runsOn(runners.Hooks)), filepath.Base(WorkflowPath), "'"+keys+"'")
-	if err != nil {
-		return "", err
-	}
-	lines = append(lines, passed...)
-
-	jobs := 0
-	var hookSetups, jobCategories []string
-	hookGoModules := goModules(components)
-	for _, component := range components {
-		// By the category that lints the stack, as its pre-commit hooks are: a
-		// node component carries the vue block's hooks, and needs node for them.
-		category := precommit.StackToCategory(component.Stack)
-		terraformBinary, err := component.TerraformBinary()
-		if err != nil {
-			return "", err
-		}
-		setup, err := loadBlock(blocksFS, setupBlockFor(category, terraformBinary))
-		if err != nil {
-			return "", err
-		}
-		checks, err := loadBlock(blocksFS, category)
-		if err != nil {
-			return "", err
-		}
-		checks = withTerraformBinary(checks, terraformBinary)
-		// Rendered for its directory here, because the hooks job carries one
-		// for every component and has no directory of its own. Two components
-		// rendering the same setup need it once.
-		if setup != "" {
-			rendered := applyGoCache(fillDir(stripDescription(setup), pathOf(component.Dir)), component.Dir, hookGoModules, runners.Hooks)
-			if !slices.Contains(hookSetups, rendered) {
-				hookSetups = append(hookSetups, rendered)
-			}
-		}
-		// A stack whose every check is a hook, such as shell, leaves them all to
-		// the hooks job. So does a declared stack with no CI block, such as
-		// docker, which keeps the map free to declare more than CI builds. Its
-		// checks run in the hooks job, so runner labels on it would reach no job.
-		if checks == "" {
-			if len(component.RunnerLabels) > 0 {
-				return "", fmt.Errorf("runner_labels %s are declared on the %s component, whose checks run in the hooks job; expected them on a component with a job of its own",
-					strings.Join(component.RunnerLabels, ", "), JobName(component))
-			}
-			continue
-		}
-		jobs++
-		jobCategories = append(jobCategories, category)
-		own := runners.ForComponent(component)
-		setupSteps := applyGoCache(stripDescription(setup), component.Dir, []string{component.Dir}, own)
-		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), pathOf(component.Dir)), dir: component.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(checks))}
-		if floor, ok := pythonFloors[component.Dir]; ok && category == config.StackPython && floor != highest {
-			job.uvPython = floor
-		}
-		lines = append(lines, job.render(manifest, customSections, own, runners)...)
-
-		if category != config.StackPython {
-			continue
-		}
-		floors, err := loadBlock(blocksFS, pythonFloorsBlock)
-		if err != nil {
-			return "", err
-		}
-		if floors == "" {
-			return "", fmt.Errorf("no %s block to test %s at its dependency floors in", pythonFloorsBlock, job.name)
-		}
-		jobs++
-		floorsJob := workflowJob{
-			name:     FloorsJobName(component),
-			title:    jobTitle(blockTitle(floors), pathOf(component.Dir)),
-			dir:      component.Dir,
-			checkout: shared,
-			repeated: repeatedSection(customSections["before:"+job.name]),
-			block:    stripDescription(floors),
-			uvPython: job.uvPython,
-		}
-		lines = append(lines, floorsJob.render(manifest, customSections, own, runners)...)
-	}
-
-	hooks := slices.DeleteFunc(HooksToRun(preCommitConfig), func(id string) bool {
-		return slices.ContainsFunc(jobCategories, func(category string) bool {
-			return slices.Contains(runInFullByStackJob[category], id)
-		})
-	})
 	if len(hooks) > 0 {
-		block, err := loadBlock(blocksFS, HooksJob)
-		if err != nil {
-			return "", err
-		}
-		if block == "" {
-			return "", fmt.Errorf("no %s block to run %s in", HooksJob, strings.Join(hooks, ", "))
-		}
-		hookSteps, err := applyHooks(applyForgeFiles(stripDescription(block)), hooks)
-		if err != nil {
-			return "", err
-		}
-		jobs++
-		steps := append(slices.Clone(hookSetups), hookSteps)
-		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(steps...)}
-		lines = append(lines, job.render(manifest, customSections, runners.Hooks, runners)...)
+		lines = append(lines, "      hooks: "+yamlSingleQuoted(jsonOf(hooks)))
 	}
-
-	if jobs == 0 {
-		return "", ErrNoJobs
+	if terraformCLI != "" {
+		lines = append(lines, "      terraform-cli: "+terraformCLI)
 	}
-
-	// The gate starts no container, so it takes the hooks job's runner, which
-	// may be a set with no daemon.
-	gate, err := loadBlock(blocksFS, AddedFindingsJob)
-	if err != nil {
-		return "", err
+	if highest != "" {
+		lines = append(lines, fmt.Sprintf("      uv-python: %q", highest))
 	}
-	if gate != "" {
-		job := workflowJob{name: AddedFindingsJob, title: blockTitle(gate), checkout: shared, block: stripDescription(gate)}
-		lines = append(lines, job.render(manifest, customSections, runners.Hooks, runners)...)
+	lines = append(lines, "      runs-on: "+runners.labelsInput(runners.Jobs))
+	if runners.Hooks != runners.Jobs {
+		lines = append(lines, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
 	}
+	lines = append(lines, keptLines...)
 
 	// A custom section is the repo's own apart from its pins, which a version
 	// bump would otherwise leave behind in every one naming a declared action,
 	// and its jobs' guard, without which a draft or a passed tree runs them.
 	if section, ok := customSections["after:all"]; ok {
-		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(section)))
+		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(section), ValidateJob))
 	}
 
 	lines = append(lines, "")
@@ -834,6 +871,74 @@ func Generate(
 		return "", fmt.Errorf("fetched at no release, so every run takes the newest: %s", strings.Join(fresh, ", "))
 	}
 	return workflow, nil
+}
+
+// declare reads each component's blocks: its category's setup and checks, by
+// the category that lints the stack, as its pre-commit hooks are. A node
+// component carries the vue block's hooks, and needs node for them.
+func declare(blocksFS fs.FS, components []config.Component) ([]declaredComponent, error) {
+	declared := make([]declaredComponent, 0, len(components))
+	for _, component := range components {
+		c := declaredComponent{Component: component, category: precommit.StackToCategory(component.Stack)}
+		var err error
+		if c.terraformBinary, err = component.TerraformBinary(); err != nil {
+			return nil, err
+		}
+		if c.setup, err = loadBlock(blocksFS, setupBlockFor(c.category, c.terraformBinary)); err != nil {
+			return nil, err
+		}
+		if c.checks, err = loadBlock(blocksFS, c.category); err != nil {
+			return nil, err
+		}
+		c.checks = withTerraformBinary(c.checks, c.terraformBinary)
+		declared = append(declared, c)
+	}
+	return declared, nil
+}
+
+// keptInCaller names, by JobName, each component whose job or floors job holds
+// a custom section, which keeps that component's jobs in the caller.
+func keptInCaller(declared []declaredComponent, customSections map[string]string) map[string]bool {
+	kept := map[string]bool{}
+	for _, c := range declared {
+		if c.checks == "" {
+			continue
+		}
+		jobs := []string{JobName(c.Component)}
+		if c.category == config.StackPython {
+			jobs = append(jobs, FloorsJobName(c.Component))
+		}
+		if slices.ContainsFunc(jobs, func(job string) bool { return hasSection(customSections, job) }) {
+			kept[JobName(c.Component)] = true
+		}
+	}
+	return kept
+}
+
+// hasSection reports whether a custom section sits before or after job.
+func hasSection(customSections map[string]string, job string) bool {
+	_, before := customSections["before:"+job]
+	_, after := customSections["after:"+job]
+	return before || after
+}
+
+// onMainOr is an input's YAML value: pr as a single-quoted string, or, where
+// main differs, an expression choosing main on main and pr everywhere else.
+func onMainOr(main, pr string) string {
+	if main == pr {
+		return yamlSingleQuoted(pr)
+	}
+	return fmt.Sprintf("${{ github.ref == 'refs/heads/main' && %s || %s }}", yamlSingleQuoted(main), yamlSingleQuoted(pr))
+}
+
+// jsonOf is value as compact JSON, with no HTML escaping, as an input of the
+// shared workflow reads it.
+func jsonOf(value any) string {
+	var out strings.Builder
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
+	return strings.TrimSuffix(out.String(), "\n")
 }
 
 // ForeignRunners names every job in a generated workflow whose runs-on is not
@@ -908,8 +1013,7 @@ func asksForSelfHosted(node *yaml.Node) bool {
 	switch node.Kind {
 	case yaml.ScalarNode:
 		label := node.Value
-		return label == "self-hosted" || label == RunnerLabel || slices.Contains(poolLabels, label) ||
-			strings.HasPrefix(label, DaemonFreeSetPrefix)
+		return label == "self-hosted" || slices.Contains(jobLabels, label) || namesAScaleSet(label)
 	case yaml.SequenceNode:
 		return slices.ContainsFunc(node.Content, asksForSelfHosted)
 	case yaml.MappingNode:
@@ -959,14 +1063,15 @@ type workflowJob struct {
 	repeated string
 }
 
-// render is the job's lines, custom sections included. runner is the job's own
-// runner, and runs-on carries runners.runsOn of it.
+// render is the job's lines as the caller keeps it, custom sections included.
+// runner is the job's own runner, and runs-on carries runners.runsOn of it. It
+// runs beside the validate job, so it skips only a draft's run.
 func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[string]string, runner Runner, runners Runners) []string {
 	lines := []string{"", fmt.Sprintf("  %s:", j.name)}
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
-	lines = append(lines, "    if: "+jobGuard(nil, ""), "    needs: "+AlreadyPassedJob)
+	lines = append(lines, "    if: ${{ "+DraftGuard+" }}")
 	lines = append(lines, fmt.Sprintf("    runs-on: %s", runners.runsOn(runner)))
 	if j.dir != "" && j.dir != "." {
 		lines = append(lines, "    defaults:", "      run:", fmt.Sprintf("        working-directory: %s", j.dir))

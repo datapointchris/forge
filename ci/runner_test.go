@@ -31,14 +31,15 @@ func runsOnLines(workflow string) []string {
 }
 
 func TestAPrivateRepoTakesTheSelfHostedPoolOnEveryJob(t *testing.T) {
+	components := comps("go", "api", "go", "cli", "vue", "web")
 	workflow, err := Generate(os.DirFS("blocks"), testManifest(t),
-		comps("go", "api", "go", "cli", "vue", "web"), "", nil, Ungated, nil, Everywhere(SelfHosted))
+		components, "", keepWhole(components, nil), Ungated, nil, Everywhere(SelfHosted))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 
 	values := runsOnLines(workflow)
-	if len(values) != 9 {
+	if len(values) != 6 {
 		t.Fatalf("runs-on lines = %v, want one per job and one per cancel job", values)
 	}
 	for _, value := range values {
@@ -136,10 +137,14 @@ func TestAPublicRepoRunsOnTheImageTheDeclarationPins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)
 	}
+	components := comps("go", "api", "vue", "web")
 	workflow, err := Generate(os.DirFS("blocks"), manifest,
-		comps("go", "api", "vue", "web"), "", nil, Ungated, nil, Everywhere(runner))
+		components, "", keepWhole(components, nil), Ungated, nil, Everywhere(runner))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
+	}
+	if got := inputOf(workflow, "runs-on"); got != `'["ubuntu-98.10"]'` {
+		t.Errorf("runs-on input = %s, want the declared ubuntu-98.10", got)
 	}
 
 	values := runsOnLines(workflow)
@@ -165,7 +170,7 @@ func TestAPublicRepoRunsOnTheImageTheDeclarationPins(t *testing.T) {
 func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 	manifest := testManifest(t)
 	for _, runner := range []Runner{Hosted(manifest), SelfHosted} {
-		workflow, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", nil, Ungated, nil, Everywhere(runner))
+		workflow, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(runner))
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
@@ -174,7 +179,7 @@ func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 		if len(values) == 0 {
 			t.Fatalf("%s: the workflow names no runner at all", runner)
 		}
-		label := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(values[0], "[self-hosted,"), "]"))
+		labels := strings.Split(strings.Trim(values[0], "[]"), ", ")
 
 		config := ActionlintConfig(manifest, runner, "")
 		var parsed struct {
@@ -186,9 +191,11 @@ func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 			t.Fatalf("the lint config is not valid YAML: %v", err)
 		}
 
-		if !slices.Contains(parsed.SelfHostedRunner.Labels, label) {
-			t.Errorf("the workflow runs on %q and self-hosted-runner.labels is %v:\n%s",
-				label, parsed.SelfHostedRunner.Labels, config)
+		for _, label := range labels {
+			if !slices.Contains(parsed.SelfHostedRunner.Labels, label) {
+				t.Errorf("the workflow runs on %q and self-hosted-runner.labels is %v:\n%s",
+					label, parsed.SelfHostedRunner.Labels, config)
+			}
 		}
 		if runner.IsSelfHosted() && !slices.Contains(parsed.SelfHostedRunner.Labels, DockerLabel) {
 			t.Errorf("a private repo's self-hosted-runner.labels is %v, without %q for a hand-written job starting a container",
@@ -345,101 +352,82 @@ func TestTheLintConfigCarriesTheGeneratedStamp(t *testing.T) {
 	}
 }
 
-// A repo with a Docker set and a daemon-free set sends its already-passed,
-// hooks, added-findings and cancel jobs to the second by name, and every
-// component's job keeps asking for the daemon.
-func TestAHooksRunnerSetMovesOnlyTheJobsThatStartNoContainer(t *testing.T) {
-	manifest := testManifest(t)
-	runners, err := RunnersFor(true, []string{DockerLabel}, "", "ci-runners-fleet", manifest)
-	if err != nil {
-		t.Fatalf("RunnersFor: %v", err)
+// inputOf is the value of the validate job's input name, or "" where the
+// caller passes none.
+func inputOf(workflow, name string) string {
+	for _, line := range strings.Split(workflow, "\n") {
+		if value, ok := strings.CutPrefix(line, "      "+name+": "); ok {
+			return value
+		}
 	}
-	components := comps("go", ".")
-	workflow, err := Generate(os.DirFS("blocks"), manifest, components, owedConfig(t, components), nil, Ungated, nil, runners)
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	set := "[self-hosted, private-ci, ci-runners-fleet]"
-	if got, want := runsOnLines(workflow), []string{set, "[self-hosted, private-ci, docker]", set, set, set, set, set}; !slices.Equal(got, want) {
-		t.Errorf("runs-on = %q, want %q", got, want)
-	}
-	if foreign := ForeignRunners(workflow, runners.Jobs); len(foreign) > 0 {
-		t.Errorf("the hooks job read as foreign: %q", foreign)
-	}
-	if config := ActionlintConfig(manifest, runners.Jobs, "ci-runners-fleet"); !strings.Contains(config, "    - ci-runners-fleet\n") {
-		t.Errorf("jactionlint would report the set's name as a typo:\n%s", config)
-	}
-
-	if _, err := RunnersFor(true, nil, "", "docker-ci-runners-fleet", manifest); err == nil {
-		t.Error("a set outside the daemon-free prefix was accepted")
-	}
-	if _, err := RunnersFor(false, nil, "", "ci-runners-fleet", manifest); err == nil {
-		t.Error("a scale set was accepted on a hosted runner, where the job would queue for a day")
-	}
+	return ""
 }
 
-// A repo whose generated jobs start no container sends every one of them to its
-// daemon-free set by name, so none takes a Docker slot.
-func TestARunnerSetMovesEveryGeneratedJob(t *testing.T) {
+// Each job asks one trust and one pod from the label vocabulary. A job that
+// starts no container asks daemon-free, so it never takes a Docker seat, and a
+// repo keeping release sets asks release in place of private-ci on main.
+func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	manifest := testManifest(t)
-	runners, err := RunnersFor(true, nil, "ci-runners-app", "", manifest)
-	if err != nil {
-		t.Fatalf("RunnersFor: %v", err)
+	components := comps("go", ".", "go", "api")
+	components[1].RunnerLabels = []string{DockerLabel}
+	generate := func(runners Runners) string {
+		t.Helper()
+		workflow, err := Generate(os.DirFS("blocks"), manifest, components, owedConfig(t, components), nil, Gated, nil, runners)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		return workflow
 	}
-	components := comps("go", ".")
-	workflow, err := Generate(os.DirFS("blocks"), manifest, components, owedConfig(t, components), nil, Ungated, nil, runners)
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	set := "[self-hosted, private-ci, ci-runners-app]"
-	if got, want := runsOnLines(workflow), []string{set, set, set, set, set, set, set}; !slices.Equal(got, want) {
-		t.Errorf("runs-on = %q, want %q", got, want)
-	}
-	if _, err := RunnersFor(true, []string{DockerLabel}, "ci-runners-app", "", manifest); err == nil {
-		t.Error("a runner set was accepted beside the docker label, which a daemon-free set lacks")
-	}
-}
-
-// A repo keeping release sets sends each job's runs on main to the release twin
-// of its own set, its Docker one under the name the repo declares, and keeps
-// every other run on its own runner.
-func TestEachJobTakesItsReleaseSetOnMainAndItsOwnRunnerElsewhere(t *testing.T) {
-	manifest := testManifest(t)
-	runners, err := RunnersFor(true, []string{DockerLabel}, "", "ci-runners-app", manifest)
+	runners, err := RunnersFor(true, nil, manifest)
 	if err == nil {
-		runners, err = runners.WithReleaseSets("app", "docker-ci-runners-short-release")
+		runners, err = runners.WithComponentLabels("app", components)
 	}
 	if err != nil {
 		t.Fatalf("runners: %v", err)
 	}
-	components := comps("go", ".")
-	workflow, err := Generate(os.DirFS("blocks"), manifest, components, owedConfig(t, components), nil, Gated, nil, runners)
+
+	workflow := generate(runners)
+	if got, want := inputOf(workflow, "runs-on"), `'["self-hosted","private-ci","daemon-free"]'`; got != want {
+		t.Errorf("runs-on = %s, want %s", got, want)
+	}
+	if got := inputOf(workflow, "hooks-runs-on"); got != "" {
+		t.Errorf("hooks-runs-on = %s, want none beside a daemon-free runs-on", got)
+	}
+	if got, want := inputOf(workflow, "components"), `'{"go":[{"dir":"."},{"dir":"api","runs-on":["self-hosted","private-ci","docker"]}]}'`; got != want {
+		t.Errorf("components = %s, want %s", got, want)
+	}
+
+	release, err := runners.WithReleaseRuns("app", true)
 	if err != nil {
-		t.Fatalf("Generate: %v", err)
+		t.Fatalf("WithReleaseRuns: %v", err)
 	}
-	daemonFree := `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","ci-runners-app-release"]') || fromJSON('["self-hosted","private-ci","ci-runners-app"]') }}`
-	want := []string{
-		daemonFree,
-		`${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-short-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`,
-		daemonFree,
-		daemonFree,
-		daemonFree,
-		daemonFree,
-		daemonFree,
+	workflow = generate(release)
+	if got, want := inputOf(workflow, "runs-on"), `${{ github.ref == 'refs/heads/main' && '["self-hosted","release","daemon-free"]' || '["self-hosted","private-ci","daemon-free"]' }}`; got != want {
+		t.Errorf("runs-on = %s, want %s", got, want)
 	}
-	if got := runsOnLines(workflow); !slices.Equal(got, want) {
-		t.Errorf("runs-on = %q, want %q", got, want)
+	if got := inputOf(workflow, "components"); !strings.Contains(got, `"runs-on":["self-hosted","release","docker"]`) {
+		t.Errorf("components on main ask no release seat for the docker component: %s", got)
 	}
-	if foreign := ForeignRunners(workflow, runners.Jobs); len(foreign) > 0 {
-		t.Errorf("a generated job read as foreign: %q", foreign)
+
+	docker, err := RunnersFor(true, []string{DockerLabel}, manifest)
+	if err != nil {
+		t.Fatalf("RunnersFor: %v", err)
 	}
-	config := ActionlintConfig(manifest, runners.Jobs, append([]string{"", "ci-runners-app"}, runners.ReleaseSetLabels()...)...)
-	for _, label := range []string{"ci-runners-app-release", "docker-ci-runners-short-release"} {
+	workflow = generate(docker)
+	if got, want := inputOf(workflow, "runs-on"), `'["self-hosted","private-ci","docker"]'`; got != want {
+		t.Errorf("runs-on = %s, want %s", got, want)
+	}
+	if got, want := inputOf(workflow, "hooks-runs-on"), `'["self-hosted","private-ci","daemon-free"]'`; got != want {
+		t.Errorf("hooks-runs-on = %s, want %s", got, want)
+	}
+
+	config := ActionlintConfig(manifest, runners.Jobs, "ci-runners-app")
+	for _, label := range []string{ReleaseLabel, DaemonFreeLabel, DockerLabel, "ci-runners-app"} {
 		if !strings.Contains(config, "    - "+label+"\n") {
 			t.Errorf("jactionlint would report %s as a typo:\n%s", label, config)
 		}
 	}
-	if _, err := Everywhere(Hosted(manifest)).WithReleaseSets("app", ""); err == nil {
+	if _, err := Everywhere(Hosted(manifest)).WithReleaseRuns("app", true); err == nil {
 		t.Error("release sets were accepted on a hosted runner, where the job would queue for a day")
 	}
 }

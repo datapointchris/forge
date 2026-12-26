@@ -23,9 +23,13 @@ const AlreadyPassedJob = "already-passed"
 // skips there.
 const alreadyPassedRuns = "github.event_name == 'push'"
 
-// notAlreadyPassed holds where AlreadyPassedJob found no passed run of this
-// tree. Its output is empty where it skipped or failed, so every job runs.
-const notAlreadyPassed = "needs." + AlreadyPassedJob + ".outputs.passed != 'true'"
+// notAlreadyPassed holds where gate found no passed run of this tree, through
+// the passed output that AlreadyPassedJob sets and the shared workflow passes
+// on. The output is empty where the job skipped or failed, or where the
+// shared workflow's release names no such output, so every job runs.
+func notAlreadyPassed(gate string) string {
+	return "needs." + gate + ".outputs.passed != 'true'"
+}
 
 // canceledCheck is GitHub's status function that holds once a run is
 // canceled. always() would start a job in a canceled run.
@@ -35,20 +39,30 @@ const canceledCheck = "cancelled()" //nolint:misspell // GitHub's spelling of it
 // to a job's condition that names none.
 var statusFunctionRE = regexp.MustCompile(`\b(?:success|failure|always|` + strings.TrimSuffix(canceledCheck, "()") + `)\s*\(`)
 
-// jobGuard is the `if:` of a job that needs AlreadyPassedJob beside needs, its
-// other needs, and joins own, the job's own condition. own is the last term,
+// jobGuard is the `if:` of a shared workflow's job, which needs AlreadyPassedJob
+// beside needs.
+func jobGuard(needs []string, own string) string {
+	return guardBehind(AlreadyPassedJob, needs, own)
+}
+
+// guardBehind is the `if:` of a job that needs gate beside needs, its other
+// needs, and joins own, the job's own condition. own is the last term,
 // parenthesized whole, and no other term ends the guard parenthesized, so
 // ownTerm reads own back from any guard written with guardMarker above it.
 //
 // GitHub's implicit success() would skip the job wherever AlreadyPassedJob
 // skipped, as on every pull request. So where own names no status function,
 // the guard opens with the negated canceledCheck and requires each other
-// need's success itself, as success() would. Where own names one, that
-// function decides.
-func jobGuard(needs []string, own string) string {
-	terms := []string{"(" + DraftGuard + ")", notAlreadyPassed}
+// need's success itself, as success() would. Behind ValidateJob it requires
+// that job's success too, because the job follows the validation. Where own
+// names a status function, that function decides.
+func guardBehind(gate string, needs []string, own string) string {
+	terms := []string{"(" + DraftGuard + ")", notAlreadyPassed(gate)}
 	if !statusFunctionRE.MatchString(own) {
 		terms = append([]string{"!" + canceledCheck}, terms...)
+		if gate == ValidateJob {
+			needs = append([]string{gate}, needs...)
+		}
 		for _, need := range needs {
 			terms = append(terms, "needs."+need+".result == 'success'")
 		}
@@ -58,11 +72,6 @@ func jobGuard(needs []string, own string) string {
 	}
 	return "${{ " + strings.Join(terms, " && ") + " }}"
 }
-
-// ownPullRequestRun holds where this workflow runs for a pull request itself.
-// Inside a called workflow every github value is the caller's, workflow_ref
-// included, so a release or another caller never matches.
-const ownPullRequestRun = "github.event_name == 'pull_request' && contains(github.workflow_ref, '/" + WorkflowPath + "@')"
 
 // concurrencyFor keys a pull request's runs to its number where ownRun holds,
 // so a newer push cancels the run in progress. Only a push cancels. Marking a
@@ -93,14 +102,15 @@ const guardMarker = "# forge guard: the job's own condition is the last term"
 // forge wrote, so it holds when DraftGuard changes.
 var unmarkedGuards = []string{"github.event_name != 'pull_request' || !github.event.pull_request.draft"}
 
-// guardCustomJobs gives each job in an after:all section the guard every
-// generated job carries, and AlreadyPassedJob among its needs. A one-line
-// `if:` becomes guardMarker and the guard joined to the job's own condition.
-// A guard forge wrote before is replaced, and a job already holding the
-// current one is left alone, so a regeneration settles. A multi-line `if:`, a
-// `needs:` in a shape other than a name or a list of names, or a section that
-// does not parse as jobs, is returned as written.
-func guardCustomJobs(section string) string {
+// guardCustomJobs gives each job in an after:all section the guard behind gate,
+// and gate among its needs, in place of an AlreadyPassedJob that an earlier
+// generation named there. A one-line `if:` becomes guardMarker and the guard
+// joined to the job's own condition. A guard forge wrote before is replaced,
+// and a job already holding the current one is left alone, so a regeneration
+// settles. A multi-line `if:`, a `needs:` in a shape other than a name or a
+// list of names, or a section that does not parse as jobs, is returned as
+// written.
+func guardCustomJobs(section, gate string) string {
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(section), &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return section
@@ -118,7 +128,7 @@ func guardCustomJobs(section string) string {
 		if condition != nil && (condition.Line != ifKey.Line || condition.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0) {
 			continue
 		}
-		needs, needsEdit, ok := alreadyPassedNeed(job, lines, indent)
+		needs, needsEdit, ok := gateNeed(job, lines, indent, gate)
 		if !ok {
 			continue
 		}
@@ -131,9 +141,9 @@ func guardCustomJobs(section string) string {
 			}
 		}
 		if _, value := mappingEntry(job, "needs"); value == nil {
-			needsLine = "\n" + indent + "needs: " + AlreadyPassedJob
+			needsLine = "\n" + indent + "needs: " + gate
 		}
-		text := indent + "if: " + jobGuard(needs, own) + comment
+		text := indent + "if: " + guardBehind(gate, needs, own) + comment
 		marker := indent + guardMarker + "\n"
 		switch {
 		case condition == nil:
@@ -165,12 +175,13 @@ type lineEdit struct {
 	text    string
 }
 
-// alreadyPassedNeed reads a custom job's needs, without AlreadyPassedJob, and
-// the edit that adds AlreadyPassedJob to a `needs:` that lacks it. A job with
-// no `needs:` gets none here, because the guard's edit writes the line. ok is
-// false for a shape that cannot take the name: anything but one name, a flow
-// list on one line, or a block list of names.
-func alreadyPassedNeed(job *yaml.Node, lines []string, indent string) (needs []string, edit *lineEdit, ok bool) {
+// gateNeed reads a custom job's needs, without gate and without an
+// AlreadyPassedJob that an earlier generation named in gate's place, and the
+// edit that names gate in that `needs:`. A job with no `needs:` gets none here,
+// because the guard's edit writes the line. ok is false for a shape that cannot
+// take the name: anything but one name, a flow list on one line, or a block
+// list of names.
+func gateNeed(job *yaml.Node, lines []string, indent, gate string) (needs []string, edit *lineEdit, ok bool) {
 	key, value := mappingEntry(job, "needs")
 	if value == nil {
 		return nil, nil, true
@@ -185,29 +196,42 @@ func alreadyPassedNeed(job *yaml.Node, lines []string, indent string) (needs []s
 		return nil, nil, false
 	}
 	listed := false
+	var replaced *yaml.Node
 	for _, item := range items {
 		if item.Kind != yaml.ScalarNode {
 			return nil, nil, false
 		}
-		if item.Value == AlreadyPassedJob {
+		switch item.Value {
+		case gate:
 			listed = true
-			continue
+		case AlreadyPassedJob:
+			replaced = item
+		default:
+			needs = append(needs, item.Value)
 		}
-		needs = append(needs, item.Value)
 	}
-	if listed {
+	switch {
+	case listed && replaced == nil:
 		return needs, nil, true
+	case listed:
+		return nil, nil, false
 	}
 	if value.Kind == yaml.SequenceNode && value.Style&yaml.FlowStyle == 0 {
+		if replaced != nil {
+			return needs, &lineEdit{line: replaced.Line, replace: true, text: strings.Repeat(" ", replaced.Column-3) + "- " + gate}, true
+		}
 		last := items[len(items)-1]
-		return needs, &lineEdit{line: last.Line, text: strings.Repeat(" ", last.Column-3) + "- " + AlreadyPassedJob}, true
+		return needs, &lineEdit{line: last.Line, text: strings.Repeat(" ", last.Column-3) + "- " + gate}, true
 	}
 	for _, item := range items {
 		if item.Line != key.Line {
 			return nil, nil, false
 		}
 	}
-	text := indent + "needs: [" + strings.Join(append(slices.Clone(needs), AlreadyPassedJob), ", ") + "]"
+	text := indent + "needs: " + gate
+	if len(needs) > 0 {
+		text = indent + "needs: [" + strings.Join(append(slices.Clone(needs), gate), ", ") + "]"
+	}
 	if comment := lineComment(lines[key.Line-1]); comment != "" {
 		text += " " + comment
 	}

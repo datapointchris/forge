@@ -25,10 +25,10 @@ func owedConfig(t *testing.T, components []config.Component, scripts ...string) 
 }
 
 // generateFor is the workflow for these components, with the pre-commit config
-// the precommit die owes them committed.
+// the precommit die owes them committed, and every job kept whole in it.
 func generateFor(t *testing.T, components []config.Component) string {
 	t.Helper()
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -156,12 +156,16 @@ func TestARepoWithNoPreCommitConfigGetsNoHooksJob(t *testing.T) {
 
 // after:all closes the file rather than a job, so no workflow can orphan it.
 func TestOnlyASectionBesideAMissingJobIsOrphaned(t *testing.T) {
-	workflow := generateFor(t, comps("shell", ".", "go", "."))
+	components := comps("shell", ".", "go", ".")
 	sections := map[string]string{
 		"before:shell": "      - run: echo yq\n",
 		"before:hooks": "      - run: echo yq\n",
 		"after:go":     "      - run: echo done\n",
-		"after:all":    "      - run: echo done\n",
+		"after:all":    "  done:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo done\n",
+	}
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), sections, Ungated, nil, Everywhere(hostedRunner(t)))
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
 	}
 
 	if got := OrphanedSections(sections, workflow); !slices.Equal(got, []string{"before:shell"}) {
@@ -171,7 +175,7 @@ func TestOnlyASectionBesideAMissingJobIsOrphaned(t *testing.T) {
 
 // A node component lints with the vue block's hooks, and builds and tests in the vue job.
 func TestANodeComponentGetsTheVueJob(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("node", "server"), "", nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("node", "server"), "", keepWhole(comps("node", "server"), nil), Ungated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

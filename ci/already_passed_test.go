@@ -23,9 +23,9 @@ type findStep struct {
 
 func alreadyPassedStep(t *testing.T) findStep {
 	t.Helper()
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := GenerateSharedValidate(os.DirFS("blocks"), testManifest(t))
 	if err != nil {
-		t.Fatalf("Generate: %v", err)
+		t.Fatalf("GenerateSharedValidate: %v", err)
 	}
 	return findStepIn(t, workflow)
 }

@@ -115,7 +115,8 @@ const (
 
 var (
 	// sharedOwnPullRequestRun holds where the caller runs for a pull request
-	// itself, as ownPullRequestRun does in a repository's validate.yml.
+	// itself. Inside a called workflow every github value is the caller's,
+	// workflow_ref included, so a release or another caller never matches.
 	sharedOwnPullRequestRun = "github.event_name == 'pull_request' && contains(github.workflow_ref, format('/" + filepath.Dir(WorkflowPath) + "/{0}@', inputs." + callerWorkflowFile + "))"
 	// componentDir is a matrix entry's directory.
 	componentDir = directory{path: "matrix.component.dir", expression: true}
@@ -189,7 +190,13 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 			lines = append(lines, fmt.Sprintf("        default: %q", input.defaultValue))
 		}
 	}
-	lines = append(lines, "")
+	lines = append(lines,
+		"    outputs:",
+		"      passed:",
+		fmt.Sprintf("        description: %q", "true where a run of the caller's workflow already passed the pushed tree, so every job here skipped. A caller's own job behind this workflow skips there too."),
+		"        value: "+interpolated("jobs."+AlreadyPassedJob+".outputs.passed"),
+		"",
+	)
 	lines = append(lines, concurrencyFor(sharedOwnPullRequestRun)...)
 	lines = append(lines,
 		"",

@@ -104,28 +104,20 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	var (
 		runnerLabels []string
-		jobsSet      string
-		hooksSet     string
-		releaseRepo  string
-		dockerSet    string
+		release      bool
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
-		jobsSet = t.Repo.Toolchain.RunnerSet
-		hooksSet = t.Repo.Toolchain.HooksRunnerSet
-		dockerSet = t.Repo.Toolchain.DockerReleaseRunnerSet
-		if t.Repo.Toolchain.ReleaseRunnerSets {
-			releaseRepo = t.Repo.Name
-		}
+		release = t.Repo.Toolchain.ReleaseRunnerSets
 	}
-	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, jobsSet, hooksSet, t.Assets.Manifest)
+	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, t.Assets.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	if runners, err = runners.WithComponentLabels(t.Repo.Name, components); err != nil {
 		return nil, err
 	}
-	if runners, err = runners.WithReleaseSets(releaseRepo, dockerSet); err != nil {
+	if runners, err = runners.WithReleaseRuns(t.Repo.Name, release); err != nil {
 		return nil, err
 	}
 	runner := runners.Jobs
@@ -142,7 +134,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	// Its content depends on the runner, so a repo that stops being private
 	// sees the pool come out of it as a change to this file.
-	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, append([]string{jobsSet, hooksSet}, runners.ReleaseSetLabels()...)...)
+	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, handWrittenSetNames(t.Repo)...)
 	state := ciState{
 		applicable: true,
 		runner:     runner,
@@ -285,6 +277,22 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	return state, nil
+}
+
+// handWrittenSetNames are the scale sets that the repo's hand-written jobs may
+// still name, for its lint config to declare. No generated job asks for a set
+// by name, so these leave the config once the registry rows naming them go.
+// A set's name carries no trust a label check could read, so a job naming one
+// is linted only against this list.
+func handWrittenSetNames(repo config.Repo) []string {
+	if repo.Toolchain == nil {
+		return nil
+	}
+	names := []string{repo.Toolchain.RunnerSet, repo.Toolchain.HooksRunnerSet}
+	if repo.Toolchain.ReleaseRunnerSets {
+		names = append(names, "ci-runners-"+repo.Name+"-release", "docker-ci-runners-"+repo.Name+"-release")
+	}
+	return names
 }
 
 // repinRefusal is what a lint config refuses in a hand-written workflow once

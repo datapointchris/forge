@@ -4,14 +4,12 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
-	"github.com/datapointchris/forge/precommit"
 	"github.com/datapointchris/forge/reconcile"
 )
 
@@ -41,8 +39,8 @@ func TestAPrivateRepoGetsTheLintConfigBesideTheWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the workflow: %s", err)
 	}
-	if !strings.Contains(string(workflow), "runs-on: "+string(ci.SelfHosted)) {
-		t.Errorf("a private repo's workflow does not name the pool:\n%s", workflow)
+	if got, want := inputLine(string(workflow), "runs-on"), `'["self-hosted","`+ci.RunnerLabel+`","`+ci.DaemonFreeLabel+`"]'`; got != want {
+		t.Errorf("a private repo's workflow asks for %s, want the pool's %s:\n%s", got, want, workflow)
 	}
 
 	config, err := os.ReadFile(target.Path(ci.ActionlintConfigPath))
@@ -89,6 +87,8 @@ func TestAPublicRepoDeclaresItsImageToActionlintAndNeverThePool(t *testing.T) {
 // reaches it. So a workflow naming a label jactionlint cannot discover needs
 // its declaration written beside it there, or jactionlint reports an unknown
 // label and the finding refuses `forge repos plan ci` for every repo at once.
+// A job the caller keeps whole names its runner on its own runs-on line, which
+// is where jactionlint reads a label.
 // An image newer than the pinned jactionlint is on no list. jactionlint 1
 // refuses the pool too, and jactionlint 2 refuses it off a strict list. The
 // lint runs jactionlint 2's correctness profile, so its security rules report
@@ -107,8 +107,9 @@ func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 		withDocker:                 ci.DockerLabel,
 		ci.Hosted(assets.Manifest): assets.Manifest.HostedRunner,
 	} {
+		kept := map[string]string{"before:go": "      # > custom:before:go - kept whole"}
 		workflow, err := ci.Generate(assets.CI, assets.Manifest,
-			[]config.Component{{Stack: "go", Dir: "."}}, "", nil, ci.Ungated, nil, ci.Everywhere(runner))
+			[]config.Component{{Stack: "go", Dir: "."}}, "", kept, ci.Ungated, nil, ci.Everywhere(runner))
 		if err != nil {
 			t.Fatalf("Generate: %s", err)
 		}
@@ -128,9 +129,10 @@ func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 // requireActionlint skips only where jactionlint genuinely cannot be run, and
 // fails where it is expected.
 //
-// The plain skip made this file green on every CI run, because nothing installs
-// jactionlint into the generated go job. FORGE_REQUIRE_ACTIONLINT is set there,
-// so an absent binary is a broken gate rather than a machine without a tool.
+// The plain skip made this file green on every CI run, because the shared go
+// job installs no jactionlint. forge's dies-with-validators job installs it and
+// sets FORGE_REQUIRE_ACTIONLINT, so an absent binary there is a broken gate
+// rather than a machine without a tool.
 func requireActionlint(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("jactionlint"); err == nil {
@@ -428,24 +430,9 @@ func TestTheLintDeclarationIsWrittenBeforeTheWorkflowThatNamesIt(t *testing.T) {
 }
 
 // The registry is silent about which stacks are here, and forge's stamp on the
-// pre-commit config still makes those hooks forge's to run.
-func TestAStampedRepoWithNoComponentsGetsTheHooksJob(t *testing.T) {
-	target := fixture(t, nil, map[string]string{".pre-commit-config.yaml": "# forge-toolchain: 1\nrepos: []\n"})
-
-	applyAll(t, target, PreCommit{})
-	applyAll(t, target, CI{})
-
-	workflow, err := os.ReadFile(target.Path(ci.WorkflowPath))
-	if err != nil {
-		t.Fatalf("read the workflow: %s", err)
-	}
-	if !strings.Contains(string(workflow), "\n  "+ci.HooksJob+":\n") {
-		t.Errorf("no hooks job:\n%s", workflow)
-	}
-}
-
-// The precommit die would add every generic block's hooks to this config, and
-// is not asked to. A job listing them would fail on each one this file lacks.
+// pre-commit config still makes those hooks forge's to run. The precommit die
+// would add every generic block's hooks to this config, and is not asked to. A
+// job listing them would fail on each one this file lacks.
 func TestTheHooksJobRunsTheHooksTheCommittedConfigHolds(t *testing.T) {
 	committed := "# forge-toolchain: 1\n" +
 		"repos:\n" +
@@ -462,12 +449,8 @@ func TestTheHooksJobRunsTheHooksTheCommittedConfigHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the workflow: %s", err)
 	}
-	var got []string
-	for _, step := range regexp.MustCompile(`(?m)^\s*- name: pre-commit run (\S+)$`).FindAllStringSubmatch(string(workflow), -1) {
-		got = append(got, step[1])
-	}
-	if !slices.Equal(got, []string{"codespell"}) {
-		t.Errorf("hooks job runs %v, want the committed config's [codespell]:\n%s", got, workflow)
+	if got := inputLine(string(workflow), "hooks"); got != `'["codespell"]'` {
+		t.Errorf("hooks input = %s, want the committed config's codespell:\n%s", got, workflow)
 	}
 }
 
@@ -557,61 +540,47 @@ func componentLabelsRow() (*config.Toolchain, map[string]string) {
 	return declared, files
 }
 
-// runsOnByJob maps each job of the workflow the die would write to its runs-on.
-func runsOnByJob(t *testing.T, target reconcile.Target) map[string]string {
+// wantWorkflow is the workflow the die would write.
+func wantWorkflow(t *testing.T, target reconcile.Target) string {
 	t.Helper()
-	byJob := map[string]string{}
 	for _, file := range mustObserve(t, target).(ciState).files {
-		if file.rel != ci.WorkflowPath {
-			continue
-		}
-		job := ""
-		for _, line := range strings.Split(file.want, "\n") {
-			if match := precommit.JobHeader.FindStringSubmatch(line); match != nil {
-				job = match[1]
-			} else if value, ok := strings.CutPrefix(line, "    runs-on: "); ok {
-				byJob[job] = value
-			}
+		if file.rel == ci.WorkflowPath {
+			return file.want
 		}
 	}
-	if len(byJob) == 0 {
-		t.Fatal("the die would write no workflow")
-	}
-	return byJob
+	t.Fatal("the die would write no workflow")
+	return ""
 }
 
-// Only the labeled component's jobs, its floors job among them, ask for a
-// Docker seat. Every other job names the repo's daemon-free set, because the
-// pool's labels alone also match the Docker set.
-func TestAComponentsRunnerLabelsReachOnlyThatComponentsJobs(t *testing.T) {
-	declared, files := componentLabelsRow()
-	docker := []string{"python-warehouse", "python-warehouse-floors"}
-
-	byJob := runsOnByJob(t, privateFixture(t, declared, files))
-	for _, job := range append([]string{"go-cli", "go-client", "added-findings"}, docker...) {
-		if _, ok := byJob[job]; !ok {
-			t.Fatalf("no %s job in %v", job, byJob)
+// inputLine is the value the workflow passes the shared workflow as name.
+func inputLine(workflow, name string) string {
+	for _, line := range strings.Split(workflow, "\n") {
+		if value, ok := strings.CutPrefix(line, "      "+name+": "); ok {
+			return value
 		}
 	}
-	for job, runsOn := range byJob {
-		want := "[self-hosted, private-ci, ci-runners-fixture]"
-		if slices.Contains(docker, job) {
-			want = "[self-hosted, private-ci, docker]"
-		}
-		if runsOn != want {
-			t.Errorf("%s runs on %s, want %s", job, runsOn, want)
+	return ""
+}
+
+// Only the labeled component asks for a Docker seat, and every other job asks
+// for the pool's daemon-free seat, because the pool's labels alone also match
+// a Docker seat. A row taking release runs asks for release seats on main.
+func TestAComponentsRunnerLabelsReachOnlyThatComponentsJobs(t *testing.T) {
+	declared, files := componentLabelsRow()
+	workflow := wantWorkflow(t, privateFixture(t, declared, files))
+	for name, want := range map[string]string{
+		"runs-on":    `'["self-hosted","private-ci","daemon-free"]'`,
+		"components": `'{"go":[{"dir":"cli"},{"dir":"client"}],"python":[{"dir":"warehouse","runs-on":["self-hosted","private-ci","docker"]}]}'`,
+	} {
+		if got := inputLine(workflow, name); got != want {
+			t.Errorf("%s input = %s, want %s", name, got, want)
 		}
 	}
 
 	declared.ReleaseRunnerSets = true
-	for job, runsOn := range runsOnByJob(t, privateFixture(t, declared, files)) {
-		want := `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","ci-runners-fixture-release"]') || fromJSON('["self-hosted","private-ci","ci-runners-fixture"]') }}`
-		if slices.Contains(docker, job) {
-			want = `${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","docker-ci-runners-fixture-release"]') || fromJSON('["self-hosted","private-ci","docker"]') }}`
-		}
-		if runsOn != want {
-			t.Errorf("with release sets, %s runs on %s, want %s", job, runsOn, want)
-		}
+	workflow = wantWorkflow(t, privateFixture(t, declared, files))
+	if got, want := inputLine(workflow, "runs-on"), `${{ github.ref == 'refs/heads/main' && '["self-hosted","release","daemon-free"]' || '["self-hosted","private-ci","daemon-free"]' }}`; got != want {
+		t.Errorf("with release runs, runs-on input = %s, want %s", got, want)
 	}
 }
 
@@ -623,7 +592,6 @@ func TestAComponentLabelThatCannotHoldIsRefusedNamingTheRow(t *testing.T) {
 		private bool
 		says    string
 	}{
-		{"no daemon-free set for the other jobs", func(d *config.Toolchain) { d.RunnerSet = "" }, true, "no runner_set"},
 		{"beside the repo's own labels", func(d *config.Toolchain) {
 			d.RunnerSet, d.RunnerLabels = "", []string{ci.DockerLabel}
 		}, true, "own runner_labels"},
