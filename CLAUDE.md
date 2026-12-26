@@ -337,9 +337,11 @@ and `ApplyDependencyVersions` fills the quoted item with its rev.
 
 **Every template in `pre-commit/configs/` that forge deploys whole carries `# forge-managed` on its
 first line.** `handWritten` reads it, and a file at a managed path without it is reported rather
-than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). `pyproject-tools.toml` is
-merged into a repo's `pyproject.toml` rather than deployed, so it carries none. What each deployed
-config has learned:
+than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). The exception is a file
+whose settings, its lines other than comments and blanks, match the template. `unattributable`
+reads that file as forge's own output from before the marker, so forge adopts it and writes the
+template over it, comments and marker included. `pyproject-tools.toml` is merged into a repo's
+`pyproject.toml` rather than deployed, so it carries none. What each deployed config has learned:
 
 - **markdownlint and prettier are YAML, not JSON**, because JSON cannot carry the marker and prettier
   warns on an unknown key every run. Both tools prefer the JSON file when both exist, so

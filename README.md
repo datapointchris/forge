@@ -222,7 +222,9 @@ What forge refuses to overwrite:
   hand-written pipeline takes by default, and generating over one would destroy work nothing could
   recover. A `validate.yml` without forge's stamp is reported and left alone.
 - **A hand-written tool config.** Every tool config forge deploys whole carries `# forge-managed` on
-  its first line. A file at a managed path without it is reported rather than overwritten.
+  its first line. A file at a managed path without it is reported rather than overwritten, unless
+  its settings already match forge's template. Forge then adopts that file and replaces its comments
+  with the template's.
 - **A custom hook.** A repo's own hooks sit under a marker, and regeneration keeps them. A hook in
   the config with no marker blocks regeneration and is reported by `check`.
 
