@@ -234,8 +234,10 @@ What forge refuses to overwrite:
 
 Blocks name no version. Every rev, action version, language floor and binary pin comes from the
 declaration, and a pin the declaration cannot fill is a refusal rather than a placeholder shipped
-to a repo. The `ci` die also rewrites the declared pins in hand-written workflows, and changes
-nothing else in them.
+to a repo. The `ci` die also writes two things into hand-written workflows. It rewrites the
+declared pins. In a job that calls `validate.yml`, it adds each token permission that
+`validate.yml`'s jobs use and the job lacks. A called workflow gets no more than its caller grants.
+The rest of each file stays as the repo wrote it.
 
 The pre-commit config and the files the `ci` die writes open with `# forge-toolchain: N`, where N
 is the declaration's `stamp.version`. The stamp is how a rollout tells a repo on the current

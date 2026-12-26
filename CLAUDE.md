@@ -784,9 +784,11 @@ the `versions_file` config key, and unset is an error, because forge ships no pi
 **The declared pins reach workflows forge did not write.** The `ci` die rewrites the declared action,
 the release a downloading action installs, and `go install`, uvx and binary versions in every
 hand-written workflow and in every custom section of the generated one, through
-`ApplyWorkflowPins`, and changes nothing else in them. A runtime version is left alone, because a
-hand-written matrix may test several on purpose. So is a commit pin on an action the declaration
-names by tag alone, because the tag would loosen it.
+`ApplyWorkflowPins`. In a hand-written workflow, `GrantValidateCallers` also adds to each job that
+calls `validate.yml` every scope of `validateScopes` that the job lacks. GitHub refuses a called
+workflow that asks for more than its caller grants. Nothing else in those files changes. A runtime
+version is left alone, because a hand-written matrix may test several on purpose. So is a commit
+pin on an action the declaration names by tag alone, because the tag would loosen it.
 
 **A third-party action is used by commit, a first-party one by tag.** An action outside `actions/*`
 declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
