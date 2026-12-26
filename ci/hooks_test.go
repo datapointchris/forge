@@ -144,13 +144,19 @@ func TestAStackWithNoCIBlockStillGetsItsHooksRun(t *testing.T) {
 	}
 }
 
+// A caller that keeps its jobs whole keeps the hooks job too, unless the repo
+// has no pre-commit config for it to run.
 func TestARepoWithNoPreCommitConfigGetsNoHooksJob(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	components := comps("go", ".")
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	if strings.Contains(workflow, "\n  hooks:\n") {
 		t.Errorf("a hooks job with nothing to run:\n%s", workflow)
+	}
+	if hooks := inputOf(workflow, "hooks"); hooks != "" {
+		t.Errorf("hooks input = %q, want none", hooks)
 	}
 }
 

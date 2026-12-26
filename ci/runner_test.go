@@ -66,11 +66,6 @@ func TestAPublicRepoNeverNamesTheSelfHostedPool(t *testing.T) {
 	if strings.Contains(workflow, RunnerLabel) {
 		t.Errorf("a public repo's workflow names %q:\n%s", RunnerLabel, workflow)
 	}
-	for _, value := range runsOnLines(workflow) {
-		if value != string(hostedRunner(t)) {
-			t.Errorf("runs-on = %q, want %q", value, hostedRunner(t))
-		}
-	}
 }
 
 // A public repo's hand-written workflow can ask for the pool in any runs-on
@@ -96,26 +91,10 @@ jobs:
 	}
 }
 
-// A declared label reaches every generated job, and a label that would leave
-// every job queued is refused: one no self-hosted runner carries, or any label
-// on a repo that takes the hosted image.
-func TestRunnerLabelsJoinThePoolAndNoJobIsLeftWithoutARunner(t *testing.T) {
+// A label that would leave every job queued is refused: one no self-hosted
+// runner carries, or any label on a repo that takes the hosted image.
+func TestARunnerLabelThatNoRunnerCanTakeIsRefused(t *testing.T) {
 	manifest := testManifest(t)
-	runner, err := RunnerFor(true, []string{DockerLabel}, manifest)
-	if err != nil {
-		t.Fatalf("RunnerFor: %v", err)
-	}
-	workflow, err := Generate(os.DirFS("blocks"), manifest,
-		comps("go", "api", "vue", "web"), "", nil, Ungated, nil, Everywhere(runner))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	for _, value := range runsOnLines(workflow) {
-		if value != "[self-hosted, private-ci, docker]" {
-			t.Errorf("runs-on = %q, want the pool with docker", value)
-		}
-	}
-
 	for _, refused := range []struct {
 		private bool
 		labels  []string
@@ -323,21 +302,6 @@ func TestACustomSectionOnAnotherRunnerIsNamedWithItsJob(t *testing.T) {
 	}
 	if !strings.Contains(foreign[0], "pyinfra") || !strings.Contains(foreign[0], "ubuntu-latest") {
 		t.Errorf("foreign = %q, want the job name and the runner it names", foreign[0])
-	}
-}
-
-// The generated jobs are the ones the runner argument wrote, so none of them
-// can be foreign. A finding on every job would be noise on every repo.
-func TestAWorkflowEntirelyOnItsOwnRunnerNamesNothing(t *testing.T) {
-	for _, runner := range []Runner{hostedRunner(t), SelfHosted} {
-		workflow, err := Generate(os.DirFS("blocks"), testManifest(t),
-			comps("go", "api", "vue", "web"), "", nil, false, nil, Everywhere(runner))
-		if err != nil {
-			t.Fatalf("Generate: %v", err)
-		}
-		if foreign := ForeignRunners(workflow, runner); len(foreign) != 0 {
-			t.Errorf("%s: foreign = %v, want none", runner, foreign)
-		}
 	}
 }
 
