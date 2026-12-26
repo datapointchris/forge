@@ -52,6 +52,7 @@ func StampedFiles() []StampedFile {
 		{Path: precommit.ConfigPath, Die: PreCommit{}.Name()},
 		{Path: ci.WorkflowPath, Die: CI{}.Name()},
 		{Path: ci.ActionlintConfigPath, Die: CI{}.Name()},
+		{Path: ci.SharedValidatePath, Die: SharedValidate{}.Name()},
 	}
 }
 

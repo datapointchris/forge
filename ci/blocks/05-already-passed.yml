@@ -38,6 +38,10 @@
       # it runs only once another job fails. A draft's run skips every job and
       # still concludes success, so that run counts for nothing.
       #
+      # Each job is matched by its innermost name. A job of a called workflow
+      # is listed under its caller's job, as `validate / <name>`, and one more
+      # call deep as `validate / validate / <name>`.
+      #
       # Where CACHE_KEY_FILES matches a file this push changed, every job runs,
       # so that its run saves the cache that key names on this branch.
       #
@@ -54,7 +58,7 @@
           OWN_JOB: "{{title}}"
           WORKFLOW_FILE: "{{workflowfile}}"
           CANCEL_JOBS: "{{canceljobs}}"
-          CACHE_KEY_FILES: '{{cachekeyfiles}}'
+          CACHE_KEY_FILES: {{cachekeyfiles}}
         run: |
           passed=false
           unread=()
@@ -114,7 +118,7 @@
                 continue
               fi
               if ! body=$(api "actions/runs/$run/jobs?per_page=100") ||
-                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" '[.jobs[] | select(.name != $own and (.name | startswith($cancel) | not))] | length > 0 and all(.conclusion == "success")' <<<"$body"); then
+                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" '[.jobs[] | select((.name | split(" / ") | last) as $job | $job != $own and ($job | startswith($cancel) | not))] | length > 0 and all(.conclusion == "success")' <<<"$body"); then
                 unread+=("the jobs of run $run")
                 continue
               fi

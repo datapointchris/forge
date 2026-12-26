@@ -27,6 +27,12 @@ func alreadyPassedStep(t *testing.T) findStep {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
+	return findStepIn(t, workflow)
+}
+
+// findStepIn is the already-passed job's title and its find step in workflow.
+func findStepIn(t *testing.T, workflow string) findStep {
+	t.Helper()
 	var parsed struct {
 		Jobs map[string]struct {
 			Name  string `yaml:"name"`
@@ -154,9 +160,15 @@ func runAlreadyPassed(t *testing.T, step findStep, api map[string]any) alreadyPa
 		"GITHUB_OUTPUT="+output,
 		"GITHUB_STEP_SUMMARY="+filepath.Join(temp, "summary"),
 	)
+	// The shared workflow chooses its cache key files by the caller's labels,
+	// here a hosted image's.
+	caller := map[string]any{"inputs": map[string]any{"runs-on": `["ubuntu-26.04"]`}}
 	for name, value := range step.env {
-		if name == "GH_TOKEN" {
+		switch {
+		case name == "GH_TOKEN":
 			value = "a-token"
+		case strings.Contains(value, "${{"):
+			value = interpolate(t, value, caller)
 		}
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}

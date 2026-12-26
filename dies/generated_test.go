@@ -9,17 +9,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/toolchain"
 )
 
 // StampedFiles is what fleet reads to know where stamps live, so it has to be
 // exactly the files the dies stamp. Each die is applied alone to a private Go
-// repo, the shape owed every stamped file, and the stamps it leaves are what
-// it writes.
+// repo named as the shared-workflow repository, the shape owed every stamped
+// file, and the stamps it leaves are what it writes.
 func TestStampedFilesAreExactlyTheFilesTheDiesStamp(t *testing.T) {
 	var written []StampedFile
 	for _, die := range Builtin() {
 		target := privateFixture(t, stacks("go", "shell"), map[string]string{"go.mod": "module fixture\n\ngo 1.26\n"})
+		target.Repo.Owner, target.Repo.Name, _ = strings.Cut(ci.SharedWorkflowsRepo, "/")
 		initRepo(t, target, "main")
 		applyAll(t, target, die)
 		for _, rel := range stampedUnder(t, target.Repo.Path) {

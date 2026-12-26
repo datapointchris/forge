@@ -697,7 +697,11 @@ func Generate(
 	}
 	lines = append(lines, "jobs:")
 
-	passed, err := alreadyPassedLines(blocksFS, manifest, runners)
+	keys := ""
+	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
+		keys = hostedCacheKeyFiles
+	}
+	passed, err := alreadyPassedLines(blocksFS, manifest, string(runners.runsOn(runners.Hooks)), "'"+keys+"'")
 	if err != nil {
 		return "", err
 	}
@@ -988,14 +992,18 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if section, ok := customSections["after:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	return append(lines, cancelJobLines(j.name, runners)...)
+	return append(lines, cancelJobLines(j.name, string(runners.runsOn(runners.Hooks)))...)
 }
 
 // alreadyPassedLines is AlreadyPassedJob's lines. It starts no container, so it
-// takes the hooks job's runner. It reads GitHub's API alone, so it checks
-// nothing out, and its token writes nothing. No job cancels the run after it,
-// because in a release the run is the release.
-func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners Runners) ([]string, error) {
+// takes the hooks job's runner, which runsOn names. It reads GitHub's API
+// alone, so it checks nothing out, and its token writes nothing. No job cancels
+// the run after it, because in a release the run is the release.
+//
+// cacheKeyFiles is the step's CACHE_KEY_FILES value as YAML writes it: the
+// quoted hostedCacheKeyFiles where a job runs on a hosted image, ” where none
+// does, or an expression choosing between them.
+func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, cacheKeyFiles string) ([]string, error) {
 	block, err := loadBlock(blocksFS, AlreadyPassedJob)
 	if err != nil {
 		return nil, err
@@ -1004,14 +1012,10 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		return nil, fmt.Errorf("no %s block, which every other job needs", AlreadyPassedJob)
 	}
 	title := blockTitle(block)
-	keys := ""
-	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
-		keys = hostedCacheKeyFiles
-	}
 	steps := strings.NewReplacer(
 		"{{title}}", title,
 		"{{workflowfile}}", filepath.Base(WorkflowPath),
-		"{{cachekeyfiles}}", keys,
+		"{{cachekeyfiles}}", cacheKeyFiles,
 		"{{canceljobs}}", cancelJobTitlePrefix,
 	).Replace(stripDescription(block))
 	lines := []string{
@@ -1019,7 +1023,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		fmt.Sprintf("  %s:", AlreadyPassedJob),
 		fmt.Sprintf("    name: %q", title),
 		"    if: " + alreadyPassedRuns,
-		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    runs-on: " + runsOn,
 		"    timeout-minutes: 5",
 		"    permissions:",
 		"      # The find step lists this workflow's earlier runs and their jobs.",
@@ -1074,14 +1078,14 @@ const cancelJobTitlePrefix = "Cancel the run when "
 // validate, so no tag is left without its release. GitHub then concludes the
 // run as canceled. fleet's CI reader counts a canceled run that holds a failed
 // job as failed.
-func cancelJobLines(job string, runners Runners) []string {
+func cancelJobLines(job, runsOn string) []string {
 	lines := []string{
 		"",
 		fmt.Sprintf("  %s%s:", CancelJobPrefix, job),
 		fmt.Sprintf("    name: %q", cancelJobTitlePrefix+job+" fails"),
 		fmt.Sprintf("    if: ${{ failure() && needs.%s.result == 'failure' }}", job),
 		"    needs: " + job,
-		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    runs-on: " + runsOn,
 		"    timeout-minutes: 2",
 		"    permissions:",
 		"      # The cancel request below is the one call any job makes with it.",
@@ -1232,8 +1236,12 @@ func withoutToken(step []string) []string {
 // component's directory. Its --init installs the plugins a .tflint.hcl names
 // from GitHub, which rate-limits a runner that does not authenticate.
 func callsGitHub(hook string) bool {
-	return hook == "tflint" || strings.HasPrefix(hook, "tflint-")
+	return hook == gitHubCallingHook || strings.HasPrefix(hook, gitHubCallingHook+"-")
 }
+
+// gitHubCallingHook is the one hook whose step keeps GITHUB_TOKEN, by its id at
+// the root.
+const gitHubCallingHook = "tflint"
 
 // applyForgeFiles resolves the hooks block's {{forgefiles}} placeholder to a
 // shell case pattern matching each file that forge writes or requires and a

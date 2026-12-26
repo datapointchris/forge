@@ -32,6 +32,7 @@ func Builtin() []reconcile.Die {
 		GoMod{},
 		PreCommit{},
 		CI{},
+		SharedValidate{},
 		Release{},
 		OpenBaoLogin{},
 	}

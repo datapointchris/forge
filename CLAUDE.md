@@ -731,6 +731,31 @@ workflow's `runs-on`, as a label, a list or a group's labels, and the die report
 by default, and generating over one would destroy a pipeline nothing could recover. The die refuses
 any `validate.yml` lacking the `# forge-toolchain:` header for the same reason.
 
+**The `shared-validate` die renders the same blocks once, into
+`datapointchris/reusable-workflows` as `.github/workflows/validate-stacks.yml`.** A repo's
+`validate.yml` calls it with its facts as inputs, so a block change lands in one file, and that repo's
+fixtures run it before any caller does. `ci.GenerateSharedValidate` renders it, and
+`ci.SharedWorkflowsRepo` names the one repo the die applies to. `forge repos plan shared-validate`
+exits 1 where the committed file differs from the render, and `apply` rewrites it. A file there without
+the stamp is reported `ByHand`. What differs from `Generate`:
+
+- **Each fact is an input.** `stacks` lists the repo's stacks. `components` is an object keyed by
+  stack, each component as `{"dir", "runs-on", "uv-python"}`. `hooks` is `HooksToRun` less what a
+  stack job runs. `terraform-cli`, `uv-python`, `runs-on` and `hooks-runs-on` carry the rest. Every
+  list arrives as JSON, because a `workflow_call` input holds only a string, a number or a boolean.
+- **A stack's job is a matrix over that stack's components**, guarded by `stacks`, so each component
+  keeps the job and the name `Generate` gives it. docker sets the hooks job up and runs no job.
+- **The hooks job sets up every component.** A setup step whose `working-directory` is `{{dir}}`
+  runs in each component's directory in turn, and every other `{{dir}}` names the first component.
+- **One step runs every hook in turn**, because a hook list that arrives as an input cannot be
+  written out as steps. Each hook gets a log group, and a failed hook gets an annotation. A second
+  step holds `GITHUB_TOKEN` and runs only the tflint hooks.
+- **Custom sections have no input**, so a repo keeps those jobs in its own caller.
+- **Every Go build takes `GOFLAGS=-trimpath`**, as fleet's run pods build, so a pod restoring this
+  workflow's Go build cache finds the same build keys. `Generate` does not set it.
+- **`already-passed` matches each job by its innermost name.** A called workflow's job is listed
+  under its caller's, as `validate / validate / <name>` where a release calls the repo's caller.
+
 **`forge repos check` is the pre-rollout gate.** The `precommit` and `ci` dies run jactionlint and
 `pre-commit validate-config`, and report what would block a real sync as `ByHand`. Where a validator is
 not installed or could not run, the die reports the content as `Unknown` and names the cause. That holds

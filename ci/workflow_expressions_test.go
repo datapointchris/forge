@@ -2,6 +2,7 @@ package ci
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -89,7 +90,7 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			passed := func() string { return c.passed(t) }
-			if got := startedJobs(t, parsed.Jobs, c.github, passed, c.failing); !slices.Equal(got, sortedCopy(c.started)) {
+			if got := startedJobs(t, parsed.Jobs, map[string]any{"github": c.github}, passed, c.failing); !slices.Equal(got, sortedCopy(c.started)) {
 				t.Errorf("started %v, want %v", got, sortedCopy(c.started))
 			}
 		})
@@ -121,7 +122,7 @@ func (n *needsList) UnmarshalYAML(node *yaml.Node) error {
 // already-passed's output is what passed answers once it starts. GitHub prepends success() to a condition naming
 // no status function, and success() holds where every needed job passed.
 // failure() holds where any ancestor failed, as GitHub documents for a job.
-func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, passed func() string, failing string) []string {
+func startedJobs(t *testing.T, jobs map[string]jobStart, event map[string]any, passed func() string, failing string) []string {
 	t.Helper()
 	results := map[string]map[string]any{}
 	ancestorFailed := map[string]bool{}
@@ -144,7 +145,8 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, github map[string]any, 
 				condition = "success() && (" + cmp.Or(condition, "true") + ")"
 			}
 			status := map[string]bool{"success": succeeded, "failure": failed, "always": true}
-			ctx := map[string]any{"github": github, "needs": needs, "status": status}
+			ctx := maps.Clone(event)
+			ctx["needs"], ctx["status"] = needs, status
 			result := map[string]any{"result": "skipped", "outputs": map[string]any{}}
 			if truthy(evaluate(t, condition, ctx)) {
 				result["result"] = "success"
@@ -282,9 +284,9 @@ func condition(t *testing.T, value string, ctx map[string]any) bool {
 }
 
 // evaluate reads the subset of GitHub's expression language the generated
-// workflow writes: literals, context paths, ==, !=, !, && and || with their
-// operand-returning results, parentheses, contains(), and the status functions,
-// which answer from ctx's status.
+// workflows write: literals, context paths, ==, !=, !, && and || with their
+// operand-returning results, parentheses, contains(), join(), fromJSON(), and
+// the status functions, which answer from ctx's status.
 func evaluate(t *testing.T, expression string, ctx map[string]any) any {
 	t.Helper()
 	p := &exprParser{tokens: exprTokens.FindAllString(expression, -1), ctx: ctx}
@@ -377,17 +379,38 @@ func (p *exprParser) primary() any {
 		}
 		status, _ := p.ctx["status"].(map[string]bool)
 		return status[token]
-	case token == "contains" && p.peek() == "(":
+	case (token == "contains" || token == "join") && p.peek() == "(":
 		p.next()
-		haystack := p.or()
+		first := p.or()
 		if p.next() != "," {
-			p.err = fmt.Errorf("contains takes two arguments")
+			p.err = fmt.Errorf("%s takes two arguments", token)
 		}
-		needle := p.or()
+		second := p.or()
 		if p.next() != ")" {
-			p.err = fmt.Errorf("unclosed contains")
+			p.err = fmt.Errorf("unclosed %s", token)
 		}
-		return strings.Contains(strings.ToLower(text(haystack)), strings.ToLower(text(needle)))
+		items, isList := first.([]any)
+		if token == "join" {
+			words := make([]string, len(items))
+			for i, item := range items {
+				words[i] = text(item)
+			}
+			return strings.Join(words, text(second))
+		}
+		if isList {
+			return slices.ContainsFunc(items, func(item any) bool { return strings.EqualFold(text(item), text(second)) })
+		}
+		return strings.Contains(strings.ToLower(text(first)), strings.ToLower(text(second)))
+	case token == "fromJSON" && p.peek() == "(":
+		p.next()
+		var value any
+		if err := json.Unmarshal([]byte(text(p.or())), &value); err != nil {
+			p.err = err
+		}
+		if p.next() != ")" {
+			p.err = fmt.Errorf("unclosed fromJSON")
+		}
+		return value
 	case token != "" && token[0] >= '0' && token[0] <= '9':
 		number, _ := strconv.ParseFloat(token, 64)
 		return number
