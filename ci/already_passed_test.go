@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,9 +24,9 @@ type findStep struct {
 
 func alreadyPassedStep(t *testing.T) findStep {
 	t.Helper()
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := GenerateSharedValidate(os.DirFS("blocks"), testManifest(t))
 	if err != nil {
-		t.Fatalf("Generate: %v", err)
+		t.Fatalf("GenerateSharedValidate: %v", err)
 	}
 	return findStepIn(t, workflow)
 }
@@ -109,6 +110,12 @@ func recordedAPI(t *testing.T, title string) map[string]any {
 		"actions/workflows/validate.yml/runs?head_sha=" + recordedHead + "&status=success&per_page=100": runs,
 		"actions/runs/" + recordedRun + "/jobs?per_page=100":                                            jobs,
 	}
+}
+
+// withJobs is the recorded run's jobs with extra listed after them.
+func withJobs(recorded map[string]any, extra ...any) map[string]any {
+	jobs := recorded["actions/runs/"+recordedRun+"/jobs?per_page=100"].(map[string]any)["jobs"].([]any)
+	return map[string]any{"jobs": append(slices.Clone(jobs), extra...)}
 }
 
 // alreadyPassedRun is one run of the step and what it left.
@@ -223,6 +230,18 @@ func TestTheStepAnswersPassedOnlyWhereARunPassedTheSameTree(t *testing.T) {
 		"a push that changed a file a hosted cache is keyed on": {api: edited(func(api map[string]any) {
 			api["compare/"+recordedParent+"..."+recordedMerge] = map[string]any{"files": []any{map[string]any{"filename": "ci/generate.go"}, map[string]any{"filename": "go.sum"}}}
 		}), want: "false", says: "changed go.sum"},
+		"a thin caller's run, where the shared workflow skipped each stack the caller does not declare": {api: edited(func(api map[string]any) {
+			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = withJobs(recorded, map[string]any{"name": "validate / Python tests", "conclusion": "skipped"})
+		}), want: "true"},
+		"a run where a job of the caller's own skipped": {api: edited(func(api map[string]any) {
+			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = withJobs(recorded, map[string]any{"name": "Deploy on main", "conclusion": "skipped"})
+		}), want: "false", says: "a job in it did not pass"},
+		"a draft's run, where every job skipped": {api: edited(func(api map[string]any) {
+			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = map[string]any{"jobs": []any{
+				map[string]any{"name": "validate / Go tests and vulnerabilities", "conclusion": "skipped"},
+				map[string]any{"name": "validate / " + step.title, "conclusion": "skipped"},
+			}}
+		}), want: "false", says: "a job in it did not pass"},
 		"every read refused": {api: map[string]any{}, want: "false"},
 		"a jobs read refused": {api: edited(func(api map[string]any) {
 			delete(api, "actions/runs/"+recordedRun+"/jobs?per_page=100")

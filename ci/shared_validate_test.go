@@ -169,7 +169,8 @@ func TestEachComponentGetsTheJobsGenerateNamesForIt(t *testing.T) {
 // stack at the root and in api, other than the jobs every workflow carries.
 func generatedJobNames(t *testing.T, stack string) []string {
 	t.Helper()
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps(stack, ".", stack, "api"), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	components := comps(stack, ".", stack, "api")
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -183,7 +184,7 @@ func generatedJobNames(t *testing.T, stack string) []string {
 	}
 	var names []string
 	for id, job := range parsed.Jobs {
-		if id != AlreadyPassedJob && id != AddedFindingsJob && id != HooksJob && !strings.HasPrefix(id, CancelJobPrefix) {
+		if id != ValidateJob && id != HooksJob && !strings.HasPrefix(id, CancelJobPrefix) {
 			names = append(names, job.Name)
 		}
 	}

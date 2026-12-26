@@ -12,13 +12,13 @@ import (
 	"github.com/datapointchris/forge/gitenv"
 )
 
-// gateScript is the added-findings job's step that reads Trivy, as the
-// workflow generated for runner writes it.
-func gateScript(t *testing.T, runner Runner) string {
+// gateScript is the added-findings job's step that reads Trivy, as the shared
+// workflow writes it.
+func gateScript(t *testing.T) string {
 	t.Helper()
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", "."), "", nil, Ungated, nil, Everywhere(runner))
+	workflow, err := GenerateSharedValidate(os.DirFS("blocks"), testManifest(t))
 	if err != nil {
-		t.Fatalf("Generate: %v", err)
+		t.Fatalf("GenerateSharedValidate: %v", err)
 	}
 	var parsed struct {
 		Jobs map[string]struct {
@@ -161,7 +161,7 @@ var (
 // readings hold it. pyyaml 5.3 and a Dockerfile running as root are what the
 // head adds.
 func TestTheAddedFindingsJobFailsOnlyOnAFindingTheBaseLacks(t *testing.T) {
-	script := gateScript(t, hostedRunner(t))
+	script := gateScript(t)
 
 	for name, c := range map[string]struct {
 		head  map[string]string
@@ -210,7 +210,7 @@ func TestAPullRequestsGateComparesWithTheBaseItMergedOnto(t *testing.T) {
 	o.commit(map[string]string{"requirements.txt": heldPin["requirements.txt"], "README.md": "one\n", "Dockerfile": addedPin["Dockerfile"]})
 	gitRun(t, o.dir, "merge", "-q", "--no-ff", "-m", "merge", "pull")
 
-	run := runGate(t, gateScript(t, hostedRunner(t)), o.cloned(), "GITHUB_EVENT_NAME=pull_request", "PUSH_BEFORE="+stale)
+	run := runGate(t, gateScript(t), o.cloned(), "GITHUB_EVENT_NAME=pull_request", "PUSH_BEFORE="+stale)
 	if !run.failed || !strings.Contains(run.output, "::error file=requirements.txt::CVE-2020-14343") {
 		t.Fatalf("the gate did not fail on the pull request's own pin:\n%s", run.output)
 	}
@@ -223,7 +223,7 @@ func TestAPullRequestsGateComparesWithTheBaseItMergedOnto(t *testing.T) {
 // download passes the change unscanned.
 func TestAGateWhoseDatabaseDidNotDownloadPassesUnscanned(t *testing.T) {
 	work, base := checkedOut(t, heldPin, addedPin)
-	run := runGate(t, gateScript(t, hostedRunner(t)), work, "PUSH_BEFORE="+base, "FAKE_TRIVY_DB_UNREACHABLE=yes")
+	run := runGate(t, gateScript(t), work, "PUSH_BEFORE="+base, "FAKE_TRIVY_DB_UNREACHABLE=yes")
 	if run.failed {
 		t.Fatalf("the gate failed with no database:\n%s", run.output)
 	}
@@ -235,7 +235,7 @@ func TestAGateWhoseDatabaseDidNotDownloadPassesUnscanned(t *testing.T) {
 // A runner naming a kept directory downloads the database once a day.
 func TestASecondGateRunInADayReadsTheDatabaseItKept(t *testing.T) {
 	kept := t.TempDir()
-	script := gateScript(t, SelfHosted)
+	script := gateScript(t)
 	var downloads int
 	for range 2 {
 		work, base := checkedOut(t, heldPin, heldPin)

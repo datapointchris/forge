@@ -15,18 +15,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// A draft's own events start no job, and marking it ready starts every one but
-// already-passed. A release's push starts already-passed, and every other job
-// only where already-passed found no passed run of the push's tree. The step's
-// own script answers each push, against the recorded API. The custom jobs are
-// held to the same guard as the generated ones, whatever their own condition
-// and needs.
+// The caller's validate job always starts, and the shared workflow skips its
+// own jobs for a draft or a passed tree. A job the caller keeps whole runs
+// beside validate and skips only a draft's events. An after:all job waits for
+// validate, starts only where validate passed, and skips a push whose tree the
+// shared workflow's already-passed job found passed. The step's own script
+// answers each push, against the recorded API. Each custom job is held to the
+// guard whatever its own condition and needs.
 func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	runner := string(hostedRunner(t))
-	custom := map[string]string{"after:all": "# > custom:after:all - k3s\n" +
-		"  k3s:\n    runs-on: " + runner + "\n    steps:\n      - run: go test\n" +
-		"  deploy:\n    needs: k3s\n    runs-on: " + runner + "\n    steps:\n      - run: deploy\n" +
-		"  report:\n    if: always()\n    needs: [go]\n    runs-on: " + runner + "\n    steps:\n      - run: report"}
+	custom := map[string]string{
+		"before:vue-web": "      # > custom:before:vue-web - browsers\n      - run: echo browsers",
+		"after:all": "# > custom:after:all - k3s\n" +
+			"  k3s:\n    runs-on: " + runner + "\n    steps:\n      - run: go test\n" +
+			"  deploy:\n    needs: k3s\n    runs-on: " + runner + "\n    steps:\n      - run: deploy\n" +
+			"  report:\n    if: always()\n    needs: [deploy]\n    runs-on: " + runner + "\n    steps:\n      - run: report",
+	}
 	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", ".", "vue", "web"), "", custom, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
@@ -45,13 +49,9 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	if !slices.Contains(parsed.On.PullRequest.Types, "ready_for_review") {
 		t.Errorf("pull_request runs on %v, which never starts a run when a draft is marked ready", parsed.On.PullRequest.Types)
 	}
-	every := []string{AlreadyPassedJob, "go", "vue-web", AddedFindingsJob, "k3s", "deploy", "report"}
-	cancels := []string{CancelJobPrefix + "go", CancelJobPrefix + "vue-web", CancelJobPrefix + AddedFindingsJob}
-	if len(parsed.Jobs) != len(every)+len(cancels) {
-		t.Fatalf("jobs %v, want %v and %v", slices.Sorted(maps.Keys(parsed.Jobs)), every, cancels)
-	}
-	allBut := func(skipped string) []string {
-		return slices.DeleteFunc(slices.Clone(every), func(name string) bool { return name == skipped })
+	every := []string{ValidateJob, "vue-web", "k3s", "deploy", "report"}
+	if want := append(slices.Clone(every), CancelJobPrefix+"vue-web"); !slices.Equal(slices.Sorted(maps.Keys(parsed.Jobs)), sortedCopy(want)) {
+		t.Fatalf("jobs %v, want %v", slices.Sorted(maps.Keys(parsed.Jobs)), sortedCopy(want))
 	}
 
 	step := alreadyPassedStep(t)
@@ -63,33 +63,30 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 			return runAlreadyPassed(t, step, api).passed
 		}
 	}
-	release := callerEvent("push", "release.yml")
+	ready := pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any)
+	release := callerEvent("push", "release.yml")["github"].(map[string]any)
 	for name, c := range map[string]struct {
 		github  map[string]any
 		passed  func(t *testing.T) string
 		failing string
 		started []string
 	}{
-		"a draft's event":             {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, "", nil},
-		"a pull request marked ready": {pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, "", allBut(AlreadyPassedJob)},
-		"a pull request whose go job fails": {
-			pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any), nil, "go",
-			append(allBut(AlreadyPassedJob), CancelJobPrefix+"go"),
-		},
-		"a push whose already-passed job fails":           {release["github"].(map[string]any), func(*testing.T) string { return "" }, AlreadyPassedJob, every},
-		"a push whose tree its pull request's run passed": {release["github"].(map[string]any), answer(func(map[string]any) {}), "", []string{AlreadyPassedJob}},
-		"a push whose tree differs from the one its pull request's run tested": {release["github"].(map[string]any), answer(func(api map[string]any) {
+		"a draft's event":                                 {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, "", []string{ValidateJob}},
+		"a pull request marked ready":                     {ready, nil, "", every},
+		"a pull request whose kept job fails":             {ready, nil, "vue-web", append(slices.Clone(every), CancelJobPrefix+"vue-web")},
+		"a pull request whose shared jobs fail":           {ready, nil, ValidateJob, []string{ValidateJob, "vue-web", "report"}},
+		"a push whose tree its pull request's run passed": {release, answer(func(map[string]any) {}), "", []string{ValidateJob, "vue-web"}},
+		"a push whose tree differs from the one its pull request's run tested": {release, answer(func(api map[string]any) {
 			api["git/commits/"+recordedTested] = map[string]any{"sha": recordedTested, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
-		}), "", every},
-		"a push whose pull request's only run was a draft's": {release["github"].(map[string]any), answer(func(api map[string]any) {
-			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = map[string]any{"jobs": []any{
-				map[string]any{"name": "Go tests and vulnerabilities", "conclusion": "skipped"},
-				map[string]any{"name": step.title, "conclusion": "skipped"},
-			}}
 		}), "", every},
 	} {
 		t.Run(name, func(t *testing.T) {
-			passed := func() string { return c.passed(t) }
+			passed := func() string {
+				if c.passed == nil {
+					return ""
+				}
+				return c.passed(t)
+			}
 			if got := startedJobs(t, parsed.Jobs, map[string]any{"github": c.github}, passed, c.failing); !slices.Equal(got, sortedCopy(c.started)) {
 				t.Errorf("started %v, want %v", got, sortedCopy(c.started))
 			}
@@ -118,8 +115,9 @@ func (n *needsList) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // startedJobs runs one run of jobs, as GitHub decides it, and names the jobs it
-// started, sorted. Each started job passes but failing, which fails, and
-// already-passed's output is what passed answers once it starts. GitHub prepends success() to a condition naming
+// started, sorted. Each started job passes but failing, which fails, and the
+// passed output of already-passed, or of the validate job that calls it, is
+// what passed answers once it starts. GitHub prepends success() to a condition naming
 // no status function, and success() holds where every needed job passed.
 // failure() holds where any ancestor failed, as GitHub documents for a job.
 func startedJobs(t *testing.T, jobs map[string]jobStart, event map[string]any, passed func() string, failing string) []string {
@@ -153,7 +151,7 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, event map[string]any, p
 				if name == failing {
 					result["result"] = "failure"
 				}
-				if name == AlreadyPassedJob {
+				if name == AlreadyPassedJob || name == ValidateJob {
 					result["outputs"] = map[string]any{"passed": passed()}
 				}
 			}
@@ -178,71 +176,6 @@ func sortedCopy(names []string) []string {
 	sorted := slices.Clone(names)
 	slices.Sort(sorted)
 	return sorted
-}
-
-// A newer push cancels a pull request's run in progress. Marking a draft ready
-// tests the same commit, so it cancels nothing. forge's own release calls
-// validate.yml on a push, and its run is keyed to itself, so nothing cancels
-// it. A caller that a pull request starts is never canceled either.
-func TestAPullRequestRunIsCanceledByANewerPushAndACallerNever(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	var parsed struct {
-		Concurrency struct {
-			Group  string `yaml:"group"`
-			Cancel string `yaml:"cancel-in-progress"`
-		} `yaml:"concurrency"`
-	}
-	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
-		t.Fatalf("the workflow does not parse: %v", err)
-	}
-
-	data, err := os.ReadFile("../.github/workflows/release.yml")
-	if err != nil {
-		t.Fatalf("forge's release workflow: %v", err)
-	}
-	var releaseWorkflow struct {
-		On   map[string]any `yaml:"on"`
-		Jobs map[string]struct {
-			Uses string `yaml:"uses"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(data, &releaseWorkflow); err != nil {
-		t.Fatalf("release.yml does not parse: %v", err)
-	}
-	calls := false
-	for _, job := range releaseWorkflow.Jobs {
-		calls = calls || job.Uses == "./"+WorkflowPath
-	}
-	if !calls {
-		t.Fatal("release.yml no longer calls validate.yml, so this test reads nothing")
-	}
-	for event := range releaseWorkflow.On {
-		ctx := callerEvent(event, "release.yml")
-		if group := interpolate(t, parsed.Concurrency.Group, ctx); group != "validate-4242" {
-			t.Errorf("release on %s is grouped as %q, want its own run's group", event, group)
-		}
-		if condition(t, parsed.Concurrency.Cancel, ctx) {
-			t.Errorf("release on %s cancels a run in progress", event)
-		}
-	}
-
-	own := pullRequestEvent("validate.yml", false, "synchronize")
-	if group := interpolate(t, parsed.Concurrency.Group, own); group != "validate-7" {
-		t.Errorf("a pull request's own run is grouped as %q, want validate-7", group)
-	}
-	if !condition(t, parsed.Concurrency.Cancel, own) {
-		t.Error("a newer push to a pull request leaves its stale run going")
-	}
-	if condition(t, parsed.Concurrency.Cancel, pullRequestEvent("validate.yml", false, "ready_for_review")) {
-		t.Error("marking a draft ready cancels the run of the draft's own push")
-	}
-	caller := pullRequestEvent("checks.yml", false, "synchronize")
-	if group := interpolate(t, parsed.Concurrency.Group, caller); group != "validate-4242" || condition(t, parsed.Concurrency.Cancel, caller) {
-		t.Errorf("a caller a pull request starts shares the pull request's group %q, or is canceled", group)
-	}
 }
 
 // pullRequestEvent is the github context of pull request 7's run of workflow,
@@ -275,12 +208,6 @@ func interpolate(t *testing.T, value string, ctx map[string]any) string {
 	return interpolation.ReplaceAllStringFunc(value, func(match string) string {
 		return text(evaluate(t, interpolation.FindStringSubmatch(match)[1], ctx))
 	})
-}
-
-// condition is an `if:` value's truth, with or without ${{ }} around it.
-func condition(t *testing.T, value string, ctx map[string]any) bool {
-	t.Helper()
-	return truthy(evaluate(t, bareExpression(value), ctx))
 }
 
 // evaluate reads the subset of GitHub's expression language the generated

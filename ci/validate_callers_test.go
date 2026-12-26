@@ -11,39 +11,52 @@ import (
 )
 
 // A job that calls the generated workflow grants each scope that workflow and
-// its jobs name, or GitHub refuses the run at startup. A caller with a
-// permissions block of its own gains each scope it lacks. The workflow itself
-// reads the repo alone, and only a cancel job, which runs one request, writes.
+// the shared workflow's jobs name, or GitHub refuses the run at startup. A
+// caller with a permissions block of its own gains each scope it lacks. Each
+// workflow reads the repo alone, the validate job grants the shared jobs what
+// they ask, and only a cancel job, which runs one request, writes.
 func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	caller, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	var generated struct {
-		Permissions map[string]string `yaml:"permissions"`
-		Jobs        map[string]struct {
+	asked := map[string]string{}
+	var validate map[string]string
+	for _, workflow := range []string{caller, sharedWorkflow(t)} {
+		var generated struct {
 			Permissions map[string]string `yaml:"permissions"`
-			Steps       []any             `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal([]byte(workflow), &generated); err != nil {
-		t.Fatalf("the workflow does not parse: %v", err)
-	}
-	if !maps.Equal(generated.Permissions, map[string]string{"contents": "read"}) {
-		t.Errorf("the workflow grants every job %v, want contents: read alone", generated.Permissions)
-	}
-	asked := maps.Clone(generated.Permissions)
-	for name, job := range generated.Jobs {
-		for scope, access := range job.Permissions {
-			if access != "write" {
-				asked[scope] = cmp.Or(asked[scope], access)
+			Jobs        map[string]struct {
+				Permissions map[string]string `yaml:"permissions"`
+				Uses        string            `yaml:"uses"`
+				Steps       []any             `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal([]byte(workflow), &generated); err != nil {
+			t.Fatalf("the workflow does not parse: %v", err)
+		}
+		if !maps.Equal(generated.Permissions, map[string]string{"contents": "read"}) {
+			t.Errorf("the workflow grants every job %v, want contents: read alone", generated.Permissions)
+		}
+		maps.Copy(asked, generated.Permissions)
+		for name, job := range generated.Jobs {
+			if job.Uses != "" {
+				validate = job.Permissions
 				continue
 			}
-			asked[scope] = access
-			if !strings.HasPrefix(name, CancelJobPrefix) || len(job.Steps) != 1 {
-				t.Errorf("%s holds %s: write beside %d steps, and only a cancel job's one request may write", name, scope, len(job.Steps))
+			for scope, access := range job.Permissions {
+				if access != "write" {
+					asked[scope] = cmp.Or(asked[scope], access)
+					continue
+				}
+				asked[scope] = access
+				if !strings.HasPrefix(name, CancelJobPrefix) || len(job.Steps) != 1 {
+					t.Errorf("%s holds %s: write beside %d steps, and only a cancel job's one request may write", name, scope, len(job.Steps))
+				}
 			}
 		}
+	}
+	if !maps.Equal(validate, asked) {
+		t.Errorf("the validate job grants the shared workflow %v, and its jobs ask for %v", validate, asked)
 	}
 	for name, caller := range map[string]string{
 		"a caller with no permissions":    "jobs:\n  validate:\n    uses: ./" + WorkflowPath + "\n",

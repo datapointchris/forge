@@ -1,12 +1,14 @@
 package dies
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/reconcile"
 	"github.com/datapointchris/forge/toolchain"
@@ -74,11 +76,16 @@ func testAssets(t *testing.T) reconcile.Assets {
 		t.Fatalf("loading toolchain: %s", err)
 	}
 
+	blocks := os.DirFS(filepath.Join(root, "ci", "blocks"))
 	return reconcile.Assets{
 		PreCommit: preCommit,
-		CI:        os.DirFS(filepath.Join(root, "ci", "blocks")),
+		CI:        blocks,
 		CIScripts: os.DirFS(filepath.Join(root, "ci", "scripts")),
 		Manifest:  manifest,
+		// The release a caller pins is the one forge renders at this commit.
+		SharedValidate: func(context.Context, string) (string, error) {
+			return ci.GenerateSharedValidate(blocks, manifest)
+		},
 	}
 }
 

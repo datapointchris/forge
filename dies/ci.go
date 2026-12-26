@@ -1,6 +1,7 @@
 package dies
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
@@ -104,28 +106,20 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	var (
 		runnerLabels []string
-		jobsSet      string
-		hooksSet     string
-		releaseRepo  string
-		dockerSet    string
+		release      bool
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
-		jobsSet = t.Repo.Toolchain.RunnerSet
-		hooksSet = t.Repo.Toolchain.HooksRunnerSet
-		dockerSet = t.Repo.Toolchain.DockerReleaseRunnerSet
-		if t.Repo.Toolchain.ReleaseRunnerSets {
-			releaseRepo = t.Repo.Name
-		}
+		release = t.Repo.Toolchain.ReleaseRunnerSets
 	}
-	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, jobsSet, hooksSet, t.Assets.Manifest)
+	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, t.Assets.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	if runners, err = runners.WithComponentLabels(t.Repo.Name, components); err != nil {
 		return nil, err
 	}
-	if runners, err = runners.WithReleaseSets(releaseRepo, dockerSet); err != nil {
+	if runners, err = runners.WithReleaseRuns(t.Repo.Name, release); err != nil {
 		return nil, err
 	}
 	runner := runners.Jobs
@@ -142,7 +136,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	// Its content depends on the runner, so a repo that stops being private
 	// sees the pool come out of it as a change to this file.
-	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, append([]string{jobsSet, hooksSet}, runners.ReleaseSetLabels()...)...)
+	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, ci.HandWrittenSetNames(t.Repo.Name, t.Repo.Toolchain)...)
 	state := ciState{
 		applicable: true,
 		runner:     runner,
@@ -242,6 +236,10 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 		}
 	}
 
+	if t.Assets.SharedValidate != nil {
+		state.blockers = append(state.blockers, sharedReleaseFindings(ctx, t.Assets, wanted)...)
+	}
+
 	if unexpandedPlaceholder(wanted) {
 		state.blockers = append(state.blockers, blockerWithFix("generated workflow",
 			"the workflow forge would write has an unfilled {{ placeholder; expected every placeholder filled",
@@ -285,6 +283,57 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	return state, nil
+}
+
+// sharedReleaseFindings holds the caller back where the release of the shared
+// workflow that it pins cannot run it. forge renders the caller from its own
+// blocks, and the caller runs whatever release the declaration pins, so a new
+// input lands in callers before any release takes it. Where that release went
+// unread, the caller is reported unmeasured and still written, as a missing
+// validator leaves it.
+func sharedReleaseFindings(ctx context.Context, assets reconcile.Assets, caller string) []reconcile.Change {
+	action, _ := assets.Manifest.ActionFor(ci.SharedValidateUses)
+	release := filepath.Base(ci.SharedValidatePath) + "@" + action.Version
+	shared, err := assets.SharedValidate(ctx, cmp.Or(action.Sha, action.Version))
+	if err != nil {
+		return []reconcile.Change{notValidated(release, fmt.Errorf("%s went unread, so the inputs it takes are unknown: %w", release, err))}
+	}
+	lacks, err := ci.ReleaseLacks(caller, shared)
+	if err != nil {
+		return []reconcile.Change{notValidated(release, err)}
+	}
+	if len(lacks) == 0 {
+		return nil
+	}
+	return []reconcile.Change{blockerWithFix(ci.WorkflowPath,
+		fmt.Sprintf("%s passes %s, which %s does not take; expected only what the pinned release declares", ci.WorkflowPath, strings.Join(lacks, ", "), release),
+		"release "+ci.SharedWorkflowsRepo+" from forge's shared-validate render, then pin that release and move the stamp")}
+}
+
+// SharedValidateFromGitHub reads the shared workflow through gh, once per ref
+// for the life of the process, because every repo in a walk pins one release.
+func SharedValidateFromGitHub() func(ctx context.Context, ref string) (string, error) {
+	type read struct {
+		content string
+		err     error
+	}
+	var (
+		mu   sync.Mutex
+		done = map[string]read{}
+	)
+	return func(ctx context.Context, ref string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r, ok := done[ref]; ok {
+			return r.content, r.err
+		}
+		content, err := runIn(ctx, "", "gh", "api", "-H", "Accept: application/vnd.github.raw",
+			"repos/"+ci.SharedWorkflowsRepo+"/contents/"+ci.SharedValidatePath+"?ref="+ref)
+		if ctx.Err() == nil {
+			done[ref] = read{content, err}
+		}
+		return content, err
+	}
 }
 
 // repinRefusal is what a lint config refuses in a hand-written workflow once

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/datapointchris/forge/config"
+	"github.com/datapointchris/forge/dies"
 	"github.com/datapointchris/forge/reconcile"
 	"github.com/datapointchris/forge/toolchain"
 )
@@ -153,7 +154,10 @@ func loadAssets() (reconcile.Assets, error) {
 		return reconcile.Assets{}, fmt.Errorf("accessing embedded CI scripts: %w", err)
 	}
 
-	return reconcile.Assets{PreCommit: preCommitFS, CI: ciFS, CIScripts: scriptsFS, Manifest: manifest}, nil
+	return reconcile.Assets{
+		PreCommit: preCommitFS, CI: ciFS, CIScripts: scriptsFS, Manifest: manifest,
+		SharedValidate: dies.SharedValidateFromGitHub(),
+	}, nil
 }
 
 // loadVersions reads the declaration this machine names.
