@@ -216,8 +216,16 @@ func TestACallerItsPinnedReleaseCannotRunIsHeldBack(t *testing.T) {
 			if !slices.ContainsFunc(measured.Changes, func(c reconcile.Change) bool { return strings.Contains(c.Detail, tc.says) }) {
 				t.Errorf("no change says %q: %+v", tc.says, measured.Changes)
 			}
-			if got := measured.Fold(reconcile.LensCheck).Unmeasured; got != tc.unmeasured {
-				t.Errorf("unmeasured = %d, want %d: %+v", got, tc.unmeasured, measured.Changes)
+			// jactionlint's absence is unmeasured too on a runner without it,
+			// so only the release's own unknown is counted.
+			unmeasured := 0
+			for _, change := range measured.Changes {
+				if change.Verdict == reconcile.Unknown && strings.Contains(change.Detail, "validate-stacks.yml@") {
+					unmeasured++
+				}
+			}
+			if unmeasured != tc.unmeasured {
+				t.Errorf("release unmeasured = %d, want %d: %+v", unmeasured, tc.unmeasured, measured.Changes)
 			}
 			if written := slices.Contains(plannedItems(measured), ci.WorkflowPath); written != tc.written {
 				t.Errorf("plan writes %s: %v, want %v", ci.WorkflowPath, written, tc.written)
