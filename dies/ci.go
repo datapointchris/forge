@@ -1,6 +1,7 @@
 package dies
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
@@ -134,7 +136,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	// Its content depends on the runner, so a repo that stops being private
 	// sees the pool come out of it as a change to this file.
-	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, handWrittenSetNames(t.Repo)...)
+	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, ci.HandWrittenSetNames(t.Repo.Name, t.Repo.Toolchain)...)
 	state := ciState{
 		applicable: true,
 		runner:     runner,
@@ -234,6 +236,10 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 		}
 	}
 
+	if t.Assets.SharedValidate != nil {
+		state.blockers = append(state.blockers, sharedReleaseFindings(ctx, t.Assets, wanted)...)
+	}
+
 	if unexpandedPlaceholder(wanted) {
 		state.blockers = append(state.blockers, blockerWithFix("generated workflow",
 			"the workflow forge would write has an unfilled {{ placeholder; expected every placeholder filled",
@@ -279,20 +285,55 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	return state, nil
 }
 
-// handWrittenSetNames are the scale sets that the repo's hand-written jobs may
-// still name, for its lint config to declare. No generated job asks for a set
-// by name, so these leave the config once the registry rows naming them go.
-// A set's name carries no trust a label check could read, so a job naming one
-// is linted only against this list.
-func handWrittenSetNames(repo config.Repo) []string {
-	if repo.Toolchain == nil {
+// sharedReleaseFindings holds the caller back where the release of the shared
+// workflow that it pins cannot run it. forge renders the caller from its own
+// blocks, and the caller runs whatever release the declaration pins, so a new
+// input lands in callers before any release takes it. Where that release went
+// unread, the caller is reported unmeasured and still written, as a missing
+// validator leaves it.
+func sharedReleaseFindings(ctx context.Context, assets reconcile.Assets, caller string) []reconcile.Change {
+	action, _ := assets.Manifest.ActionFor(ci.SharedValidateUses)
+	release := filepath.Base(ci.SharedValidatePath) + "@" + action.Version
+	shared, err := assets.SharedValidate(ctx, cmp.Or(action.Sha, action.Version))
+	if err != nil {
+		return []reconcile.Change{notValidated(release, fmt.Errorf("%s went unread, so the inputs it takes are unknown: %w", release, err))}
+	}
+	lacks, err := ci.ReleaseLacks(caller, shared)
+	if err != nil {
+		return []reconcile.Change{notValidated(release, err)}
+	}
+	if len(lacks) == 0 {
 		return nil
 	}
-	names := []string{repo.Toolchain.RunnerSet, repo.Toolchain.HooksRunnerSet}
-	if repo.Toolchain.ReleaseRunnerSets {
-		names = append(names, "ci-runners-"+repo.Name+"-release", "docker-ci-runners-"+repo.Name+"-release")
+	return []reconcile.Change{blockerWithFix(ci.WorkflowPath,
+		fmt.Sprintf("%s passes %s, which %s does not take; expected only what the pinned release declares", ci.WorkflowPath, strings.Join(lacks, ", "), release),
+		"release "+ci.SharedWorkflowsRepo+" from forge's shared-validate render, then pin that release and move the stamp")}
+}
+
+// SharedValidateFromGitHub reads the shared workflow through gh, once per ref
+// for the life of the process, because every repo in a walk pins one release.
+func SharedValidateFromGitHub() func(ctx context.Context, ref string) (string, error) {
+	type read struct {
+		content string
+		err     error
 	}
-	return names
+	var (
+		mu   sync.Mutex
+		done = map[string]read{}
+	)
+	return func(ctx context.Context, ref string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r, ok := done[ref]; ok {
+			return r.content, r.err
+		}
+		content, err := runIn(ctx, "", "gh", "api", "-H", "Accept: application/vnd.github.raw",
+			"repos/"+ci.SharedWorkflowsRepo+"/contents/"+ci.SharedValidatePath+"?ref="+ref)
+		if ctx.Err() == nil {
+			done[ref] = read{content, err}
+		}
+		return content, err
+	}
 }
 
 // repinRefusal is what a lint config refuses in a hand-written workflow once

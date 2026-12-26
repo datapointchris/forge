@@ -21,7 +21,7 @@ permissions:
 jobs:
 
   # The shared workflow runs forge's CI blocks for the stacks and components
-  # named here, at the release the toolchain stamp above was written with.
+  # named here, at the release the toolchain declaration pins.
   validate:
     uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml@b01ae273999ba42b16ab8f59f356c44d7f700d79 # v1.7.0
     permissions:

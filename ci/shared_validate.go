@@ -1,12 +1,17 @@
 package ci
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/precommit"
@@ -626,4 +631,55 @@ func stepEnv(step []string) []string {
 		entries = append(entries, line)
 	}
 	return entries
+}
+
+// servedStackRE finds each stack whose jobs or setup steps the shared workflow
+// runs, from the guard stackGuard writes.
+var servedStackRE = regexp.MustCompile(`contains\(fromJSON\(inputs\.stacks\), '([a-z0-9-]+)'\)`)
+
+// ReleaseLacks names what caller passes its validate job that shared does not
+// take, where shared is the shared workflow at the release the caller pins:
+// each input it does not declare, and each stack it runs nothing for. GitHub
+// refuses the whole run of a caller passing an undeclared input, and a stack
+// the release runs nothing for passes while testing nothing.
+func ReleaseLacks(caller, shared string) ([]string, error) {
+	var callerFile struct {
+		Jobs map[string]struct {
+			With map[string]string `yaml:"with"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(caller), &callerFile); err != nil {
+		return nil, fmt.Errorf("the caller does not parse: %w", err)
+	}
+	with := callerFile.Jobs[ValidateJob].With
+	var sharedFile struct {
+		On struct {
+			WorkflowCall struct {
+				Inputs map[string]any `yaml:"inputs"`
+			} `yaml:"workflow_call"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal([]byte(shared), &sharedFile); err != nil {
+		return nil, fmt.Errorf("the shared workflow does not parse: %w", err)
+	}
+	var lacks []string
+	for _, name := range slices.Sorted(maps.Keys(with)) {
+		if _, ok := sharedFile.On.WorkflowCall.Inputs[name]; !ok {
+			lacks = append(lacks, "input "+name)
+		}
+	}
+	var stacks []string
+	if err := json.Unmarshal([]byte(cmp.Or(with["stacks"], "[]")), &stacks); err != nil {
+		return nil, fmt.Errorf("the caller's stacks input is not a JSON list: %w", err)
+	}
+	served := map[string]bool{}
+	for _, match := range servedStackRE.FindAllStringSubmatch(shared, -1) {
+		served[match[1]] = true
+	}
+	for _, stack := range stacks {
+		if !served[stack] {
+			lacks = append(lacks, "stack "+stack)
+		}
+	}
+	return lacks, nil
 }

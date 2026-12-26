@@ -1,6 +1,8 @@
 package dies
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -129,8 +131,8 @@ func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 // requireActionlint skips only where jactionlint genuinely cannot be run, and
 // fails where it is expected.
 //
-// The plain skip made this file green on every CI run, because the shared go
-// job installs no jactionlint. forge's dies-with-validators job installs it and
+// A plain skip would pass on every CI run, because the shared go job installs
+// no jactionlint. forge's dies-with-validators job installs it and
 // sets FORGE_REQUIRE_ACTIONLINT, so an absent binary there is a broken gate
 // rather than a machine without a tool.
 func requireActionlint(t *testing.T) {
@@ -176,6 +178,49 @@ func TestAnAbsentValidatorLeavesTheContentUnmeasuredAndTheWritePlanned(t *testin
 				if planned := plannedItems(measured); !slices.Contains(planned, rel) {
 					t.Errorf("plan writes %v, want %s among them", planned, rel)
 				}
+			}
+		})
+	}
+}
+
+// forge renders the caller from its own blocks, and the caller runs the release
+// the declaration pins. When forge adds an input before reusable-workflows
+// releases it, the rollout would write a caller GitHub refuses to start, so
+// the write is held back. Where the release went unread, as on a box without
+// gh, the caller is written and reported unmeasured.
+func TestACallerItsPinnedReleaseCannotRunIsHeldBack(t *testing.T) {
+	older := "on:\n  workflow_call:\n    inputs:\n      stacks: {type: string}\n      runs-on: {type: string}\n" +
+		"jobs:\n  python:\n    if: contains(fromJSON(inputs.stacks), 'python')\n    runs-on: ubuntu-26.04\n    steps: []\n"
+	for name, tc := range map[string]struct {
+		read       func(context.Context, string) (string, error)
+		says       string
+		unmeasured int
+		written    bool
+	}{
+		"a release lacking an input and a stack": {
+			read: func(context.Context, string) (string, error) { return older, nil },
+			says: ci.WorkflowPath + " passes input components, stack go, which validate-stacks.yml@v0.0.4 does not take",
+		},
+		"a release gh could not read": {
+			read:       func(context.Context, string) (string, error) { return "", errors.New("gh: not logged in") },
+			says:       "validate-stacks.yml@v0.0.4 went unread",
+			unmeasured: 1,
+			written:    true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := fixture(t, stacks("go"), goRepo(nil))
+			target.Assets.SharedValidate = tc.read
+			measured := reconcile.Assess(t.Context(), target, CI{})
+
+			if !slices.ContainsFunc(measured.Changes, func(c reconcile.Change) bool { return strings.Contains(c.Detail, tc.says) }) {
+				t.Errorf("no change says %q: %+v", tc.says, measured.Changes)
+			}
+			if got := measured.Fold(reconcile.LensCheck).Unmeasured; got != tc.unmeasured {
+				t.Errorf("unmeasured = %d, want %d: %+v", got, tc.unmeasured, measured.Changes)
+			}
+			if written := slices.Contains(plannedItems(measured), ci.WorkflowPath); written != tc.written {
+				t.Errorf("plan writes %s: %v, want %v", ci.WorkflowPath, written, tc.written)
 			}
 		})
 	}

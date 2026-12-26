@@ -508,7 +508,7 @@ top-level `owner`.
   component's own `runner_labels` asks for them on that component's jobs alone.
   `release_runner_sets` sends each generated job on main to `release` seats. No generated job
   reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`. The repo's generated
-  `actionlint.yaml` declares the first two set names for its hand-written jobs.
+  `actionlint.yaml` declares those set names, and the `-release` sets, for its hand-written jobs.
 - `toolchain.components` is what the generators and `forge test` read. `toolchain` also takes
   `sql_dialect`, `shellcheck_disable`, `exclude`, and `compose_projects`: the compose files a
   repo's env file interpolates, merged as Compose merges them.

@@ -435,7 +435,7 @@ workflow, listed under the caller's as `validate / <name>`.
 - **A generated job holding a custom section stays whole in the caller.** Its steps run inside that
   job: a section starts the job's test database, installs a tool its tests call, or sets a flag they
   read. A job of their own after `validate` would run them with none of that. So the job, its
-  floors job, and the hooks job stay in the caller, rendered as `Generate` always rendered them.
+  floors job, and the hooks job stay in the caller, rendered from the same blocks.
   The shared workflow gets the other components. A kept job runs beside `validate`, skips only a
   draft's events, and lists under its own name. A repo shortens its caller by moving such a
   section into a self-contained `after:all` job, as forge's `dies-with-validators` is.
@@ -445,6 +445,16 @@ workflow, listed under the caller's as `validate / <name>`.
   release names that output, it reads empty and every such job runs.
 - **The caller writes `run-name` and no `concurrency`.** The shared workflow keys its own group to
   the caller's pull request, and a caller sharing its callee's group is canceled as a deadlock.
+- **A change to a block or a tool pin reaches a repo's CI in five steps.** forge merges it.
+  `forge repos apply shared-validate` writes it into reusable-workflows, which then cuts a release.
+  The declaration pins that release and moves the stamp. The rollout writes each caller. A tool
+  pin's bump and the new release's pin go in one declaration change. Apart, the hooks would run the
+  new release of a tool while the shared jobs ran the old one.
+- **The ci die holds back a caller that its pinned release cannot run.** It reads the release's
+  file through `Assets.SharedValidate`, and `ci.ReleaseLacks` compares the two. GitHub refuses a
+  whole run that passes an undeclared input. A stack that the release runs no job for passes green
+  and tests nothing. Where `gh` cannot read the release, the die writes the caller and reports it
+  unmeasured.
 
 **`push: main` is emitted only when nothing else covers main.** `ReleaseGatesOnValidate` decides by
 reading every other workflow in the repo for a `uses:` naming this one. It reads more than
@@ -690,10 +700,11 @@ daemon-free]`. It passes the shared workflow `runs-on`, `hooks-runs-on`, and a c
   actions component. Its checks run in the hooks job, so the label would reach no job.
 - **`toolchain.release_runner_sets` sends every generated job on main to `release` seats**, in place
   of `private-ci`. `WithReleaseRuns` refuses it on a repo not declared private.
-- **No generated job reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`.** The
-  registry is decoded with unknown keys refused, so the fields stay. `handWrittenSetNames` still
-  reads the first two, and the `-release` names `release_runner_sets` implies. The repo's
-  `actionlint.yaml` declares each of them, because its hand-written jobs still ask for sets by name.
+- **No generated job reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`.**
+  `ci.HandWrittenSetNames` reads them, with the `-release` names that `release_runner_sets`
+  implies, and the repo's `actionlint.yaml` declares each one. Its hand-written jobs ask for sets
+  by name. `docker_release_runner_set` replaces the derived Docker release name, because ARC
+  refuses a set name past 45 characters.
 
 `ForeignRunners` accepts a custom job asking for the pool with any label of the vocabulary, or a
 set's name. The generated `actionlint.yaml` of every private repo declares every vocabulary label,

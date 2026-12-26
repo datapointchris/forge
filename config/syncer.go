@@ -134,9 +134,11 @@ type Toolchain struct {
 	// declares the repo's -release set names, for its hand-written jobs.
 	// Declared on a private repo only.
 	ReleaseRunnerSets bool `json:"release_runner_sets,omitempty" yaml:"release_runner_sets,omitempty"`
-	// DockerReleaseRunnerSet is decoded and never read. It stays a field
-	// because the registry is decoded with unknown keys refused, and a row may
-	// still carry it.
+	// DockerReleaseRunnerSet names the repo's Docker release set in place of
+	// docker-ci-runners-<repo>-release, such as "docker-ci-runners-fdw-release",
+	// because ARC refuses a set name past 45 characters. Like RunnerSet, it is
+	// a name for actionlint.yaml to declare, and no generated job asks for it.
+	// Declared beside ReleaseRunnerSets only.
 	DockerReleaseRunnerSet string `json:"docker_release_runner_set,omitempty" yaml:"docker_release_runner_set,omitempty"`
 	// OpenBaoLogin says a job in this repo logs in to OpenBao, so the
 	// openbao-login die writes release/with-openbao-login into it. Nothing in a

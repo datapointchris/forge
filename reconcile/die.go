@@ -24,6 +24,10 @@ type Assets struct {
 	CIScripts fs.FS
 	// Manifest is the single source of truth for every pinned tool version.
 	Manifest *toolchain.Toolchain
+	// SharedValidate reads the shared workflow that every generated
+	// validate.yml calls, at the commit or tag its pin names. Nil skips the
+	// check that a caller passes only what that release takes.
+	SharedValidate func(ctx context.Context, ref string) (string, error)
 }
 
 // Target is one repo a die acts on, with what it needs to act.

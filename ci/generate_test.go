@@ -300,21 +300,6 @@ func TestGenerateOmitsWorkingDirectoryAtRoot(t *testing.T) {
 	}
 }
 
-// The registry may declare a stack CI has no block for yet — docker is one:
-// the image build is bespoke per repo and hadolint is a pre-commit concern, so
-// there is no baseline job to run. Those must not produce empty jobs.
-func TestGenerateSkipsStacksWithNoBlock(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t),
-		comps("go", ".", "docker", "."), "", nil, Ungated, nil, Everywhere(hostedRunner(t)))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-
-	if strings.Contains(workflow, "  docker:") {
-		t.Errorf("stack without a block produced a job:\n%s", workflow)
-	}
-}
-
 // Restoring setup-go's cache over a module cache that already holds its files
 // fails per file, so a job restores at most once, and only on a runner that
 // starts empty. A self-hosted runner keeps GOMODCACHE between jobs. A hosted
@@ -794,7 +779,9 @@ func TestACustomSectionTakesTheDeclaredPins(t *testing.T) {
 // that holds a custom step. The validate job calls the declared release and is
 // passed each stack whose job the caller does not keep. The Go job stays whole
 // in the caller, and the after:all job waits for validate. Regenerating from
-// the sections the caller holds writes it again unchanged.
+// the sections the caller holds writes it again unchanged. With every input in
+// use and no section, the caller passes only inputs and stacks the shared
+// workflow at this commit takes, so a release cut from it runs the caller.
 func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 	manifest := testManifest(t)
 	ref, err := sharedValidateRef(manifest)
@@ -806,9 +793,20 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shared, err := GenerateSharedValidate(os.DirFS("blocks"), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withDocker, err := RunnersFor(true, []string{DockerLabel}, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, stack := range config.Stacks {
 		t.Run(stack, func(t *testing.T) {
 			components := comps(stack, "app", "go", ".")
+			if stack == config.StackTerraform {
+				components[0].TerraformCLI = config.OpenTofu
+			}
 			custom := map[string]string{
 				"before:go": "      # > custom:before:go - a database\n      - run: echo database",
 				"after:all": "# > custom:after:all - end to end\n  e2e:\n    needs: already-passed\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo e2e",
@@ -847,6 +845,14 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			again, err := Generate(os.DirFS("blocks"), manifest, components, hooks, precommit.ExtractCustomSections(workflow), Gated, nil, Everywhere(hostedRunner(t)))
 			if err != nil || again != workflow {
 				t.Errorf("regenerating from the sections the caller holds changed it: %v\n%s", err, again)
+			}
+
+			thin, err := Generate(os.DirFS("blocks"), manifest, components, hooks, nil, Gated, map[string]string{"app": "3.12"}, withDocker)
+			if err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			if lacks, err := ReleaseLacks(thin, shared); err != nil || len(lacks) > 0 {
+				t.Errorf("the shared workflow does not take %v (%v) from the caller:\n%s", lacks, err, thin)
 			}
 		})
 	}

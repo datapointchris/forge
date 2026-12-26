@@ -9,6 +9,7 @@
 package ci
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,10 +113,38 @@ var poolLabels = []string{DockerLabel}
 // jobLabels are every label a generated job may ask for beside self-hosted.
 var jobLabels = []string{RunnerLabel, ReleaseLabel, DaemonFreeLabel, DockerLabel}
 
-// scaleSetNamePrefixes open the name of a scale set. ARC labels each set with
+// The prefixes a scale set's name opens with. A plain set opens on
+// scaleSetPrefix, as the labeled ci-<repo> sets and the ci-runners-<repo> sets
+// both do, and a Docker set on dockerScaleSetPrefix. ARC labels each set with
 // its own name, so a job asking for one reaches a self-hosted runner whatever
-// else it asks. A hand-written job names a set until it asks by label.
-var scaleSetNamePrefixes = []string{"ci-", "docker-ci-runners-"}
+// else it asks.
+const (
+	scaleSetPrefix       = "ci-"
+	plainSetPrefix       = scaleSetPrefix + "runners-"
+	dockerScaleSetPrefix = "docker-" + plainSetPrefix
+	releaseSetSuffix     = "-release"
+)
+
+// scaleSetNamePrefixes are the prefixes namesAScaleSet accepts.
+var scaleSetNamePrefixes = []string{scaleSetPrefix, dockerScaleSetPrefix}
+
+// HandWrittenSetNames are the scale sets a repo's hand-written jobs may ask for
+// by name, from its registry row, for its lint config to declare. They are the
+// row's runner_set and hooks_runner_set, and on a row with release runs each
+// -release set: the plain one by its derived name, and the Docker one by
+// docker_release_runner_set where the row names it, because ARC refuses a set
+// name past 45 characters. No generated job asks for any of them.
+func HandWrittenSetNames(repo string, declared *config.Toolchain) []string {
+	if declared == nil {
+		return nil
+	}
+	names := []string{declared.RunnerSet, declared.HooksRunnerSet}
+	if declared.ReleaseRunnerSets {
+		names = append(names, plainSetPrefix+repo+releaseSetSuffix,
+			cmp.Or(declared.DockerReleaseRunnerSet, dockerScaleSetPrefix+repo+releaseSetSuffix))
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return name == "" })
+}
 
 // Runner is the runs-on value of a generated job.
 //
@@ -827,7 +856,7 @@ func Generate(
 		"jobs:",
 		"",
 		"  # The shared workflow runs forge's CI blocks for the stacks and components",
-		"  # named here, at the release the toolchain stamp above was written with.",
+		"  # named here, at the release the toolchain declaration pins.",
 		"  "+ValidateJob+":",
 		"    uses: "+uses,
 		"    permissions:",
