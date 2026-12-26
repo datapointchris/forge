@@ -91,6 +91,7 @@ var categoryMap = map[string]string{
 	"terraform":               config.StackTerraform,
 	"terraform-lint-and-docs": config.StackTerraform,
 	"kubernetes":              config.StackKubernetes,
+	"mkdocs":                  config.StackMkDocs,
 }
 
 // genericBlocks apply to every target regardless of stack. Membership is
