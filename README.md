@@ -197,6 +197,13 @@ rather than failing the deploy. The build runs from the component's directory, w
 the project's own dependency groups or extras install. A project that declares no mkdocs fails the
 hook. The stack gets no CI job, because the hooks job runs the hook.
 
+The `mkdocs-shared` die writes `mkdocs-shared.yml` and `hooks/cachebust.py` beside each `mkdocs`
+component's `mkdocs.yml`. The first holds the theme, features, hooks and Markdown extensions that
+every docs site shares, and the site loads it with `INHERIT: mkdocs-shared.yml`. The second appends
+a content hash to each hand-written CSS and JS URL, so a CDN serves an edited file at once. The
+die reports a site whose `mkdocs.yml` does not inherit the shared file, or replaces one of its
+lists without every shared entry.
+
 The same die deploys the tool configs those hooks read, from `pre-commit/configs/`. Where the
 registry declares the repo, it installs the git hooks for every stage the config names, because an
 uninstalled stage is hooks that silently never run.

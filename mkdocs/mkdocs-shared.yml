@@ -1,0 +1,92 @@
+# forge-managed
+#
+# The theme, features, hooks and Markdown extensions every docs site shares. A
+# site's mkdocs.yml loads this file with `INHERIT: mkdocs-shared.yml` and writes
+# only its own keys. forge writes this file whole, and its next apply replaces
+# an edit made here.
+#
+# MkDocs merges the site's file over this one. A mapping merges key by key, and
+# a list is replaced whole. So markdown_extensions is a mapping here: a site
+# adds one option under an extension's name, and every other extension stays. A
+# site that writes its own hooks list, or its own theme features, has to name
+# every entry below again.
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - navigation.instant
+    - navigation.instant.prefetch
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+
+hooks:
+  - hooks/cachebust.py
+
+markdown_extensions:
+  admonition:
+  attr_list:
+  md_in_html:
+  def_list:
+  footnotes:
+  abbr:
+  pymdownx.details:
+  pymdownx.inlinehilite:
+  # check_paths so an include naming a file that moved fails the build. The
+  # default is to drop it, which renders the page without the included block
+  # and reads as a page that never had one.
+  pymdownx.snippets:
+    check_paths: true
+  pymdownx.superfences:
+    custom_fences:
+      - name: mermaid
+        class: mermaid
+        format: !!python/name:pymdownx.superfences.fence_code_format
+  pymdownx.highlight:
+    anchor_linenums: true
+    use_pygments: true
+    pygments_lang_class: true
+    line_spans: __span
+  pymdownx.tasklist:
+    custom_checkbox: true
+  pymdownx.tabbed:
+    alternate_style: true
+  pymdownx.critic:
+  pymdownx.caret:
+  pymdownx.keys:
+  pymdownx.mark:
+  pymdownx.tilde:
+  pymdownx.emoji:
+    emoji_index: !!python/name:material.extensions.emoji.twemoji
+    emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  toc:
+    permalink: true

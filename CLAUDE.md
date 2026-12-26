@@ -890,6 +890,20 @@ interpreter, so `# forge-managed` sits on the second, and `handWritten` reads it
 the path without the marker is reported `ByHand`, because forge cannot tell a local fix from a stale
 paste. Deleting it lets `apply` write forge's.
 
+**The `mkdocs-shared` die writes `mkdocs-shared.yml` and `hooks/cachebust.py` from `mkdocs/` beside
+the `mkdocs.yml` of every declared `mkdocs` component.** The shared file holds the theme, its
+features, the hooks list and the Markdown extensions that every docs site uses. A site's
+`mkdocs.yml` loads it with `INHERIT: mkdocs-shared.yml` and writes only its own keys. MkDocs merges
+the site's file over the shared one with `mergedeep`: a mapping merges key by key, and a list is
+replaced whole. So `markdown_extensions` is a mapping there, and a site adds one option under an
+extension's name, such as a `toc` slugify. A site that writes its own `hooks:` list, or its own
+theme features, has to name every shared entry again. The die reads each site's `mkdocs.yml` and
+reports `ByHand` where it lacks the `INHERIT`, writes `markdown_extensions` as a list, or restates
+a shared list without one of its entries. The hook's test, `mkdocs/test_cachebust.py`, needs only
+the standard library, and a hook in this repo's custom section runs it on `^mkdocs/`. *Rejected:* a
+MkDocs plugin package that injects the theme in `on_config`. Zensical ignores custom plugins, and a
+package adds a repo, a release train and a lock bump in every site per theme change.
+
 ## Release
 
 `release.yml` triggers on push to `main` and go-semantic-release creates the tag, because a tag pushed

@@ -22,6 +22,9 @@ type Assets struct {
 	CI fs.FS
 	// CIScripts is the ci/scripts tree: scripts a CI job runs, deployed whole.
 	CIScripts fs.FS
+	// MkDocs is the mkdocs tree: the files every docs site shares, at the path
+	// each lands at beside the site's mkdocs.yml.
+	MkDocs fs.FS
 	// Manifest is the single source of truth for every pinned tool version.
 	Manifest *toolchain.Toolchain
 }

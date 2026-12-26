@@ -356,7 +356,7 @@ repos:
         # repo with DB integration tests has to keep a hook of its own.
         args: [-short]
 
-# > custom:after:go - Pre-commit script tests
+# > custom:after:go - Tests of the Python files forge writes into repos
   - repo: local
     hooks:
       - id: pre-commit-script-tests
@@ -365,6 +365,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^pre-commit/
+      - id: mkdocs-template-tests
+        name: mkdocs template tests
+        entry: python3 -B mkdocs/test_cachebust.py
+        language: system
+        pass_filenames: false
+        files: ^mkdocs/
 
 # generated:github-actions - GitHub Actions
   # Both arguments are spelled the GNU way, which jactionlint 2 requires and

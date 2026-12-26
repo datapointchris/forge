@@ -35,6 +35,7 @@ func Builtin() []reconcile.Die {
 		SharedValidate{},
 		Release{},
 		OpenBaoLogin{},
+		MkDocsShared{},
 	}
 }
 

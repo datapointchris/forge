@@ -78,6 +78,7 @@ func testAssets(t *testing.T) reconcile.Assets {
 		PreCommit: preCommit,
 		CI:        os.DirFS(filepath.Join(root, "ci", "blocks")),
 		CIScripts: os.DirFS(filepath.Join(root, "ci", "scripts")),
+		MkDocs:    os.DirFS(filepath.Join(root, "mkdocs")),
 		Manifest:  manifest,
 	}
 }

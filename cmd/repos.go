@@ -153,7 +153,12 @@ func loadAssets() (reconcile.Assets, error) {
 		return reconcile.Assets{}, fmt.Errorf("accessing embedded CI scripts: %w", err)
 	}
 
-	return reconcile.Assets{PreCommit: preCommitFS, CI: ciFS, CIScripts: scriptsFS, Manifest: manifest}, nil
+	mkDocsFS, err := fs.Sub(embeddedMkDocs, "mkdocs")
+	if err != nil {
+		return reconcile.Assets{}, fmt.Errorf("accessing embedded mkdocs files: %w", err)
+	}
+
+	return reconcile.Assets{PreCommit: preCommitFS, CI: ciFS, CIScripts: scriptsFS, MkDocs: mkDocsFS, Manifest: manifest}, nil
 }
 
 // loadVersions reads the declaration this machine names.

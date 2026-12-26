@@ -28,12 +28,14 @@ var cfgPath string
 var (
 	embeddedPreCommit fs.FS
 	embeddedCI        fs.FS
+	embeddedMkDocs    fs.FS
 )
 
 // SetEmbeddedAssets stores the embedded filesystems for use by subcommands.
-func SetEmbeddedAssets(preCommit, ci fs.FS) {
+func SetEmbeddedAssets(preCommit, ci, mkDocs fs.FS) {
 	embeddedPreCommit = preCommit
 	embeddedCI = ci
+	embeddedMkDocs = mkDocs
 }
 
 // A die is an argument to a reconcile verb, never a command of its own, and
