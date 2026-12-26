@@ -27,6 +27,12 @@ func alreadyPassedStep(t *testing.T) findStep {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
+	return findStepIn(t, workflow)
+}
+
+// findStepIn is the already-passed job's title and its find step in workflow.
+func findStepIn(t *testing.T, workflow string) findStep {
+	t.Helper()
 	var parsed struct {
 		Jobs map[string]struct {
 			Name  string `yaml:"name"`
@@ -114,8 +120,16 @@ type alreadyPassedRun struct {
 
 // runAlreadyPassed runs the step's script for a push of recordedMerge, on the
 // shell the step names and as the runner starts it, with the stand-in curl
-// answering from api.
+// answering from api. In the shared workflow, the caller's inputs are the
+// defaults on a hosted image.
 func runAlreadyPassed(t *testing.T, step findStep, api map[string]any) alreadyPassedRun {
+	t.Helper()
+	return runAlreadyPassedFor(t, step, api, map[string]any{"runs-on": `["ubuntu-26.04"]`, callerWorkflowFile: "validate.yml"})
+}
+
+// runAlreadyPassedFor is runAlreadyPassed with the shared workflow's caller
+// passing inputs.
+func runAlreadyPassedFor(t *testing.T, step findStep, api, inputs map[string]any) alreadyPassedRun {
 	t.Helper()
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq is not installed, and the step reads GitHub's answers with it")
@@ -154,9 +168,13 @@ func runAlreadyPassed(t *testing.T, step findStep, api map[string]any) alreadyPa
 		"GITHUB_OUTPUT="+output,
 		"GITHUB_STEP_SUMMARY="+filepath.Join(temp, "summary"),
 	)
+	caller := map[string]any{"inputs": inputs}
 	for name, value := range step.env {
-		if name == "GH_TOKEN" {
+		switch {
+		case name == "GH_TOKEN":
 			value = "a-token"
+		case strings.Contains(value, "${{"):
+			value = interpolate(t, value, caller)
 		}
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}

@@ -673,7 +673,7 @@ func Generate(
 		"  workflow_call:",
 		"",
 	)
-	lines = append(lines, concurrencyLines...)
+	lines = append(lines, concurrencyFor(ownPullRequestRun)...)
 	lines = append(
 		lines,
 		"",
@@ -697,7 +697,11 @@ func Generate(
 	}
 	lines = append(lines, "jobs:")
 
-	passed, err := alreadyPassedLines(blocksFS, manifest, runners)
+	keys := ""
+	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
+		keys = hostedCacheKeyFiles
+	}
+	passed, err := alreadyPassedLines(blocksFS, manifest, string(runners.runsOn(runners.Hooks)), filepath.Base(WorkflowPath), "'"+keys+"'")
 	if err != nil {
 		return "", err
 	}
@@ -727,7 +731,7 @@ func Generate(
 		// for every component and has no directory of its own. Two components
 		// rendering the same setup need it once.
 		if setup != "" {
-			rendered := applyGoCache(applyDir(stripDescription(setup), component.Dir), component.Dir, hookGoModules, runners.Hooks)
+			rendered := applyGoCache(fillDir(stripDescription(setup), pathOf(component.Dir)), component.Dir, hookGoModules, runners.Hooks)
 			if !slices.Contains(hookSetups, rendered) {
 				hookSetups = append(hookSetups, rendered)
 			}
@@ -747,7 +751,7 @@ func Generate(
 		jobCategories = append(jobCategories, category)
 		own := runners.ForComponent(component)
 		setupSteps := applyGoCache(stripDescription(setup), component.Dir, []string{component.Dir}, own)
-		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), component), dir: component.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(checks))}
+		job := workflowJob{name: JobName(component), title: jobTitle(blockTitle(checks), pathOf(component.Dir)), dir: component.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(checks))}
 		if floor, ok := pythonFloors[component.Dir]; ok && category == config.StackPython && floor != highest {
 			job.uvPython = floor
 		}
@@ -766,7 +770,7 @@ func Generate(
 		jobs++
 		floorsJob := workflowJob{
 			name:     FloorsJobName(component),
-			title:    jobTitle(blockTitle(floors), component),
+			title:    jobTitle(blockTitle(floors), pathOf(component.Dir)),
 			dir:      component.Dir,
 			checkout: shared,
 			repeated: repeatedSection(customSections["before:"+job.name]),
@@ -977,25 +981,34 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	// secrets out of secrets/ in one of these, which cannot work against a
 	// workspace that has not been checked out. Nothing has wanted to run ahead
 	// of checkout.
-	lines = append(lines, "", applyDir(indentComment(manifest.ApplyAll(j.checkout)), j.dir))
+	lines = append(lines, "", fillDir(indentComment(manifest.ApplyAll(j.checkout)), pathOf(j.dir)))
 	if j.repeated != "" {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(j.repeated))
 	}
 	if section, ok := customSections["before:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	lines = append(lines, "", fmt.Sprintf("      # generated:%s", j.name), applyDir(indentComment(manifest.ApplyAll(j.block)), j.dir))
+	lines = append(lines, "", fmt.Sprintf("      # generated:%s", j.name), fillDir(indentComment(manifest.ApplyAll(j.block)), pathOf(j.dir)))
 	if section, ok := customSections["after:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	return append(lines, cancelJobLines(j.name, runners)...)
+	return append(lines, cancelJobLines(j.name, string(runners.runsOn(runners.Hooks)))...)
 }
 
 // alreadyPassedLines is AlreadyPassedJob's lines. It starts no container, so it
-// takes the hooks job's runner. It reads GitHub's API alone, so it checks
-// nothing out, and its token writes nothing. No job cancels the run after it,
-// because in a release the run is the release.
-func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners Runners) ([]string, error) {
+// takes the hooks job's runner, which runsOn names. It reads GitHub's API
+// alone, so it checks nothing out, and its token writes nothing. No job cancels
+// the run after it, because in a release the run is the release.
+//
+// workflowFile names the workflow whose passed pull request runs can vouch for
+// a tree. It is this file's own name in a repository's validate.yml, and the
+// caller's in the shared workflow.
+//
+// cacheKeyFiles is the step's CACHE_KEY_FILES value as YAML writes it. Where a
+// job runs on a hosted image, it is hostedCacheKeyFiles in single quotes.
+// Where none does, it is an empty single-quoted string. Otherwise it is an
+// expression choosing between them.
+func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, workflowFile, cacheKeyFiles string) ([]string, error) {
 	block, err := loadBlock(blocksFS, AlreadyPassedJob)
 	if err != nil {
 		return nil, err
@@ -1004,14 +1017,10 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		return nil, fmt.Errorf("no %s block, which every other job needs", AlreadyPassedJob)
 	}
 	title := blockTitle(block)
-	keys := ""
-	if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
-		keys = hostedCacheKeyFiles
-	}
 	steps := strings.NewReplacer(
 		"{{title}}", title,
-		"{{workflowfile}}", filepath.Base(WorkflowPath),
-		"{{cachekeyfiles}}", keys,
+		"{{workflowfile}}", workflowFile,
+		"{{cachekeyfiles}}", cacheKeyFiles,
 		"{{canceljobs}}", cancelJobTitlePrefix,
 	).Replace(stripDescription(block))
 	lines := []string{
@@ -1019,7 +1028,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runners R
 		fmt.Sprintf("  %s:", AlreadyPassedJob),
 		fmt.Sprintf("    name: %q", title),
 		"    if: " + alreadyPassedRuns,
-		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    runs-on: " + runsOn,
 		"    timeout-minutes: 5",
 		"    permissions:",
 		"      # The find step lists this workflow's earlier runs and their jobs.",
@@ -1074,14 +1083,14 @@ const cancelJobTitlePrefix = "Cancel the run when "
 // validate, so no tag is left without its release. GitHub then concludes the
 // run as canceled. fleet's CI reader counts a canceled run that holds a failed
 // job as failed.
-func cancelJobLines(job string, runners Runners) []string {
+func cancelJobLines(job, runsOn string) []string {
 	lines := []string{
 		"",
 		fmt.Sprintf("  %s%s:", CancelJobPrefix, job),
 		fmt.Sprintf("    name: %q", cancelJobTitlePrefix+job+" fails"),
 		fmt.Sprintf("    if: ${{ failure() && needs.%s.result == 'failure' }}", job),
 		"    needs: " + job,
-		fmt.Sprintf("    runs-on: %s", runners.runsOn(runners.Hooks)),
+		"    runs-on: " + runsOn,
 		"    timeout-minutes: 2",
 		"    permissions:",
 		"      # The cancel request below is the one call any job makes with it.",
@@ -1232,8 +1241,12 @@ func withoutToken(step []string) []string {
 // component's directory. Its --init installs the plugins a .tflint.hcl names
 // from GitHub, which rate-limits a runner that does not authenticate.
 func callsGitHub(hook string) bool {
-	return hook == "tflint" || strings.HasPrefix(hook, "tflint-")
+	return hook == gitHubCallingHook || strings.HasPrefix(hook, gitHubCallingHook+"-")
 }
+
+// gitHubCallingHook is the one hook whose step keeps GITHUB_TOKEN, by its id at
+// the root.
+const gitHubCallingHook = "tflint"
 
 // applyForgeFiles resolves the hooks block's {{forgefiles}} placeholder to a
 // shell case pattern matching each file that forge writes or requires and a
@@ -1248,12 +1261,17 @@ func applyForgeFiles(content string) string {
 }
 
 // jobTitle is a component job's name in the run's listing: its block's title,
-// and the directory when the component is not at the root.
-func jobTitle(title string, component config.Component) string {
-	if component.Dir == "" || component.Dir == "." {
+// and the directory when the component is not at the root. Where dir is an
+// expression, the name makes that choice when the job runs.
+func jobTitle(title string, dir directory) string {
+	const before = " in "
+	if dir.expression {
+		return title + interpolated(dir.path+" != '.' && format('"+before+"{0}', "+dir.path+") || ''")
+	}
+	if dir.path == "." {
 		return title
 	}
-	return title + " in " + component.Dir
+	return title + before + dir.path
 }
 
 // blockTitle is a block's description line, which names its job in the run's
@@ -1342,13 +1360,37 @@ func indentComment(content string) string {
 	return strings.Join(lines, "\n")
 }
 
-// applyDir resolves the {{dir}} placeholder to the component's directory.
-// Action inputs (go-version-file, cache-dependency-path) resolve from the
-// workspace root regardless of the job's working-directory, so any path in one
-// has to carry the component path explicitly.
-func applyDir(content, dir string) string {
-	return strings.ReplaceAll(content, "{{dir}}", workspacePath(dir))
+// directory is a component's directory as a rendered workflow writes it. In a
+// repository's validate.yml it is a path from the repo root, "." at the root.
+// In the shared workflow it is an expression, because a matrix entry or the
+// components input names the directory when the job runs.
+type directory struct {
+	path       string
+	expression bool
 }
+
+// pathOf is a declared component directory as a path from the repo root.
+func pathOf(dir string) directory {
+	return directory{path: workspacePath(dir)}
+}
+
+// fillDir resolves the {{dir}} placeholder to dir. Action inputs
+// (go-version-file, cache-dependency-path) resolve from the workspace root
+// regardless of the job's working-directory, so any path in one has to carry
+// the component path explicitly. Where dir is an expression, a {{dir}} opening
+// an expression's string literal becomes a format() of it, because an
+// expression holds no ${{ }}.
+func fillDir(content string, dir directory) string {
+	if !dir.expression {
+		return strings.ReplaceAll(content, "{{dir}}", dir.path)
+	}
+	content = dirLiteralRE.ReplaceAllString(content, "format('{0}$1', "+dir.path+")")
+	return strings.ReplaceAll(content, "{{dir}}", interpolated(dir.path))
+}
+
+// dirLiteralRE matches an expression string literal opening with {{dir}},
+// capturing what follows it.
+var dirLiteralRE = regexp.MustCompile(`'\{\{dir\}\}([^']*)'`)
 
 // workspacePath is a component's directory as an action input names it, where
 // the repo root is ".".
@@ -1399,11 +1441,18 @@ func applyGoCache(content, dir string, modules []string, runner Runner) string {
 	if restores {
 		keyedOn = modules
 	}
-	lines := strings.Split(strings.ReplaceAll(content, "{{gocache}}", strconv.FormatBool(restores)), "\n")
+	return fillGoCache(content, strconv.FormatBool(restores), func(indent string) string { return goSumsValue(keyedOn, indent) })
+}
+
+// fillGoCache resolves a Go setup step's {{gocache}} placeholder to restores,
+// and its {{gosums}} placeholder to what goSums writes for a line at that
+// line's indent.
+func fillGoCache(content, restores string, goSums func(indent string) string) string {
+	lines := strings.Split(strings.ReplaceAll(content, "{{gocache}}", restores), "\n")
 	for i, line := range lines {
 		if before, after, found := strings.Cut(line, "{{gosums}}"); found {
 			indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
-			lines[i] = before + goSumsValue(keyedOn, indent) + after
+			lines[i] = before + goSums(indent) + after
 		}
 	}
 	return strings.Join(lines, "\n")

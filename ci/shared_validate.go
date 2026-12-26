@@ -1,0 +1,622 @@
+package ci
+
+import (
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/datapointchris/forge/config"
+	"github.com/datapointchris/forge/precommit"
+	"github.com/datapointchris/forge/toolchain"
+)
+
+// SharedWorkflowsRepo is the repository, as owner/name, that holds the
+// workflows other repositories call. The shared-validate die writes
+// SharedValidatePath there and nowhere else.
+const SharedWorkflowsRepo = "datapointchris/reusable-workflows"
+
+// SharedValidatePath is where the shared validation workflow lands in
+// SharedWorkflowsRepo. A repository's validate.yml can call it, passing its
+// stacks, components, hooks and runner labels as inputs.
+const SharedValidatePath = ".github/workflows/validate-stacks.yml"
+
+// sharedInput is one input of the shared workflow. Every input is a string,
+// because a workflow_call input holds no list or object, so a list arrives as
+// JSON and each job reads it with fromJSON.
+type sharedInput struct {
+	name, description, defaultValue string
+	required                        bool
+}
+
+// callerWorkflowFile is the input naming the caller's own workflow file.
+const callerWorkflowFile = "caller-workflow-file"
+
+// sharedInputs are the shared workflow's inputs, in the order a caller writes
+// them. Each carries a fact that Generate takes from the registry or the repo.
+// stacks lists every stack the blocks know, jobs those that run a job of
+// their own, and setups those that set themselves up in the hooks job.
+func sharedInputs(stacks, jobs, setups []string) []sharedInput {
+	return []sharedInput{
+		{name: "stacks", required: true, description: `The repo's stacks as a JSON array, each named by the block category that lints it, among ` + listed(stacks) + `. ` + listed(jobs) + ` each run a job. ` + listed(setups) + ` set themselves up in the hooks job.`},
+		{name: "components", defaultValue: "{}", description: `A JSON object keyed by stack. Each value lists that stack's components, each as {"dir": ".", "runs-on": [...], "uv-python": "3.13"}. dir is the component's directory from the repo root, "." at the root. runs-on is the component's own labels, in place of the runs-on input. uv-python is a python component's own Python, in place of the uv-python input.`},
+		{name: "hooks", defaultValue: "[]", description: `The pre-commit hook ids the hooks job runs, as a JSON array. The hooks job is skipped where it is empty.`},
+		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
+		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
+		{name: "runs-on", required: true, description: `The labels every job runs on as a JSON array, unless a component or hooks-runs-on names its own.`},
+		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings and each cancel job. Empty takes runs-on.`},
+		{name: callerWorkflowFile, defaultValue: filepath.Base(WorkflowPath), description: `The caller's own file name under ` + filepath.Dir(WorkflowPath) + `. A push skips every job only where a pull request's run of that workflow passed the same tree, and only that workflow's own pull request runs cancel each other. A caller whose pull request runs are not these jobs, such as a fixture, names its own file, so no other workflow's run vouches for it.`},
+	}
+}
+
+// listed is items as prose: "a", "a and b", or "a, b, and c".
+func listed(items []string) string {
+	switch len(items) {
+	case 0:
+		return "none"
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " and " + items[1]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
+}
+
+// stackBlocks reads from the blocks which stacks the shared workflow serves,
+// each in its blocks' order, as Generate decides it for a component. A stack
+// runs a job of its own where its category's checks block is not empty, and
+// sets itself up in the hooks job where its category has a setup block.
+// stacks holds both, once each.
+func stackBlocks(blocksFS fs.FS) (stacks, jobs, setups []string, err error) {
+	categories := map[string]bool{}
+	for _, stack := range config.Stacks {
+		categories[precommit.StackToCategory(stack)] = true
+	}
+	err = fs.WalkDir(blocksFS, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name := precommit.BlockName(path)
+		if category, isSetup := strings.CutSuffix(name, SetupSuffix); isSetup && categories[category] {
+			setups = append(setups, category)
+			if !slices.Contains(stacks, category) {
+				stacks = append(stacks, category)
+			}
+			return nil
+		}
+		if !categories[name] {
+			return nil
+		}
+		checks, err := loadBlock(blocksFS, name)
+		if err != nil || checks == "" {
+			return err
+		}
+		jobs = append(jobs, name)
+		if !slices.Contains(stacks, name) {
+			stacks = append(stacks, name)
+		}
+		return nil
+	})
+	return stacks, jobs, setups, err
+}
+
+// Expressions the shared workflow's jobs share. A component's job runs on its
+// own labels where it names them. The jobs that start no container run on
+// hooks-runs-on where the caller names it.
+const (
+	componentRunsOn   = "matrix.component.runs-on || fromJSON(inputs.runs-on)"
+	noContainerRunsOn = "fromJSON(inputs.hooks-runs-on || inputs.runs-on)"
+	// terraformCLI is terraform or tofu, and never any other text, because it
+	// is written into a run line.
+	terraformCLI = "inputs.terraform-cli == '" + config.OpenTofu + "' && '" + config.OpenTofu + "' || 'terraform'"
+)
+
+var (
+	// sharedOwnPullRequestRun holds where the caller runs for a pull request
+	// itself, as ownPullRequestRun does in a repository's validate.yml.
+	sharedOwnPullRequestRun = "github.event_name == 'pull_request' && contains(github.workflow_ref, format('/" + filepath.Dir(WorkflowPath) + "/{0}@', inputs." + callerWorkflowFile + "))"
+	// componentDir is a matrix entry's directory.
+	componentDir = directory{path: "matrix.component.dir", expression: true}
+)
+
+// declares is the condition that holds where the caller declares stack.
+func declares(stack string) string {
+	return "contains(fromJSON(inputs.stacks), '" + stack + "')"
+}
+
+// componentsOf is the expression for stack's list of components.
+func componentsOf(stack string) string {
+	return "fromJSON(inputs.components)." + stack
+}
+
+// hosted is the condition that holds where labels, an expression, name no
+// self-hosted runner. A hosted runner starts empty, so only there does a job
+// restore a cache archive.
+func hosted(labels string) string {
+	return "!contains(" + labels + ", 'self-hosted')"
+}
+
+func interpolated(expression string) string {
+	return "${{ " + expression + " }}"
+}
+
+// GenerateSharedValidate renders the standard CI blocks once, as a workflow
+// that a repository's validate.yml can call with its own facts as inputs.
+//
+// Generate renders the same blocks into one repository's validate.yml, with
+// that repository's facts written in. Here each fact is an input: a stack's
+// job runs where the caller declares the stack, and a matrix over the stack's
+// components gives each component the job Generate writes for it. A custom
+// section has no input, so the caller keeps that job.
+//
+// Inside a called workflow every github value is the caller's. So
+// already-passed, the cancel jobs, the draft guard and the concurrency keys
+// work here as they do in validate.yml, once they name the caller's file.
+func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (string, error) {
+	stacks, jobs, setups, err := stackBlocks(blocksFS)
+	if err != nil {
+		return "", err
+	}
+	checkout, err := loadBlock(blocksFS, "checkout")
+	if err != nil {
+		return "", err
+	}
+	checkout = indentComment(manifest.ApplyAll(stripDescription(checkout)))
+
+	lines := []string{
+		manifest.Stamp(),
+		"name: Validate stacks",
+		"",
+		"# forge renders this file from its CI blocks, the blocks each repository's",
+		"# validate.yml was rendered from, and a hand edit is lost on the next render.",
+		"# A repository's validate.yml can call it, passing its stacks, components,",
+		"# hooks and runner labels. Each job names the permissions it uses, and the",
+		"# calling job grants contents: read and actions: write, their union.",
+		"on:",
+		"  workflow_call:",
+		"    inputs:",
+	}
+	for _, input := range sharedInputs(stacks, jobs, setups) {
+		lines = append(lines,
+			"      "+input.name+":",
+			fmt.Sprintf("        description: %q", input.description),
+			"        type: string",
+			fmt.Sprintf("        required: %t", input.required),
+		)
+		if !input.required {
+			lines = append(lines, fmt.Sprintf("        default: %q", input.defaultValue))
+		}
+	}
+	lines = append(lines, "")
+	lines = append(lines, concurrencyFor(sharedOwnPullRequestRun)...)
+	lines = append(lines,
+		"",
+		"permissions:",
+	)
+	lines = append(lines, permissionLines(workflowScopes, "  ", false)...)
+	lines = append(lines,
+		"",
+		"# uv runs on the caller's Python floor, and uv reads an empty value as unset.",
+		"# Every Go build is trimmed, as fleet's run pods build, so a pod restoring this",
+		"# workflow's Go build cache finds the same build keys.",
+		"env:",
+		"  UV_PYTHON: "+interpolated("inputs.uv-python"),
+		"  GOFLAGS: -trimpath",
+		"",
+		"jobs:",
+	)
+
+	keys := interpolated(hosted("fromJSON(inputs.runs-on)") + " && '" + hostedCacheKeyFiles + "' || ''")
+	passed, err := alreadyPassedLines(blocksFS, manifest, interpolated(noContainerRunsOn), interpolated("inputs."+callerWorkflowFile), keys)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, passed...)
+
+	for _, stack := range jobs {
+		stackJobs, err := sharedStackJobs(blocksFS, manifest, checkout, stack)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, stackJobs...)
+	}
+
+	hooks, err := sharedHooksJob(blocksFS, manifest, checkout, setups)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, hooks...)
+
+	gate, err := loadBlock(blocksFS, AddedFindingsJob)
+	if err != nil {
+		return "", err
+	}
+	if gate == "" {
+		return "", fmt.Errorf("no %s block, which every repository's validation runs", AddedFindingsJob)
+	}
+	lines = append(lines, noContainerJob(AddedFindingsJob, blockTitle(gate), "", checkout, indentComment(manifest.ApplyAll(stripDescription(gate))))...)
+
+	lines = append(lines, "")
+	workflow := strings.Join(lines, "\n")
+	if missing := toolchain.Unpinned(workflow); len(missing) > 0 {
+		return "", fmt.Errorf("the versions file pins nothing for %s", strings.Join(missing, ", "))
+	}
+	if fresh := toolchain.FreshResolves(workflow); len(fresh) > 0 {
+		return "", fmt.Errorf("fetched at no release, so every run takes the newest: %s", strings.Join(fresh, ", "))
+	}
+	return workflow, nil
+}
+
+// sharedStackJobs is stack's job and its cancel job, with the python floors
+// job and its cancel job after python's.
+func sharedStackJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout, stack string) ([]string, error) {
+	checks, err := loadBlock(blocksFS, stack)
+	if err != nil {
+		return nil, err
+	}
+	setup, err := componentSetup(blocksFS, stack)
+	if err != nil {
+		return nil, err
+	}
+	block := joinSteps(setup, withTerraformBinary(stripDescription(checks), interpolated(terraformCLI)))
+	lines := matrixJob(stack, blockTitle(checks), stack, checkout, renderForComponent(manifest, block))
+	if stack != config.StackPython {
+		return lines, nil
+	}
+	floors, err := loadBlock(blocksFS, pythonFloorsBlock)
+	if err != nil {
+		return nil, err
+	}
+	if floors == "" {
+		return nil, fmt.Errorf("no %s block to test the python components at their dependency floors in", pythonFloorsBlock)
+	}
+	return append(lines, matrixJob(stack+"-floors", blockTitle(floors), stack, checkout, renderForComponent(manifest, stripDescription(floors)))...), nil
+}
+
+// componentSetup is the setup a stack's own job opens with. A terraform job
+// carries both binaries' setups, and terraform-cli picks the one that runs.
+func componentSetup(blocksFS fs.FS, stack string) (string, error) {
+	if stack != config.StackTerraform {
+		setup, err := loadBlock(blocksFS, setupBlockFor(stack, ""))
+		return stripDescription(setup), err
+	}
+	return terraformSetups(blocksFS, "")
+}
+
+// terraformSetups is the setup block each terraform binary takes, as
+// setupBlockFor names it, each run only where terraform-cli names its binary,
+// and each joined to also where it is not "".
+func terraformSetups(blocksFS fs.FS, also string) (string, error) {
+	var setups []string
+	for _, binary := range []struct{ name, condition string }{
+		{"terraform", "inputs.terraform-cli != '" + config.OpenTofu + "'"},
+		{config.OpenTofu, "inputs.terraform-cli == '" + config.OpenTofu + "'"},
+	} {
+		name := setupBlockFor(config.StackTerraform, binary.name)
+		setup, err := loadBlock(blocksFS, name)
+		if err != nil {
+			return "", err
+		}
+		condition := binary.condition
+		if also != "" {
+			condition = also + " && " + condition
+		}
+		conditioned, err := withStepCondition(stripDescription(setup), condition)
+		if err != nil {
+			return "", fmt.Errorf("the %s block: %w", name, err)
+		}
+		setups = append(setups, conditioned)
+	}
+	return joinSteps(setups...), nil
+}
+
+// renderForComponent fills a block's placeholders for the component its
+// matrix entry names.
+func renderForComponent(manifest *toolchain.Toolchain, block string) string {
+	block = fillDir(block, componentDir)
+	block = fillGoCache(block, interpolated(hosted(componentRunsOn)), func(string) string {
+		return fmt.Sprintf("%q", interpolated(componentDir.path)+"/go.sum")
+	})
+	return indentComment(manifest.ApplyAll(block))
+}
+
+// matrixJob is a stack job run once per component in a matrix, and its cancel
+// job. Each entry is named as Generate names the component's own job.
+func matrixJob(id, title, stack, checkout, steps string) []string {
+	lines := []string{
+		"",
+		fmt.Sprintf("  %s:", id),
+		fmt.Sprintf("    name: %q", jobTitle(title, componentDir)),
+		"    if: " + jobGuard(nil, declares(stack)),
+		"    needs: " + AlreadyPassedJob,
+		"    runs-on: " + interpolated(componentRunsOn),
+		"    permissions:",
+	}
+	lines = append(lines, permissionLines(workflowScopes, "      ", false)...)
+	lines = append(lines,
+		"    strategy:",
+		"      matrix:",
+		"        component: "+interpolated(componentsOf(stack)),
+		"    defaults:",
+		"      run:",
+		"        working-directory: "+interpolated(componentDir.path),
+	)
+	if stack == config.StackPython {
+		lines = append(lines, "    env:", "      UV_PYTHON: "+interpolated("matrix.component.uv-python || inputs.uv-python"))
+	}
+	lines = append(lines,
+		"    steps:",
+		"",
+		checkout,
+		"",
+		"      # generated:"+id,
+		steps,
+	)
+	return append(lines, cancelJobLines(id, interpolated(noContainerRunsOn))...)
+}
+
+// noContainerJob is a job that starts no container, at the root, and its
+// cancel job. It runs where own holds, or always where own is "".
+func noContainerJob(id, title, own, checkout, steps string) []string {
+	lines := []string{
+		"",
+		fmt.Sprintf("  %s:", id),
+		fmt.Sprintf("    name: %q", title),
+		"    if: " + jobGuard(nil, own),
+		"    needs: " + AlreadyPassedJob,
+		"    runs-on: " + interpolated(noContainerRunsOn),
+		"    permissions:",
+	}
+	lines = append(lines, permissionLines(workflowScopes, "      ", false)...)
+	lines = append(lines,
+		"    steps:",
+		"",
+		checkout,
+		"",
+		"      # generated:"+id,
+		steps,
+	)
+	return append(lines, cancelJobLines(id, interpolated(noContainerRunsOn))...)
+}
+
+// sharedHooksJob is the hooks job: the setup of each declared stack among
+// setups, then every hook the caller names.
+//
+// Generate writes one step per hook. A hook list that arrives as an input
+// cannot be written out as steps, so here one step runs every hook in turn,
+// each in a group of the log, and names each failed hook in an annotation.
+// The summary's table still lists each hook with its result and seconds. The
+// hooks that call GitHub run in a second step, the only one that puts
+// GITHUB_TOKEN in its environment.
+func sharedHooksJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout string, setups []string) ([]string, error) {
+	block, err := loadBlock(blocksFS, HooksJob)
+	if err != nil {
+		return nil, err
+	}
+	if block == "" {
+		return nil, fmt.Errorf("no %s block for the hooks job", HooksJob)
+	}
+	var steps []string
+	for _, stack := range setups {
+		setup, err := hookSetup(blocksFS, stack)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, setup)
+	}
+	hooks, err := eachHook(applyForgeFiles(stripDescription(block)))
+	if err != nil {
+		return nil, err
+	}
+	rendered := indentComment(manifest.ApplyAll(joinSteps(append(steps, hooks)...)))
+	return noContainerJob(HooksJob, blockTitle(block), "join(fromJSON(inputs.hooks), '') != ''", checkout, rendered), nil
+}
+
+// hookSetup is stack's setup as the hooks job runs it, where the caller
+// declares the stack. The hooks job has no directory of its own. A step pinned
+// to a component's directory runs in each one in turn. Any other {{dir}} names
+// the first component, which is the one Go's setup reads its release from.
+// With GOTOOLCHAIN at auto, a module asking for a newer toolchain fetches it.
+func hookSetup(blocksFS fs.FS, stack string) (string, error) {
+	if stack == config.StackTerraform {
+		return terraformSetups(blocksFS, declares(stack))
+	}
+	name := setupBlockFor(stack, "")
+	setup, err := loadBlock(blocksFS, name)
+	if err != nil {
+		return "", err
+	}
+	setup, err = eachDirectory(stripDescription(setup), stack)
+	if err != nil {
+		return "", fmt.Errorf("the %s block: %w", name, err)
+	}
+	setup = fillDir(setup, directory{path: componentsOf(stack) + "[0].dir", expression: true})
+	setup = fillGoCache(setup, interpolated(hosted(noContainerRunsOn)), func(string) string {
+		return interpolated("format('{0}/go.sum', join(" + componentsOf(stack) + ".*.dir, fromJSON('\"/go.sum\\n\"')))")
+	})
+	return withStepCondition(setup, declares(stack))
+}
+
+// stepStartRE matches the first line of a step in a block, at the indent every
+// block writes its steps at.
+var stepStartRE = regexp.MustCompile(`^      - `)
+
+// withStepCondition gives each step of a block the if: condition. A step that
+// has a condition of its own is refused, because joining two conditions is a
+// judgment the block's author makes.
+func withStepCondition(block, condition string) (string, error) {
+	lines := strings.Split(block, "\n")
+	var out []string
+	for i, line := range lines {
+		out = append(out, line)
+		if !stepStartRE.MatchString(line) {
+			continue
+		}
+		for _, rest := range lines[i+1:] {
+			if stepStartRE.MatchString(rest) || strings.TrimSpace(rest) == "" {
+				break
+			}
+			if strings.HasPrefix(rest, "        if:") {
+				return "", fmt.Errorf("a step already has a condition: %s", strings.TrimSpace(line))
+			}
+		}
+		out = append(out, "        if: "+interpolated(condition))
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+// eachDirectory rewrites each step of a setup block whose working-directory is
+// {{dir}} to run its script in every one of stack's component directories in
+// turn, each in a group of the log. Any other step is left as it is.
+func eachDirectory(block, stack string) (string, error) {
+	lines := strings.Split(block, "\n")
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		if !stepStartRE.MatchString(lines[i]) {
+			out = append(out, lines[i])
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && strings.TrimSpace(lines[end]) != "" && !stepStartRE.MatchString(lines[end]) {
+			end++
+		}
+		step := lines[i:end]
+		if !slices.Contains(step, `        working-directory: "{{dir}}"`) {
+			out = append(out, step...)
+			i = end - 1
+			continue
+		}
+		rewritten, err := loopOverDirectories(step, stack)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, rewritten...)
+		i = end - 1
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+// loopOverDirectories is one step pinned to {{dir}}, rewritten to run its
+// block script once in each of stack's component directories.
+func loopOverDirectories(step []string, stack string) ([]string, error) {
+	name, ok := strings.CutPrefix(step[0], "      - name: ")
+	if !ok || !strings.Contains(name, "{{dir}}") {
+		return nil, fmt.Errorf("a step pinned to {{dir}} names no {{dir}} on its first line: %s", step[0])
+	}
+	if len(step) < 3 || step[1] != `        working-directory: "{{dir}}"` || step[2] != "        run: |" {
+		return nil, fmt.Errorf("the step %q holds lines between its name, working-directory and run script", name)
+	}
+	out := []string{
+		"      - name: " + strings.ReplaceAll(name, "{{dir}}", "each "+stack+" component"),
+		"        env:",
+		"          COMPONENT_DIRS: " + interpolated("join("+componentsOf(stack)+".*.dir, ' ')"),
+		"        run: |",
+		"          for dir in $COMPONENT_DIRS; do",
+		`            echo "::group::` + strings.ReplaceAll(name, "{{dir}}", "$dir") + `"`,
+		`            cd "$GITHUB_WORKSPACE/$dir"`,
+	}
+	for _, line := range step[3:] {
+		out = append(out, "  "+strings.ReplaceAll(line, "{{dir}}", "$dir"))
+	}
+	return append(out,
+		`            echo "::endgroup::"`,
+		"          done",
+	), nil
+}
+
+// eachHook replaces the hooks block's step naming hookPlaceholder with two
+// steps that run every hook the caller names. Each keeps the block step's
+// condition, command and environment. The first runs each hook that calls no
+// GitHub API, with GITHUB_TOKEN taken out of that environment as Generate
+// takes it out of such a hook's step. The second runs each hook that does.
+func eachHook(block string) (string, error) {
+	lines := strings.Split(block, "\n")
+	start := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, hookPlaceholder) })
+	if start < 0 {
+		return "", fmt.Errorf("the %s block has no step naming %s", HooksJob, hookPlaceholder)
+	}
+	end := start
+	for end < len(lines) && strings.TrimSpace(lines[end]) != "" {
+		end++
+	}
+	var condition, command string
+	for _, line := range lines[start:end] {
+		if value, ok := strings.CutPrefix(line, "        if: "); ok {
+			condition = bareExpression(value)
+		}
+		if value, ok := strings.CutPrefix(line, "        run: "); ok {
+			command = strings.ReplaceAll(value, hookPlaceholder, `"$hook"`)
+		}
+	}
+	if condition == "" || command == "" {
+		return "", fmt.Errorf("the %s block's step naming %s lacks a one-line if or run", HooksJob, hookPlaceholder)
+	}
+	pattern := gitHubCallingHook + " | " + gitHubCallingHook + "-*"
+	const hookWords = "join(fromJSON(inputs.hooks), ' ')"
+	environment := func(step []string) []string {
+		return append(stepEnv(step), "          HOOKS: "+interpolated(hookWords))
+	}
+	loop := func(skip string) []string {
+		return []string{
+			"        run: |",
+			"          failed=()",
+			"          for hook in $HOOKS; do",
+			"            case $hook in " + skip + " ;; esac",
+			`            echo "::group::pre-commit run $hook"`,
+			"            if ! " + command + "; then",
+			`              failed+=("$hook")`,
+			"            fi",
+			`            echo "::endgroup::"`,
+			"          done",
+			`          for hook in "${failed[@]}"; do`,
+			`            echo "::error title=pre-commit run $hook::the $hook hook failed"`,
+			"          done",
+			`          [ "${#failed[@]}" -eq 0 ]`,
+		}
+	}
+	// The block's comment above its step describes one step per hook.
+	commentStart := start
+	for commentStart > 0 && strings.HasPrefix(strings.TrimSpace(lines[commentStart-1]), "#") {
+		commentStart--
+	}
+	steps := []string{
+		"      # The caller names the hooks, so one step runs each in turn, in a group",
+		"      # of the log, and names each failed hook in an annotation. Each runs",
+		"      # whatever the hooks before it found. Only the second step puts",
+		"      # GITHUB_TOKEN in its environment, for the hooks that install from",
+		"      # GitHub. That is no fence: the checkout keeps the job's token in",
+		"      # .git/config for every step.",
+		"      - name: pre-commit run each hook",
+		"        if: " + interpolated(condition),
+		"        env:",
+	}
+	steps = append(steps, environment(withoutToken(lines[start:end]))...)
+	steps = append(steps, loop(pattern+") continue")...)
+	steps = append(steps,
+		"",
+		"      - name: pre-commit run each hook that calls GitHub",
+		"        if: "+interpolated(condition+" && contains("+hookWords+", '"+gitHubCallingHook+"')"),
+		"        env:",
+	)
+	steps = append(steps, environment(lines[start:end])...)
+	steps = append(steps, loop(pattern+") ;; *) continue")...)
+	return strings.Join(slices.Concat(lines[:commentStart], steps, lines[end:]), "\n"), nil
+}
+
+// stepEnv is the entries under a step's env:, as the step writes them.
+func stepEnv(step []string) []string {
+	at := slices.Index(step, "        env:")
+	if at < 0 {
+		return nil
+	}
+	var entries []string
+	for _, line := range step[at+1:] {
+		if !strings.HasPrefix(line, "          ") {
+			break
+		}
+		entries = append(entries, line)
+	}
+	return entries
+}

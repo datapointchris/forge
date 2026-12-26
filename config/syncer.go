@@ -215,6 +215,10 @@ const (
 	StackVue        = "vue"
 )
 
+// Stacks lists every stack a component can declare, as the constants above
+// name them.
+var Stacks = []string{StackActions, StackDocker, StackGo, StackKubernetes, StackLua, StackNode, StackPython, StackRust, StackTerraform, StackVue}
+
 // OpenTofu is the TerraformCLI that runs a terraform component on OpenTofu.
 const OpenTofu = "tofu"
 
