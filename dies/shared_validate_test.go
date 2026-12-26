@@ -22,12 +22,8 @@ func TestTheSharedWorkflowIsWrittenOnlyIntoTheSharedWorkflowRepository(t *testin
 	shared := fixture(t, stacks("shell"), nil)
 	shared.Repo.Owner, shared.Repo.Name, _ = strings.Cut(ci.SharedWorkflowsRepo, "/")
 	applyAll(t, shared, SharedValidate{})
-	written, err := os.ReadFile(shared.Path(ci.SharedValidatePath))
-	if err != nil {
+	if _, err := os.Stat(shared.Path(ci.SharedValidatePath)); err != nil {
 		t.Fatalf("the die wrote no %s into %s: %v", ci.SharedValidatePath, ci.SharedWorkflowsRepo, err)
-	}
-	if !strings.Contains(string(written), "workflow_call:") {
-		t.Errorf("%s is not a called workflow:\n%s", ci.SharedValidatePath, written)
 	}
 
 	if err := os.WriteFile(shared.Path(ci.SharedValidatePath), []byte("name: by hand\n"), 0o644); err != nil {

@@ -120,8 +120,16 @@ type alreadyPassedRun struct {
 
 // runAlreadyPassed runs the step's script for a push of recordedMerge, on the
 // shell the step names and as the runner starts it, with the stand-in curl
-// answering from api.
+// answering from api. In the shared workflow, the caller's inputs are the
+// defaults on a hosted image.
 func runAlreadyPassed(t *testing.T, step findStep, api map[string]any) alreadyPassedRun {
+	t.Helper()
+	return runAlreadyPassedFor(t, step, api, map[string]any{"runs-on": `["ubuntu-26.04"]`, callerWorkflowFile: "validate.yml"})
+}
+
+// runAlreadyPassedFor is runAlreadyPassed with the shared workflow's caller
+// passing inputs.
+func runAlreadyPassedFor(t *testing.T, step findStep, api, inputs map[string]any) alreadyPassedRun {
 	t.Helper()
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq is not installed, and the step reads GitHub's answers with it")
@@ -160,9 +168,7 @@ func runAlreadyPassed(t *testing.T, step findStep, api map[string]any) alreadyPa
 		"GITHUB_OUTPUT="+output,
 		"GITHUB_STEP_SUMMARY="+filepath.Join(temp, "summary"),
 	)
-	// The shared workflow chooses its cache key files by the caller's labels,
-	// here a hosted image's.
-	caller := map[string]any{"inputs": map[string]any{"runs-on": `["ubuntu-26.04"]`}}
+	caller := map[string]any{"inputs": inputs}
 	for name, value := range step.env {
 		switch {
 		case name == "GH_TOKEN":

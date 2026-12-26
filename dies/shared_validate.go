@@ -8,14 +8,13 @@ import (
 	"github.com/datapointchris/forge/reconcile"
 )
 
-// SharedValidate renders the standard CI blocks once, into the workflow that
-// every repository's validate.yml calls.
+// SharedValidate renders the standard CI blocks once, into a workflow that a
+// repository's validate.yml can call.
 //
 // The ci die renders the same blocks into each repository with its facts
-// written in, so a block change rewrites every repository's validate.yml. Here
-// the facts are the shared workflow's inputs, and a block change lands in one
-// file of ci.SharedWorkflowsRepo, whose fixtures run it before any caller
-// does.
+// written in. Here the facts are the shared workflow's inputs, so a caller
+// passes its stacks, components, hooks and runner labels, and the jobs live in
+// one file of ci.SharedWorkflowsRepo.
 //
 // Only that repository is applicable. A committed file that differs from the
 // render is drift that apply rewrites, so `forge repos plan shared-validate`
@@ -27,7 +26,7 @@ func (SharedValidate) Name() string { return "shared-validate" }
 
 func (SharedValidate) Description() string {
 	return "Render the standard CI blocks once into " + ci.SharedWorkflowsRepo + "'s " + ci.SharedValidatePath +
-		", the workflow each repository's validate.yml calls with its stacks, components, hooks and runner labels."
+		", a workflow a repository's validate.yml can call, passing its stacks, components, hooks and runner labels."
 }
 
 func (SharedValidate) Tags() []string {

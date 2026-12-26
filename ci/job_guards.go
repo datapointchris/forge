@@ -64,19 +64,21 @@ func jobGuard(needs []string, own string) string {
 // included, so a release or another caller never matches.
 const ownPullRequestRun = "github.event_name == 'pull_request' && contains(github.workflow_ref, '/" + WorkflowPath + "@')"
 
-// concurrencyLines key a pull request's runs to its number, so a newer push
-// cancels the run in progress. Only a push cancels. Marking a draft ready
-// tests the same commit, so its run waits for the draft's run to end rather
-// than cancel it. Any other run is keyed to its own run, so nothing cancels it.
-// A caller's group differs, because GitHub cancels a called workflow that
-// shares its caller's group as a deadlock.
-var concurrencyLines = []string{
-	"# A newer push to a pull request cancels its run in progress. A run another",
-	"# workflow calls, such as a release, is keyed to its own run, so nothing",
-	"# cancels it.",
-	"concurrency:",
-	"  group: validate-${{ " + ownPullRequestRun + " && github.event.pull_request.number || github.run_id }}",
-	"  cancel-in-progress: ${{ " + ownPullRequestRun + " && github.event.action == 'synchronize' }}",
+// concurrencyFor keys a pull request's runs to its number where ownRun holds,
+// so a newer push cancels the run in progress. Only a push cancels. Marking a
+// draft ready tests the same commit, so its run waits for the draft's run to
+// end rather than cancel it. Any other run is keyed to its own run, so nothing
+// cancels it. A caller's group differs, because GitHub cancels a called
+// workflow that shares its caller's group as a deadlock.
+func concurrencyFor(ownRun string) []string {
+	return []string{
+		"# A newer push to a pull request cancels its run in progress. A run another",
+		"# workflow calls, such as a release, is keyed to its own run, so nothing",
+		"# cancels it.",
+		"concurrency:",
+		"  group: validate-${{ " + ownRun + " && github.event.pull_request.number || github.run_id }}",
+		"  cancel-in-progress: ${{ " + ownRun + " && github.event.action == 'synchronize' }}",
+	}
 }
 
 // guardMarker is the whole line forge writes above each custom job's `if:`

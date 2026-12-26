@@ -1,11 +1,10 @@
 # Pre-commit hooks
-      # The standard hooks in the repo's committed pre-commit config. A push from
+      # Hooks from the repo's committed pre-commit config, run by id. A push from
       # a checkout that never ran `pre-commit install`, or a merge in the web UI,
       # passes every hook by not running it, and this is the gate that catches
       # both. CI runs the hooks themselves rather than copies of their checks,
       # because a copy is a second spelling of the check that drifts from the
-      # first. refcheck is left out: it tests `~` paths, and a runner's home holds
-      # none of the repos a desk installs there.
+      # first.
       - name: Install uv
         uses: astral-sh/setup-uv@{{pin}}
         with:
@@ -29,9 +28,8 @@
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
-      # The bats hook is `language: system`, so bats has to be on PATH. Every
-      # config carries the hook, and the step does nothing where there are no
-      # suites.
+      # The bats hook is `language: system`, so bats has to be on PATH. The step
+      # does nothing where tests/ holds no suites.
       #
       # All three are cloned at a tag rather than from main: a test harness
       # that moves on its own turns an unrelated upstream change into a failing
@@ -240,11 +238,10 @@
           # package uploaded after the date, so pre-commit's dependencies stay
           # the ones its version was pinned with.
           #
-          # setup-go exports GOTOOLCHAIN=local, and this job sets Go up once per
-          # module. Under local, a later setup-go ignores its go.mod's toolchain
-          # line, and each module's go refuses a go.mod asking for a newer
-          # release. auto lets each module's go switch to the toolchain its
-          # go.mod names. It is exported in the script, where no GITHUB_ENV
+          # setup-go exports GOTOOLCHAIN=local. Under local, a later setup-go
+          # ignores its go.mod's toolchain line, and a module's go refuses a
+          # go.mod asking for a newer release than the one set up. auto lets
+          # each module's go switch to the toolchain its go.mod names. It is exported in the script, where no GITHUB_ENV
           # write can override it.
           #
           # A hook that passes prints a line ending in Passed, and one with no

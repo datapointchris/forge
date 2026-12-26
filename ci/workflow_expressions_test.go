@@ -285,8 +285,9 @@ func condition(t *testing.T, value string, ctx map[string]any) bool {
 
 // evaluate reads the subset of GitHub's expression language the generated
 // workflows write: literals, context paths, ==, !=, !, && and || with their
-// operand-returning results, parentheses, contains(), join(), fromJSON(), and
-// the status functions, which answer from ctx's status.
+// operand-returning results, parentheses, contains(), join(), format(),
+// fromJSON() and a property path after it, and the status functions, which
+// answer from ctx's status.
 func evaluate(t *testing.T, expression string, ctx map[string]any) any {
 	t.Helper()
 	p := &exprParser{tokens: exprTokens.FindAllString(expression, -1), ctx: ctx}
@@ -297,7 +298,7 @@ func evaluate(t *testing.T, expression string, ctx map[string]any) any {
 	return value
 }
 
-var exprTokens = regexp.MustCompile(`'(?:[^']|'')*'|==|!=|&&|\|\||[!(),]|[A-Za-z_][A-Za-z0-9_.-]*|[0-9]+`)
+var exprTokens = regexp.MustCompile(`'(?:[^']|'')*'|==|!=|&&|\|\||[!(),]|\.?[A-Za-z_][A-Za-z0-9_.-]*|[0-9]+`)
 
 type exprParser struct {
 	tokens []string
@@ -401,6 +402,17 @@ func (p *exprParser) primary() any {
 			return slices.ContainsFunc(items, func(item any) bool { return strings.EqualFold(text(item), text(second)) })
 		}
 		return strings.Contains(strings.ToLower(text(first)), strings.ToLower(text(second)))
+	case token == "format" && p.peek() == "(":
+		p.next()
+		formatted := text(p.or())
+		for i := 0; p.peek() == ","; i++ {
+			p.next()
+			formatted = strings.ReplaceAll(formatted, "{"+strconv.Itoa(i)+"}", text(p.or()))
+		}
+		if p.next() != ")" {
+			p.err = fmt.Errorf("unclosed format")
+		}
+		return formatted
 	case token == "fromJSON" && p.peek() == "(":
 		p.next()
 		var value any
@@ -410,20 +422,29 @@ func (p *exprParser) primary() any {
 		if p.next() != ")" {
 			p.err = fmt.Errorf("unclosed fromJSON")
 		}
+		if path, ok := strings.CutPrefix(p.peek(), "."); ok {
+			p.next()
+			return property(value, path)
+		}
 		return value
 	case token != "" && token[0] >= '0' && token[0] <= '9':
 		number, _ := strconv.ParseFloat(token, 64)
 		return number
 	case token != "":
-		var value any = p.ctx
-		for _, part := range strings.Split(token, ".") {
-			object, _ := value.(map[string]any)
-			value = object[part]
-		}
-		return value
+		return property(p.ctx, token)
 	}
 	p.err = fmt.Errorf("unexpected end")
 	return nil
+}
+
+// property is the value at a dotted path inside value, or nil where the path
+// leaves the objects.
+func property(value any, path string) any {
+	for _, part := range strings.Split(path, ".") {
+		object, _ := value.(map[string]any)
+		value = object[part]
+	}
+	return value
 }
 
 func truthy(value any) bool {

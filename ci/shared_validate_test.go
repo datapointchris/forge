@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -35,31 +36,33 @@ func nested(api map[string]any, jobsPath string) map[string]any {
 	return api
 }
 
-// A caller starts the job of each stack it declares, once per component, and
-// no other stack's. A docker stack sets the hooks job up and runs no job of its
-// own. An empty hook list skips the hooks job. A draft starts nothing. A
-// release's push skips every job where already-passed finds a run that passed
-// the tree, with the run's jobs named under the caller's jobs.
+// with is inputs and the extra entries, in a new map.
+func with(inputs map[string]any, extra ...string) map[string]any {
+	inputs = maps.Clone(inputs)
+	for i := 0; i < len(extra); i += 2 {
+		inputs[extra[i]] = extra[i+1]
+	}
+	return inputs
+}
+
+// A caller starts the job of each stack it declares, and no other stack's. A
+// docker stack sets the hooks job up and runs no job of its own. An empty hook
+// list skips the hooks job. A draft starts nothing. A release's push skips
+// every job where already-passed finds a run of the caller's workflow that
+// passed the tree, with the run's jobs named under the caller's jobs. A
+// fixture names its own file, so a passed run of the repository's validate.yml
+// skips none of its jobs. Only the caller's own pull request runs cancel each
+// other.
 func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 	workflow := sharedWorkflow(t)
 	var parsed struct {
-		On struct {
-			WorkflowCall struct {
-				Inputs map[string]any `yaml:"inputs"`
-			} `yaml:"workflow_call"`
-		} `yaml:"on"`
+		Concurrency struct {
+			Group string `yaml:"group"`
+		} `yaml:"concurrency"`
 		Jobs map[string]jobStart `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
 		t.Fatalf("the workflow does not parse: %v", err)
-	}
-	for _, input := range sharedInputs {
-		if _, ok := parsed.On.WorkflowCall.Inputs[input.name]; !ok {
-			t.Errorf("workflow_call declares no input %s", input.name)
-		}
-	}
-	if !strings.Contains(workflow, "component: ${{ fromJSON(inputs.components).go }}") {
-		t.Error("the go job runs no matrix over the go components")
 	}
 
 	step := findStepIn(t, workflow)
@@ -67,7 +70,8 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 	jobsPath := "actions/runs/" + recordedRun + "/jobs?per_page=100"
 	ready := pullRequestEvent("validate.yml", false, "ready_for_review")["github"]
 	release := callerEvent("push", "release.yml")["github"]
-	goAndDocker := map[string]any{"stacks": `["go", "docker"]`, "hooks": `["gitleaks", "hadolint"]`}
+	goAndDocker := map[string]any{"stacks": `["go", "docker"]`, "hooks": `["gitleaks", "hadolint"]`, callerWorkflowFile: "validate.yml"}
+	hosted := map[string]any{"runs-on": `["ubuntu-26.04"]`}
 	for name, c := range map[string]struct {
 		github  any
 		inputs  map[string]any
@@ -83,7 +87,7 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 		},
 		"a draft's event": {pullRequestEvent("validate.yml", true, "opened")["github"], goAndDocker, nil, nil},
 		"a release whose tree its pull request's run passed": {release, goAndDocker, func(t *testing.T) string {
-			return runAlreadyPassed(t, step, nested(recorded, jobsPath)).passed
+			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
 		}, []string{AlreadyPassedJob}},
 		"a release whose pull request's only run was a draft's": {release, goAndDocker, func(t *testing.T) string {
 			api := maps.Clone(recorded)
@@ -91,7 +95,14 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 				map[string]any{"name": "Go tests and vulnerabilities", "conclusion": "skipped"},
 				map[string]any{"name": step.title, "conclusion": "skipped"},
 			}}
-			return runAlreadyPassed(t, step, nested(api, jobsPath)).passed
+			return runAlreadyPassedFor(t, step, nested(api, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
+		}, []string{AlreadyPassedJob, "go", HooksJob, AddedFindingsJob}},
+		"a release's fixture, whose tree the repository's validate.yml passed": {release, with(goAndDocker, callerWorkflowFile, "fixtures.yml"), func(t *testing.T) string {
+			api := nested(recorded, jobsPath)
+			api["actions/workflows/fixtures.yml/runs?head_sha="+recordedHead+"&status=success&per_page=100"] = map[string]any{
+				"workflow_runs": []any{map[string]any{"id": 51511821072, "display_title": "ci: run the fixtures on the branch head"}},
+			}
+			return runAlreadyPassedFor(t, step, api, with(hosted, callerWorkflowFile, "fixtures.yml")).passed
 		}, []string{AlreadyPassedJob, "go", HooksJob, AddedFindingsJob}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -102,4 +113,79 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 			}
 		})
 	}
+
+	for caller, want := range map[string]string{"validate.yml": "validate-7", "checks.yml": "validate-4242"} {
+		event := pullRequestEvent(caller, false, "synchronize")
+		event["inputs"] = map[string]any{callerWorkflowFile: "validate.yml"}
+		if group := interpolate(t, parsed.Concurrency.Group, event); group != want {
+			t.Errorf("a pull request's run of %s is grouped as %q, want %q", caller, group, want)
+		}
+	}
+}
+
+// Each component a caller lists under a stack gets that stack's jobs, named as
+// Generate names the component's own jobs, and no stack's jobs read another
+// stack's list. already-passed, the cancel jobs and fleet's readers find a job
+// by its name.
+func TestEachComponentGetsTheJobsGenerateNamesForIt(t *testing.T) {
+	var shared struct {
+		Jobs map[string]struct {
+			Name     string `yaml:"name"`
+			Strategy struct {
+				Matrix struct {
+					Component string `yaml:"component"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(sharedWorkflow(t)), &shared); err != nil {
+		t.Fatalf("the workflow does not parse: %v", err)
+	}
+	_, jobs, _, err := stackBlocks(os.DirFS("blocks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stack := range jobs {
+		t.Run(stack, func(t *testing.T) {
+			inputs := map[string]any{"components": fmt.Sprintf(`{%q: [{"dir": "."}, {"dir": "api"}], "elsewhere": [{"dir": "other"}]}`, stack)}
+			var got []string
+			for _, job := range shared.Jobs {
+				if job.Strategy.Matrix.Component == "" {
+					continue
+				}
+				entries, _ := evaluate(t, bareExpression(job.Strategy.Matrix.Component), map[string]any{"inputs": inputs}).([]any)
+				for _, entry := range entries {
+					got = append(got, interpolate(t, job.Name, map[string]any{"inputs": inputs, "matrix": map[string]any{"component": entry}}))
+				}
+			}
+			if want := generatedJobNames(t, stack); !slices.Equal(sortedCopy(got), want) {
+				t.Errorf("the shared jobs for %s components at . and api are %v, want Generate's %v", stack, sortedCopy(got), want)
+			}
+		})
+	}
+}
+
+// generatedJobNames is the name of each job Generate writes for components of
+// stack at the root and in api, other than the jobs every workflow carries.
+func generatedJobNames(t *testing.T, stack string) []string {
+	t.Helper()
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps(stack, ".", stack, "api"), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var parsed struct {
+		Jobs map[string]struct {
+			Name string `yaml:"name"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+		t.Fatalf("the workflow does not parse: %v", err)
+	}
+	var names []string
+	for id, job := range parsed.Jobs {
+		if id != AlreadyPassedJob && id != AddedFindingsJob && id != HooksJob && !strings.HasPrefix(id, CancelJobPrefix) {
+			names = append(names, job.Name)
+		}
+	}
+	return sortedCopy(names)
 }
