@@ -288,8 +288,9 @@ maintained_directories:
         - {stack: shell, dir: .}
 
   # An empty components list still declares the directory, and it gets the
-  # blocks no stack gates. Omitting toolchain leaves a directory forge has never
-  # written to untouched.
+  # blocks no stack gates. Omitting toolchain keeps generated configs out of the
+  # directory. The gitignore die still removes a line that forge retired, such as
+  # .planning, from the directory's .gitignore.
   - name: notes
     path: ~/documents/notes
     toolchain:
