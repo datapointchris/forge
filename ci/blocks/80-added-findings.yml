@@ -10,17 +10,38 @@
       # No action runs Trivy, because aquasecurity/trivy-action below 0.35.0 was
       # compromised. Trivy and jq install from their releases, and each is checked
       # against its declared sha256 before it runs. A self-hosted job's image
-      # ships no jq.
+      # ships no jq. Each download reads the runner's release mirror first where
+      # DOWNLOAD_MIRROR names one, and github.com where it names none or the
+      # mirror fails.
       - name: Install Trivy and jq
         run: |
           trivy_version="{{pin}}"
           trivy_sha256="{{pin}}"
+          trivy_sha256_arm64="{{pin}}"
           jq_version="{{pin}}"
           jq_sha256="{{pin}}"
+          jq_sha256_arm64="{{pin}}"
 
-          trivy_release="trivy_${trivy_version}_Linux-64bit"
+          download_release_asset() {
+            if [ -n "${DOWNLOAD_MIRROR:-}" ] &&
+              curl -fsSL --retry 3 -o "$1" "$DOWNLOAD_MIRROR/${2#https://}"; then
+              return
+            fi
+            curl -fsSL --retry 3 -o "$1" "$2"
+          }
+
+          case "$RUNNER_ARCH" in
+            X64) trivy_arch=64bit jq_arch=amd64 ;;
+            ARM64)
+              trivy_arch=ARM64 jq_arch=arm64
+              trivy_sha256=$trivy_sha256_arm64 jq_sha256=$jq_sha256_arm64
+              ;;
+            *) echo "::error::no Trivy or jq release is pinned for runner architecture ${RUNNER_ARCH}"; exit 1 ;;
+          esac
+
+          trivy_release="trivy_${trivy_version}_Linux-${trivy_arch}"
           mkdir -p "$RUNNER_TEMP/trivy"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/trivy/${trivy_release}.tar.gz" \
+          download_release_asset "$RUNNER_TEMP/trivy/${trivy_release}.tar.gz" \
             "https://github.com/aquasecurity/trivy/releases/download/v${trivy_version}/${trivy_release}.tar.gz"
           echo "${trivy_sha256}  $RUNNER_TEMP/trivy/${trivy_release}.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/trivy/${trivy_release}.tar.gz" -C "$RUNNER_TEMP/trivy" trivy
@@ -29,8 +50,8 @@
           "$RUNNER_TEMP/trivy/trivy" --version
 
           mkdir -p "$RUNNER_TEMP/jq"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jq/jq" \
-            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-amd64"
+          download_release_asset "$RUNNER_TEMP/jq/jq" \
+            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-${jq_arch}"
           echo "${jq_sha256}  $RUNNER_TEMP/jq/jq" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/jq/jq"
           echo "$RUNNER_TEMP/jq" >> "$GITHUB_PATH"

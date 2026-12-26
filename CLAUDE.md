@@ -258,6 +258,17 @@ against its `commit`, because a version names a release and not its bytes. A blo
 without that field leaves the placeholder for `Unpinned` to refuse. The hook runs `bats --jobs` at
 the online core count where GNU parallel is on PATH, and serially where it is not.
 
+**Every release download in a block picks its asset by `RUNNER_ARCH` and reads the runner's mirror
+first.** github.com's release downloads answered 504 for hours on three days in 2026, and every
+release that ran then failed. A self-hosted runner names the homelab's release-download cache in
+`DOWNLOAD_MIRROR`. So each step's `download_release_asset` fetches
+`$DOWNLOAD_MIRROR/${url#https://}` where that is set, and `$url` where it is unset or the mirror
+fails. A hosted runner sets none, so it reads github.com as before. The step maps `X64` and `ARM64`
+to the asset's own spelling of the architecture, and refuses any other. It checks `<name>_sha256`
+on X64 and `<name>_sha256_arm64` on ARM64, each filled from the `binaries` entry's `sha256` and
+`sha256_arm64`. reusable-workflows' `fixtures.yml` runs each such step on both architectures, with
+github.com's release URLs refused.
+
 **Blocks name no version.** Each writes `{{pin}}` where one belongs, generation fills it from the
 declaration, and a pin the declaration cannot fill is a refusal rather than a placeholder shipped to
 a repo (`toolchain.Unpinned`, `TestBlocksNameNoVersion`). Generation stamps the declaration's

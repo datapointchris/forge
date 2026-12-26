@@ -10,7 +10,9 @@
       # runs out of time fails whatever its steps allow.
       #
       # jq installs from its release, checked against its declared sha256. A
-      # self-hosted job's image ships no jq.
+      # self-hosted job's image ships no jq. The download reads the runner's
+      # release mirror first where DOWNLOAD_MIRROR names one, and github.com
+      # where it names none or the mirror fails.
       - name: Install jq
         continue-on-error: true
         timeout-minutes: 1
@@ -18,10 +20,25 @@
         run: |
           jq_version="{{pin}}"
           jq_sha256="{{pin}}"
+          jq_sha256_arm64="{{pin}}"
+
+          download_release_asset() {
+            if [ -n "${DOWNLOAD_MIRROR:-}" ] &&
+              curl -fsSL --connect-timeout 10 --max-time 15 --retry 2 -o "$1" "$DOWNLOAD_MIRROR/${2#https://}"; then
+              return
+            fi
+            curl -fsSL --connect-timeout 10 --max-time 15 --retry 2 -o "$1" "$2"
+          }
+
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 ;;
+            ARM64) arch=arm64 jq_sha256=$jq_sha256_arm64 ;;
+            *) echo "::error::no jq release is pinned for runner architecture ${RUNNER_ARCH}"; exit 1 ;;
+          esac
 
           mkdir -p "$RUNNER_TEMP/jq"
-          curl -fsSL --connect-timeout 10 --max-time 15 --retry 2 -o "$RUNNER_TEMP/jq/jq" \
-            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-amd64"
+          download_release_asset "$RUNNER_TEMP/jq/jq" \
+            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-${arch}"
           echo "${jq_sha256}  $RUNNER_TEMP/jq/jq" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/jq/jq"
           echo "$RUNNER_TEMP/jq" >> "$GITHUB_PATH"

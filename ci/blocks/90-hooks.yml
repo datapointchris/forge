@@ -79,6 +79,11 @@
       # before anything it fetched runs. A helper library already on a
       # self-hosted runner's disk is checked too, because it may predate the
       # check.
+      #
+      # Each release download reads the runner's release mirror first where
+      # DOWNLOAD_MIRROR names one, and github.com where it names none or the
+      # mirror fails. The mirror serves release assets alone, so the clones go
+      # to github.com.
       - name: Set up bats
         run: |
           bats_version="{{pin}}"
@@ -89,10 +94,13 @@
           bats_assert_commit="{{pin}}"
           jq_version="{{pin}}"
           jq_sha256="{{pin}}"
+          jq_sha256_arm64="{{pin}}"
           yq_version="{{pin}}"
           yq_sha256="{{pin}}"
+          yq_sha256_arm64="{{pin}}"
           rg_version="{{pin}}"
           rg_sha256="{{pin}}"
+          rg_sha256_arm64="{{pin}}"
 
           if ! compgen -G "tests/*.bats" > /dev/null; then
             if [ -n "$(find tests -name '*.bats' -print -quit 2>/dev/null)" ]; then
@@ -132,25 +140,42 @@
             mv -T "$lib/.$name.$$" "$lib/$name"
           done
 
+          download_release_asset() {
+            if [ -n "${DOWNLOAD_MIRROR:-}" ] &&
+              curl -fsSL --retry 3 -o "$1" "$DOWNLOAD_MIRROR/${2#https://}"; then
+              return
+            fi
+            curl -fsSL --retry 3 -o "$1" "$2"
+          }
+
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 rg_arch=x86_64 ;;
+            ARM64)
+              arch=arm64 rg_arch=aarch64
+              jq_sha256=$jq_sha256_arm64 yq_sha256=$yq_sha256_arm64 rg_sha256=$rg_sha256_arm64
+              ;;
+            *) echo "::error::no jq, yq or rg release is pinned for runner architecture ${RUNNER_ARCH}"; exit 1 ;;
+          esac
+
           mkdir -p "$RUNNER_TEMP/jq"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jq/jq" \
-            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-amd64"
+          download_release_asset "$RUNNER_TEMP/jq/jq" \
+            "https://github.com/jqlang/jq/releases/download/jq-${jq_version}/jq-linux-${arch}"
           echo "${jq_sha256}  $RUNNER_TEMP/jq/jq" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/jq/jq"
           echo "$RUNNER_TEMP/jq" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/jq/jq" --version
 
           mkdir -p "$RUNNER_TEMP/yq"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq/yq" \
-            "https://github.com/mikefarah/yq/releases/download/v${yq_version}/yq_linux_amd64"
+          download_release_asset "$RUNNER_TEMP/yq/yq" \
+            "https://github.com/mikefarah/yq/releases/download/v${yq_version}/yq_linux_${arch}"
           echo "${yq_sha256}  $RUNNER_TEMP/yq/yq" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/yq/yq"
           echo "$RUNNER_TEMP/yq" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/yq/yq" --version
 
-          rg_release="ripgrep-${rg_version}-x86_64-unknown-linux-musl"
+          rg_release="ripgrep-${rg_version}-${rg_arch}-unknown-linux-musl"
           mkdir -p "$RUNNER_TEMP/rg"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/rg/${rg_release}.tar.gz" \
+          download_release_asset "$RUNNER_TEMP/rg/${rg_release}.tar.gz" \
             "https://github.com/BurntSushi/ripgrep/releases/download/${rg_version}/${rg_release}.tar.gz"
           echo "${rg_sha256}  $RUNNER_TEMP/rg/${rg_release}.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/rg/${rg_release}.tar.gz" -C "$RUNNER_TEMP/rg" --strip-components=1 "${rg_release}/rg"

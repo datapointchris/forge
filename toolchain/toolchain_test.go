@@ -198,14 +198,15 @@ func TestApplyToolVersionsOverridesGoInstall(t *testing.T) {
 // placeholder, so Unpinned refuses the file rather than shipping no check.
 func TestApplyBinaryVersionsOverridesBlockPin(t *testing.T) {
 	commit := strings.Repeat("c", 40)
+	arm64 := strings.Repeat("a", 64)
 	manifest := &Toolchain{
 		Version:  9,
-		Binaries: []Binary{{Name: "bats", Version: "9.9.9", Commit: commit}, {Name: "jq", Version: "1.8.2"}},
+		Binaries: []Binary{{Name: "bats", Version: "9.9.9", Commit: commit}, {Name: "jq", Version: "1.8.2", Sha256Arm64: arm64}},
 	}
 
-	got := manifest.ApplyBinaryVersions("          bats_version=\"0.0.1\"\n          bats_commit=\"" + Pin + "\"\n          jq_sha256=\"" + Pin + "\"\n")
+	got := manifest.ApplyBinaryVersions("          bats_version=\"0.0.1\"\n          bats_commit=\"" + Pin + "\"\n          jq_sha256=\"" + Pin + "\"\n          jq_sha256_arm64=\"" + Pin + "\"\n")
 
-	for _, want := range []string{`bats_version="9.9.9"`, `bats_commit="` + commit + `"`, `jq_sha256="` + Pin + `"`} {
+	for _, want := range []string{`bats_version="9.9.9"`, `bats_commit="` + commit + `"`, `jq_sha256="` + Pin + `"`, `jq_sha256_arm64="` + arm64 + `"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("want %s in %q", want, got)
 		}

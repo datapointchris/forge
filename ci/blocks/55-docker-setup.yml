@@ -11,20 +11,39 @@
       # The file list arrives by process substitution rather than a pipe. Under
       # pipefail, git ls-files can die of SIGPIPE once grep -q matches, and
       # `if !` would read that as no compose file.
+      #
+      # The download reads the runner's release mirror first where
+      # DOWNLOAD_MIRROR names one, and github.com where it names none or the
+      # mirror fails.
       - name: Install Docker Compose
         run: |
           docker_compose_version="{{pin}}"
           docker_compose_sha256="{{pin}}"
+          docker_compose_sha256_arm64="{{pin}}"
 
           if ! grep -qE '(^|/)(docker-)?compose([.-][^/]*)?\.ya?ml$' < <(git ls-files); then
             echo "No compose file is tracked, so the compose hooks have nothing to parse."
             exit 0
           fi
 
+          download_release_asset() {
+            if [ -n "${DOWNLOAD_MIRROR:-}" ] &&
+              curl -fsSL --retry 3 -o "$1" "$DOWNLOAD_MIRROR/${2#https://}"; then
+              return
+            fi
+            curl -fsSL --retry 3 -o "$1" "$2"
+          }
+
+          case "$RUNNER_ARCH" in
+            X64) arch=x86_64 ;;
+            ARM64) arch=aarch64 docker_compose_sha256=$docker_compose_sha256_arm64 ;;
+            *) echo "::error::no Docker Compose release is pinned for runner architecture ${RUNNER_ARCH}"; exit 1 ;;
+          esac
+
           config="$RUNNER_TEMP/docker-config"
           mkdir -p "$config/cli-plugins"
-          curl -fsSL --retry 3 -o "$config/cli-plugins/docker-compose" \
-            "https://github.com/docker/compose/releases/download/v${docker_compose_version}/docker-compose-linux-x86_64"
+          download_release_asset "$config/cli-plugins/docker-compose" \
+            "https://github.com/docker/compose/releases/download/v${docker_compose_version}/docker-compose-linux-${arch}"
           echo "${docker_compose_sha256}  $config/cli-plugins/docker-compose" | sha256sum -c -
           chmod +x "$config/cli-plugins/docker-compose"
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
