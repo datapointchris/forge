@@ -500,6 +500,29 @@ func TestLoadFileReadsTheHostedImage(t *testing.T) {
 	}
 }
 
+// The vocabulary sits beside the declaration, which names it by a path relative
+// to itself. A named file that cannot be read refuses the declaration, because
+// every private repo's lint config would otherwise lose the labels in silence.
+func TestLoadFileReadsTheRunnerLabelsTheDeclarationNames(t *testing.T) {
+	path := writeDeclaration(t, `, "runners": {"hosted": "ubuntu-26.04", "self_hosted_labels": "ci-runner-labels.yaml"}`)
+	vocabulary := "schema_version: 1\nlabels:\n  - name: self-hosted\n    promises: a fleet machine\n  - name: daemon-free\n    carried_by_sets: {pod: [plain]}\nset_name_labels:\n  - ci-runners-app\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "ci-runner-labels.yaml"), []byte(vocabulary), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if want := []string{"self-hosted", "daemon-free"}; !slices.Equal(manifest.SelfHostedLabels, want) {
+		t.Errorf("SelfHostedLabels = %v, want %v", manifest.SelfHostedLabels, want)
+	}
+
+	missing := writeDeclaration(t, `, "runners": {"hosted": "ubuntu-26.04", "self_hosted_labels": "ci-runner-labels.yaml"}`)
+	if _, err := LoadFile(missing); err == nil || !strings.Contains(err.Error(), "runners.self_hosted_labels") {
+		t.Errorf("LoadFile = %v, want a refusal naming runners.self_hosted_labels", err)
+	}
+}
+
 // No image would write a bare runs-on into every workflow, and a floating
 // label is the thing the pin replaces.
 func TestLoadFileRefusesAHostedImageThatIsNotOneRelease(t *testing.T) {

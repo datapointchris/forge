@@ -713,6 +713,13 @@ pool is declared only where the workflow names it. A repo that turns public has 
 hand-written config at `.yaml` or `.yml` is reported and left alone. The die lints against that
 config too, and holds back `validate.yml` or a repin it refuses.
 
+**A private repo's config also declares every label in the runner label vocabulary.** The
+declaration's `runners.self_hosted_labels` names that file, by a path relative to the declaration.
+`LoadFile` reads the name of each entry under its `labels`, and nothing else in the file. So a
+hand-written job may ask for any label a set carries, such as `daemon-free` or `release`, with no
+registry field naming it. When the declaration names no vocabulary, forge declares only its own
+labels. `LoadFile` refuses the declaration where the named file cannot be read or names no label.
+
 **The same config sets `profile: correctness` and makes a private repo's labels strict.**
 jactionlint 2's default profile adds security rules. Its `unpinned-uses` rule flags every
 first-party action, because forge pins those by tag. jactionlint 1 refuses a `--profile` flag and

@@ -159,6 +159,12 @@ type Toolchain struct {
 	// release on GitHub's schedule, so a job that passed the day before can
 	// fail with nothing in the repo changed.
 	HostedRunner string `yaml:"hosted_runner"`
+	// SelfHostedLabels is every label a self-hosted runner set may carry and a
+	// job may ask for, read from the vocabulary file that the declaration's
+	// runners.self_hosted_labels names. A private repo's lint config declares
+	// each one, so a hand-written job asking for one passes jactionlint's strict
+	// labels. It is empty where the declaration names no vocabulary.
+	SelfHostedLabels []string `yaml:"self_hosted_labels"`
 	// Languages holds each language's floor and, where the language separates
 	// them, the toolchain its builds use. Populated only by LoadFile. The YAML
 	// test fixture Load reads carries runtimes alone, so a consumer must treat an
