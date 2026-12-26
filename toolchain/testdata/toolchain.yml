@@ -84,6 +84,9 @@ actions:
   - uses: opentofu/setup-opentofu
     version: v0.0.3
     sha: cccccccccccccccccccccccccccccccccccccccc
+  - uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml
+    version: v0.0.4
+    sha: dddddddddddddddddddddddddddddddddddddddd
 
 tools:
   - module: github.com/golangci/golangci-lint/v2/cmd/golangci-lint

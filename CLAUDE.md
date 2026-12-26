@@ -420,9 +420,41 @@ reach it. `check` reports each one as `ByHand` under its own item, and the confi
 
 ## CI Standardization System
 
-`ci/blocks/` fragments compose into `.github/workflows/validate.yml`, triggered on `pull_request` and
-exposed via `workflow_call` so a release workflow can `needs:` it. Versions come from the same
-declaration as the hooks, and the same `# > custom:` markers preserve repo-specific steps.
+`ci/blocks/` fragments compose into jobs, and every repo's `.github/workflows/validate.yml` runs
+them. It is triggered on `pull_request` and exposed via `workflow_call`, so a release workflow can
+`needs:` it. Versions come from the same declaration as the hooks, and the same `# > custom:`
+markers preserve repo-specific steps.
+
+**`validate.yml` is a thin caller of the shared `validate-stacks.yml`.** Its one generated job,
+`validate`, calls the shared workflow at the release the declaration's `actions` entry pins, as
+`@<sha> # <version>`. The stamp moves with that pin, so a new shared validate reaches a repo only
+with its rollout. The job passes the repo's facts as inputs and grants the scopes in
+`validateScopes`. The paragraphs below describe the jobs the blocks render, which run in the shared
+workflow, listed under the caller's as `validate / <name>`.
+
+- **A generated job holding a custom section stays whole in the caller.** Its steps run inside that
+  job: a section starts the job's test database, installs a tool its tests call, or sets a flag they
+  read. A job of their own after `validate` would run them with none of that. So the job, its
+  floors job, and the hooks job stay in the caller, rendered from the same blocks.
+  The shared workflow gets the other components. A kept job runs beside `validate`, skips only a
+  draft's events, and lists under its own name. A repo shortens its caller by moving such a
+  section into a self-contained `after:all` job, as forge's `dies-with-validators` is.
+- **An `after:all` job waits for `validate`.** `guardCustomJobs` writes its guard against
+  `validate`, and rewrites an `already-passed` need to `validate`. The guard reads the shared
+  workflow's `passed` output, so the job skips a push whose tree already passed. Before the pinned
+  release names that output, it reads empty and every such job runs.
+- **The caller writes `run-name` and no `concurrency`.** The shared workflow keys its own group to
+  the caller's pull request, and a caller sharing its callee's group is canceled as a deadlock.
+- **A change to a block or a tool pin reaches a repo's CI in five steps.** forge merges it.
+  `forge repos apply shared-validate` writes it into reusable-workflows, which then cuts a release.
+  The declaration pins that release and moves the stamp. The rollout writes each caller. A tool
+  pin's bump and the new release's pin go in one declaration change. Apart, the hooks would run the
+  new release of a tool while the shared jobs ran the old one.
+- **The ci die holds back a caller that its pinned release cannot run.** It reads the release's
+  file through `Assets.SharedValidate`, and `ci.ReleaseLacks` compares the two. GitHub refuses a
+  whole run that passes an undeclared input. A stack that the release runs no job for passes green
+  and tests nothing. Where `gh` cannot read the release, the die writes the caller and reports it
+  unmeasured.
 
 **`push: main` is emitted only when nothing else covers main.** `ReleaseGatesOnValidate` decides by
 reading every other workflow in the repo for a `uses:` naming this one. It reads more than
@@ -469,14 +501,15 @@ Every other job needs `already-passed`, and `jobGuard` writes its `if:`. GitHub 
 where `already-passed` skips. So the guard opens on not-canceled and checks each other need's
 success itself. A custom job whose own condition names a status function keeps that function
 instead. `always()` would start a job in a canceled run, so it is not used. `guardCustomJobs`
-gives each job in an `after:all` section the same guard, with the job's one-line `if:` as its last
-term, and adds `already-passed` to its `needs:`. It writes `guardMarker` on the line above, as the
+gives each job in a caller's `after:all` section the guard behind `validate`, with the job's
+one-line `if:` as its last term, and adds `validate` to its `needs:`. Behind `validate`, the guard
+also requires `validate` itself to succeed. It writes `guardMarker` on the line above, as the
 record of that write. A regeneration reads the job's own condition back from the last term under
 the marker, so a changed guard replaces the old one whatever the old one said. The one guard
 forge wrote with no marker sits in `unmarkedGuards`, frozen as it was written.
 `ci/already_passed_test.go` runs the step's script on the shell it names, against a stand-in
-`curl` answering from recorded payloads. `ci/workflow_expressions_test.go` simulates which jobs
-start on each event.
+`curl` answering from recorded payloads. `ci/shared_validate_test.go` simulates which shared
+jobs start on each event, and `ci/workflow_expressions_test.go` which caller jobs do.
 
 **Each rendered job is followed by `cancel-run-after-<job>`, which cancels the run once that job
 fails.** GitHub cancels a run's other jobs only inside one matrix, so a failed job would otherwise
@@ -647,53 +680,35 @@ self-hosted pool, because GitHub bills hosted minutes on private repos only. Any
 declared private takes the hosted image, and that direction is the safety property: a fork's pull
 request on a public repo runs the fork's code, and a self-hosted runner sits inside a private network.
 `TestNoProductionCallerOutsideThisPackageNamesTheSelfHostedRunner` keeps the choice in `RunnersFor`.
+A public repo passes the image as a one-item JSON list.
 
-**A private repo's `toolchain.runner_labels` joins the pool on every generated job.** A custom
-section inside a generated job cannot set that job's `runs-on`, so a section starting a container
-needs the repo to declare `docker`. Every generated job in that repo then asks for it. `RunnerFor`
-refuses a label no self-hosted runner carries, and any label on a repo not declared private,
-because GitHub queues such a job for a day with no runner to take it. `ForeignRunners` accepts a
-custom job asking for the pool with any of its labels. The generated `actionlint.yaml` of every
-private repo declares all of them, because a hand-written job asks for `docker` whatever the
-generated jobs ask for.
+**A generated job asks for seats by label, from the fleet library's runner vocabulary.** forge
+holds the labels as constants: `private-ci` for pull request trust, `release` for main, and
+`daemon-free` or `docker` for the pod. A private repo's job asks `[self-hosted, private-ci,
+daemon-free]`. It passes the shared workflow `runs-on`, `hooks-runs-on`, and a component's own
+`runs-on`, each as a JSON list.
 
-**`toolchain.hooks_runner_set` sends every generated job that is not a component's own to a named
-daemon-free scale set.** Those are the hooks, added-findings, already-passed and cancel jobs, and
-none starts a container. A job asking for the pool alone also matches a repo's Docker
-set, so it can take a Docker slot it has no use for.
-A scale set always carries its own name as a label, so `[self-hosted, private-ci, ci-runners-fleet]`
-reaches that set and no other. A new label would not do this: ARC sends a set's labels to GitHub
-only when it creates the set, so a live set never gains one. `RunnersFor` refuses a name outside
-`DaemonFreeSetPrefix` and any name on a repo not declared private, and the repo's generated
-`actionlint.yaml` declares the name.
+- **A private repo's `toolchain.runner_labels` asks for `docker` seats on every generated job.** A
+  custom section inside a generated job cannot set that job's `runs-on`, so a section starting a
+  container needs the repo to declare `docker`. The hooks job keeps `daemon-free`, because it starts
+  no container. `RunnerFor` refuses a label no self-hosted runner carries, and any label on a repo
+  not declared private, because GitHub queues such a job for a day with no runner to take it.
+- **A component's own `runner_labels` asks for `docker` seats on that component's jobs alone**, its
+  floors job among them. `WithComponentLabels` refuses one on a repo not declared private, and one
+  beside the repo's own `runner_labels`, which already reach every job. Each refusal names the row.
+  `Generate` also refuses a label on a component with no job of its own, such as a shell, docker or
+  actions component. Its checks run in the hooks job, so the label would reach no job.
+- **`toolchain.release_runner_sets` sends every generated job on main to `release` seats**, in place
+  of `private-ci`. `WithReleaseRuns` refuses it on a repo not declared private.
+- **No generated job reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`.**
+  `ci.HandWrittenSetNames` reads them, with the `-release` names that `release_runner_sets`
+  implies, and the repo's `actionlint.yaml` declares each one. Its hand-written jobs ask for sets
+  by name. `docker_release_runner_set` replaces the derived Docker release name, because ARC
+  refuses a set name past 45 characters.
 
-**`toolchain.runner_set` sends every generated job to a named daemon-free scale set**, for a repo
-whose generated jobs start no container while a hand-written job still needs its Docker set.
-`hooks_runner_set` still overrides it for every job that is not a component's own. `RunnersFor` checks it
-as it checks the hooks set, and refuses it beside `runner_labels`, because a daemon-free set
-carries none of them.
-
-**A component's own `runner_labels` joins the pool on that component's jobs alone, and every other
-component's jobs take `toolchain.runner_set`.** This suits a repo where one component's tests start
-a container and the rest start none. A job asking for the pool alone also matches the repo's Docker
-set, so a component with no labels names the daemon-free set, as the hooks job does. Every job
-that is not a component's own takes `hooks_runner_set` where the row declares one, and
-`runner_set` otherwise. A Python component's floors job runs its tests too, so it takes the
-component's labels. On release sets, a labeled job takes the Docker release twin on main, and
-every other job its own set's twin. `WithComponentLabels` refuses a component label in three
-cases, and each refusal names the row:
-
-- on a repo not declared private
-- beside the repo's own `runner_labels`, which already reach every job
-- on a row with no `runner_set` to send the other jobs to
-
-`Generate` also refuses a label on a component with no job of its own, such as a shell, docker or
-actions component. Its checks run in the hooks job, so the label would reach no job.
-
-A row moves one component's jobs off the Docker seats like this: drop the repo's `runner_labels`,
-set `runner_set` to the repo's `ci-runners-<repo>` set, and put `"runner_labels": ["docker"]` on
-each component whose tests start a container. A `hooks_runner_set` naming the same set is then
-redundant.
+`ForeignRunners` accepts a custom job asking for the pool with any label of the vocabulary, or a
+set's name. The generated `actionlint.yaml` of every private repo declares every vocabulary label,
+because a hand-written job asks for `docker` whatever the generated jobs ask for.
 
 **The hosted image is a pinned release, `runners.hosted` in the declaration.** `ubuntu-latest` moves
 to a new release on GitHub's schedule, and a job that passed the day before then fails with nothing

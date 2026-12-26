@@ -117,8 +117,12 @@
                 echo "Run $run tested $tested, which holds another tree."
                 continue
               fi
+              # A job listed inside the call that skipped is a shared job the
+              # caller's stacks or hooks switched off. A skipped job of the
+              # caller's own never ran on this tree, so it counts against the
+              # run, and so does a run where no job passed, as a draft's.
               if ! body=$(api "actions/runs/$run/jobs?per_page=100") ||
-                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" '[.jobs[] | select((.name | split(" / ") | last) as $job | $job != $own and ($job | startswith($cancel) | not))] | length > 0 and all(.conclusion == "success")' <<<"$body"); then
+                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" '[.jobs[] | (.name | split(" / ")) as $path | ($path | last) as $job | select($job != $own and ($job | startswith($cancel) | not)) | {conclusion, called: ($path | length > 1)}] | any(.conclusion == "success") and all(.conclusion == "success" or (.called and .conclusion == "skipped"))' <<<"$body"); then
                 unread+=("the jobs of run $run")
                 continue
               fi

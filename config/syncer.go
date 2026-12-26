@@ -120,28 +120,25 @@ type Toolchain struct {
 	// and each one a label the pool's runners carry. Component.RunnerLabels
 	// reaches one component's jobs instead.
 	RunnerLabels []string `json:"runner_labels,omitempty" yaml:"runner_labels,omitempty"`
-	// RunnerSet names the daemon-free scale set every generated job takes in
-	// place of the pool, such as "ci-runners-app" where no generated job
-	// starts a container. A job asking for the pool alone also matches the
-	// repo's Docker set, and nearly always takes a Docker slot it has no use
-	// for. Refused beside RunnerLabels, which a daemon-free set carries none of.
-	// A component declaring RunnerLabels of its own keeps its jobs on the pool
-	// with those labels, and every other component's jobs take this set.
+	// RunnerSet names a scale set that the repo's hand-written jobs may ask
+	// for by name. No generated job reads it: each asks for labels from the
+	// runner vocabulary. The repo's generated actionlint.yaml still declares
+	// the name, so a hand-written job naming it lints.
 	RunnerSet string `json:"runner_set,omitempty" yaml:"runner_set,omitempty"`
-	// HooksRunnerSet names the scale set that every generated job but a
-	// component's own takes, such as "ci-runners-fleet" where a component's job
-	// needs a Docker daemon and the hooks job does not. A repo with both kinds of set
-	// otherwise spends its Docker slots on a job that starts no container.
+	// HooksRunnerSet is read as RunnerSet is: a name the repo's hand-written
+	// jobs may ask for, which actionlint.yaml declares and no generated job asks.
 	HooksRunnerSet string `json:"hooks_runner_set,omitempty" yaml:"hooks_runner_set,omitempty"`
-	// ReleaseRunnerSets says each of the repo's scale sets has a -release twin
-	// that takes only runs on main, so a release never waits behind pull
-	// request CI. Each generated job then asks for its twin on main, and
-	// actionlint.yaml declares the twins. Declared on a private repo only.
+	// ReleaseRunnerSets says runs on main take release seats, so a release
+	// never waits behind pull request CI. Each generated job then asks for the
+	// release label in place of private-ci on main. actionlint.yaml also
+	// declares the repo's -release set names, for its hand-written jobs.
+	// Declared on a private repo only.
 	ReleaseRunnerSets bool `json:"release_runner_sets,omitempty" yaml:"release_runner_sets,omitempty"`
 	// DockerReleaseRunnerSet names the repo's Docker release set in place of
-	// docker-ci-runners-<repo>-release, such as "docker-ci-runners-fdw-release".
-	// ARC refuses a scale set name past 45 characters, which that name passes
-	// for a long repo name. Declared beside ReleaseRunnerSets only.
+	// docker-ci-runners-<repo>-release, such as "docker-ci-runners-fdw-release",
+	// because ARC refuses a set name past 45 characters. Like RunnerSet, it is
+	// a name for actionlint.yaml to declare, and no generated job asks for it.
+	// Declared beside ReleaseRunnerSets only.
 	DockerReleaseRunnerSet string `json:"docker_release_runner_set,omitempty" yaml:"docker_release_runner_set,omitempty"`
 	// OpenBaoLogin says a job in this repo logs in to OpenBao, so the
 	// openbao-login die writes release/with-openbao-login into it. Nothing in a
