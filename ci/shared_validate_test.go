@@ -91,7 +91,7 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 		"a pull request naming a cache registry": {ready, cached, nil, []string{"go", HooksJob, AddedFindingsJob}},
 		"a release naming a cache registry, whose tree its pull request's run passed": {release, cached, func(t *testing.T) string {
 			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
-		}, []string{AlreadyPassedJob, SaveMainCachesJob}},
+		}, []string{AlreadyPassedJob, SaveMainCachesJob, WarmMainCachesJob}},
 		"a release whose tree its pull request's run passed": {release, goAndDocker, func(t *testing.T) string {
 			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
 		}, []string{AlreadyPassedJob}},

@@ -3,6 +3,7 @@ package ci
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 
@@ -20,13 +21,18 @@ const CacheRegistryInput = "cache-registry"
 // address then stays out of every committed file.
 const CacheRegistryVariable = "HOMELAB_REGISTRY"
 
-// SaveMainCachesJob is the shared workflow's job that writes the main scope's
-// archives, on main.
+// WarmMainCachesJob is the shared workflow's job that fills, on main, every
+// cache some job restores, and packs each for SaveMainCachesJob.
+const WarmMainCachesJob = "warm-main-caches"
+
+// SaveMainCachesJob is the shared workflow's job that pushes what
+// WarmMainCachesJob packed as the main scope's archives, on main.
 const SaveMainCachesJob = "save-main-caches"
 
-// mainCacheSaveScopes is SaveMainCachesJob's token scopes beyond contents:
-// read. id-token: write is the OIDC token the job logs in to OpenBao with, so
-// no other job holds it. It is no GITHUB_TOKEN scope, and it takes no read.
+// mainCacheSaveScopes is SaveMainCachesJob's token scopes beyond the
+// GITHUB_TOKEN scopes. id-token: write is the OIDC token the job logs in to
+// OpenBao with, so no other job holds it. It is no GITHUB_TOKEN scope, and it
+// takes no read.
 var mainCacheSaveScopes = []tokenScope{{"id-token", "write"}}
 
 const (
@@ -54,24 +60,55 @@ var stackCaches = map[string][]cachedTool{
 }
 
 // hooksCaches are the hooks job's caches. pre-commit runs through uvx, so uv
-// is one wherever the job runs. The Go hooks build with Go's caches, and
-// golangci-lint keeps its own.
+// is one wherever the job runs. A Go hook such as gitleaks builds with Go's
+// caches in a repo that declares no Go too, so those are the job's own there
+// as well. golangci-lint keeps its own.
 var hooksCaches = []cachedTool{
 	{"pre-commit", ""},
 	{"uv", ""},
-	{"go-build", declares(config.StackGo)},
-	{"go-mod", declares(config.StackGo)},
+	{"go-build", ""},
+	{"go-mod", ""},
 	{"golangci-lint", declares(config.StackGo)},
 }
 
-// mainCaches are SaveMainCachesJob's caches: each one a job restores, under
-// the condition where some job reads it.
-var mainCaches = []cachedTool{
-	{"go-build", declares(config.StackGo)},
-	{"go-mod", declares(config.StackGo)},
-	{"golangci-lint", declares(config.StackGo) + " && " + hooksGiven},
-	{"uv", declares(config.StackPython) + " || " + hooksGiven},
-	{"pre-commit", hooksGiven},
+// mainCaches are the main scope's caches, each one that some job restores:
+// a stack job's where its stack is declared, and the hooks job's where a hook
+// is given. A cache that several jobs read is filled wherever any of them
+// runs, so stackCaches and hooksCaches are the one record of who reads what.
+func mainCaches() []cachedTool {
+	var tools []cachedTool
+	readers := map[string][]string{}
+	read := func(tool cachedTool, where string) {
+		if _, seen := readers[tool.name]; !seen {
+			tools = append(tools, cachedTool{name: tool.name})
+		}
+		readers[tool.name] = append(readers[tool.name], joinConditions(where, tool.condition))
+	}
+	for _, stack := range slices.Sorted(maps.Keys(stackCaches)) {
+		for _, tool := range stackCaches[stack] {
+			read(tool, declares(stack))
+		}
+	}
+	for _, tool := range hooksCaches {
+		read(tool, hooksGiven)
+	}
+	for i, tool := range tools {
+		tools[i].condition = anyOf(readers[tool.name]...)
+	}
+	return tools
+}
+
+// anyOf is each condition joined by ||, each in parentheses where there are
+// several.
+func anyOf(conditions ...string) string {
+	if len(conditions) == 1 {
+		return conditions[0]
+	}
+	parts := make([]string, len(conditions))
+	for i, condition := range conditions {
+		parts[i] = "(" + condition + ")"
+	}
+	return strings.Join(parts, " || ")
 }
 
 // toolStep splits a block at the step naming toolPlaceholder, with the
@@ -132,26 +169,37 @@ func withoutLeadingComment(step string) string {
 	return strings.Join(lines, "\n")
 }
 
+// cacheActionSteps is the cache-restore block's two steps: the checkout of
+// the cache actions, run where the caller names a registry, and the restore
+// that names toolPlaceholder.
+func cacheActionSteps(blocksFS fs.FS) (checkout, restore string, err error) {
+	block, err := loadBlock(blocksFS, cacheRestoreBlock)
+	if err != nil {
+		return "", "", err
+	}
+	if block == "" {
+		return "", "", fmt.Errorf("no %s block for the jobs that restore a cache", cacheRestoreBlock)
+	}
+	checkout, restore, err = toolStep(stripDescription(block), cacheRestoreBlock)
+	if err != nil {
+		return "", "", err
+	}
+	checkout, err = withStepCondition(checkout, registryGiven)
+	if err != nil {
+		return "", "", fmt.Errorf("the %s block: %w", cacheRestoreBlock, err)
+	}
+	return checkout, restore, nil
+}
+
 // cacheRestoreSteps checks the cache actions out, then restores each tool's
 // main-scope archive, each where the caller names a registry.
 func cacheRestoreSteps(blocksFS fs.FS, tools []cachedTool) (string, error) {
 	if len(tools) == 0 {
 		return "", nil
 	}
-	block, err := loadBlock(blocksFS, cacheRestoreBlock)
+	checkout, restore, err := cacheActionSteps(blocksFS)
 	if err != nil {
 		return "", err
-	}
-	if block == "" {
-		return "", fmt.Errorf("no %s block for the jobs that restore a cache", cacheRestoreBlock)
-	}
-	checkout, restore, err := toolStep(stripDescription(block), cacheRestoreBlock)
-	if err != nil {
-		return "", err
-	}
-	checkout, err = withStepCondition(checkout, registryGiven)
-	if err != nil {
-		return "", fmt.Errorf("the %s block: %w", cacheRestoreBlock, err)
 	}
 	restores, err := eachTool(restore, tools, "")
 	if err != nil {
@@ -160,26 +208,30 @@ func cacheRestoreSteps(blocksFS fs.FS, tools []cachedTool) (string, error) {
 	return joinSteps(checkout, restores), nil
 }
 
-// saveMainCachesJob writes the main scope's archives on a push to main. It
-// needs no other job, so a tree that already passed, whose every other job
-// skips, still saves. It restores the archives first, does what the jobs that
-// read them do, and saves each. A failure in it fails neither the run nor a
-// release behind it, because continue-on-error holds for the whole job. It
-// starts no container, so it runs where the hooks job does. No cancel job
-// follows it, because its failure says nothing about the commit.
-func saveMainCachesJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout string) ([]string, error) {
-	block, err := loadBlock(blocksFS, SaveMainCachesJob)
+// mainCacheJobs is WarmMainCachesJob, then SaveMainCachesJob. Both run on
+// main where the caller names a registry, and neither needs a job of the
+// validation, so a tree that already passed, whose every other job skips,
+// still saves. continue-on-error holds for each whole job, so a failure in
+// either fails neither the run nor a release behind it. Neither starts a
+// container, so each runs where the hooks job does. No cancel job follows
+// them, because their failure says nothing about the commit.
+//
+// The warm job restores the archives first, does what the jobs that read them
+// do, and packs each. It runs the repo's dependencies, its tests' init and
+// every hook, so it holds contents: read alone. The save job checks out only
+// the cache actions and runs none of the repo's code, so it alone holds
+// id-token: write. A step is no fence around a credential its job can mint.
+func mainCacheJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout string) ([]string, error) {
+	tools := mainCaches()
+	warmBlock, err := mainCacheBlock(blocksFS, WarmMainCachesJob)
 	if err != nil {
 		return nil, err
 	}
-	if block == "" {
-		return nil, fmt.Errorf("no %s block for the job that saves the main scope's caches", SaveMainCachesJob)
-	}
-	builds, save, err := toolStep(stripDescription(block), SaveMainCachesJob)
+	builds, pack, err := toolStep(stripDescription(warmBlock), WarmMainCachesJob)
 	if err != nil {
 		return nil, err
 	}
-	restores, err := cacheRestoreSteps(blocksFS, mainCaches)
+	restores, err := cacheRestoreSteps(blocksFS, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -187,28 +239,74 @@ func saveMainCachesJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout s
 	if err != nil {
 		return nil, err
 	}
-	saves, err := eachTool(save, mainCaches, "!"+canceledCheck)
+	packs, err := eachTool(pack, tools, "!"+canceledCheck)
+	if err != nil {
+		return nil, fmt.Errorf("the %s block: %w", WarmMainCachesJob, err)
+	}
+	saveBlock, err := mainCacheBlock(blocksFS, SaveMainCachesJob)
+	if err != nil {
+		return nil, err
+	}
+	_, push, err := toolStep(stripDescription(saveBlock), SaveMainCachesJob)
+	if err != nil {
+		return nil, err
+	}
+	actions, _, err := cacheActionSteps(blocksFS)
+	if err != nil {
+		return nil, err
+	}
+	pushes, err := eachTool(push, tools, "!"+canceledCheck)
 	if err != nil {
 		return nil, fmt.Errorf("the %s block: %w", SaveMainCachesJob, err)
 	}
 	lines := []string{
 		"",
-		fmt.Sprintf("  %s:", SaveMainCachesJob),
-		fmt.Sprintf("    name: %q", blockTitle(block)),
+		fmt.Sprintf("  %s:", WarmMainCachesJob),
+		fmt.Sprintf("    name: %q", blockTitle(warmBlock)),
 		"    if: " + interpolated(registryGiven+" && "+onMain),
 		"    runs-on: " + interpolated(noContainerRunsOn),
 		"    timeout-minutes: 60",
 		"    continue-on-error: true",
 		"    permissions:",
-		"      # The saves log in to OpenBao with the job's OIDC token.",
 	}
-	lines = append(lines, permissionLines(slices.Concat(workflowScopes, mainCacheSaveScopes), "      ", false)...)
-	return append(lines,
+	lines = append(lines, permissionLines(workflowScopes, "      ", false)...)
+	lines = append(lines,
 		"    steps:",
 		"",
 		checkout,
 		"",
+		"      # generated:"+WarmMainCachesJob,
+		indentComment(manifest.ApplyAll(joinSteps(restores, goSetup, builds, packs))),
+		"",
+		fmt.Sprintf("  %s:", SaveMainCachesJob),
+		fmt.Sprintf("    name: %q", blockTitle(saveBlock)),
+		"    needs: "+WarmMainCachesJob,
+		"    # It pushes whatever the warm job packed, however that job ended.",
+		"    if: "+interpolated("!"+canceledCheck+" && "+registryGiven+" && "+onMain),
+		"    runs-on: "+interpolated(noContainerRunsOn),
+		"    timeout-minutes: 30",
+		"    continue-on-error: true",
+		"    permissions:",
+		"      # The pushes log in to OpenBao with the job's OIDC token, and each",
+		"      # deletes the artifact it pushed.",
+	)
+	lines = append(lines, permissionLines(slices.Concat(gitHubTokenScopes, mainCacheSaveScopes), "      ", false)...)
+	return append(lines,
+		"    steps:",
+		"",
 		"      # generated:"+SaveMainCachesJob,
-		indentComment(manifest.ApplyAll(joinSteps(restores, goSetup, builds, saves))),
+		indentComment(manifest.ApplyAll(joinSteps(actions, pushes))),
 	), nil
+}
+
+// mainCacheBlock is the block named job, which no generation may lack.
+func mainCacheBlock(blocksFS fs.FS, job string) (string, error) {
+	block, err := loadBlock(blocksFS, job)
+	if err != nil {
+		return "", err
+	}
+	if block == "" {
+		return "", fmt.Errorf("no %s block for the job that keeps the main scope's caches", job)
+	}
+	return block, nil
 }

@@ -504,7 +504,7 @@ with `needs: validate` reads one passed job beside skipped ones as success. chri
 run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `gitHubTokenScopes` lists
 the token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`.
 The read-only block on `already-passed` renders from it. `validateScopes` adds `id-token: write`,
-which only the shared workflow's `save-main-caches` asks for. GitHub checks every called job's
+which only the shared workflow's `save-main-caches` asks for, beside `actions: write`. GitHub checks every called job's
 permissions at startup, a skipped job's too, so `GrantValidateCallers` and the thin caller grant
 all of `validateScopes`. Neither holds `pull-requests: read`. A called job cannot ask for more than
 its caller grants, so where the pull request read is refused, the second parent is the only
@@ -805,20 +805,28 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   workflow's Go build cache finds the same build keys. `Generate` does not set it.
 - **`already-passed` matches each job by its innermost name.** A called workflow's job is listed
   under its caller's, as `validate / validate / <name>` where a release calls the repo's caller.
-- **Each job restores the main scope's cache archives where the caller names `cache-registry`.**
+- **A job whose tools keep a cache restores its main-scope archive where the caller names
+  `cache-registry`.**
   `02-cache-restore.yml` checks out reusable-workflows' `cache-restore` and `cache-save` actions at
   `job.workflow_sha`, sparsely, into `.reusable-workflows`. Its restore step repeats once per tool
   that the job reads: `uv` for python and its floors, `go-build` and `go-mod` for go, and
   `pre-commit`, `uv` and the Go tools' caches for hooks. `stackCaches`, `hooksCaches` and
-  `mainCaches` in `ci/cache_archives.go` name them. A miss leaves the tool an empty directory of the
-  job's own, so the job runs cold. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
+  `mainCaches` in `ci/cache_archives.go` name them, and `mainCaches` is their union. A miss leaves
+  the tool an empty directory of the job's own, so the job runs cold. A Go hook builds in the hooks
+  job's own Go caches in every repo, because gitleaks is one in a repo that declares no Go. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
   its jobs run self-hosted. A hosted runner reaches no homelab registry and keeps `actions/cache`.
-- **`save-main-caches` writes every main-scope archive on main, and nothing else writes one.** It
-  needs no job, so it runs where `already-passed` skips the rest. It restores, builds each Go
-  component and compiles its tests, syncs each Python component, installs each hook's environment,
-  then saves. It is the one job that mints an OIDC token. OpenBao's role for the main scope admits
-  that token on main alone. Job-level `continue-on-error` keeps a failed save from failing the run,
-  and no cancel job follows it.
+- **`warm-main-caches` and `save-main-caches` write every main-scope archive on main, and nothing
+  else writes one.** The warm job needs no job, so it runs where `already-passed` skips the rest. It
+  restores, builds each Go component and compiles its tests, syncs each Python component, installs
+  each hook's environment, then packs each archive as a run artifact. Each component is guarded on
+  its own, so one that fails leaves the next to fill its part. The save job needs the warm job,
+  checks out only the cache actions, and pushes each artifact, then deletes it. It is the one job
+  that mints an OIDC token, because a job's every step can mint what the job holds. The warm job
+  runs the repo's dependencies, its tests' `init` and every hook, so it holds `contents: read` alone.
+  `TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames` fails a save job that runs a step of
+  its own. Job-level `continue-on-error` keeps a failed save from failing the run, and no cancel job
+  follows either. `TestTheWarmJobRunsEachCommandAsTheJobThatReadsTheCacheWritesIt` holds each
+  command the warm block copies to the block of the job that reads that cache.
 
 **`forge repos check` is the pre-rollout gate.** The `precommit` and `ci` dies run jactionlint and
 `pre-commit validate-config`, and report what would block a real sync as `ByHand`. Where a validator is
@@ -841,10 +849,12 @@ version is left alone, because a hand-written matrix may test several on purpose
 pin on an action the declaration names by tag alone, because the tag would loosen it.
 
 **A third-party action is used by commit, a first-party one by tag.** An action outside `actions/*`
-declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
+and `datapointchris/*` declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
 whatever ref it held, so an older commit moves with the declaration. A tag's owner can move it to
 other code after review, and a commit cannot move. `actions/*` stays on a major tag: a commit there
-is a hand-updated hash on a first-party tool for no gain. Load refuses a third-party entry without a
+is a hand-updated hash on a first-party tool for no gain. A `datapointchris/*` workflow stays on its
+exact release, as a `datapointchris/*` hook repo does. GitHub mints that ref into a called job's
+`job_workflow_ref`, and homelab's cache roles admit a release there and never a commit. Load refuses a third-party entry without a
 full commit, and a commit beside a tag naming no single release, such as `v7`. A release comment
 already on the line is replaced, and any other note after the ref is kept whole.
 

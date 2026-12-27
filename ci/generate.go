@@ -1196,7 +1196,9 @@ const testedCommitTitle = "${{ github.event_name == 'pull_request' && format('{0
 // pull request's run saves its caches under its own ref, which no other pull
 // request restores from. So a push that changes one of these files runs every
 // job, and its run saves the new key on the default branch. A self-hosted
-// runner keeps these caches on its own disk, so there every push may skip.
+// runner keeps no such cache: its caches are its node's, or the cache
+// registry's archives that main's own run writes. So there every push may
+// skip.
 const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
 
 // CancelJobPrefix opens the id of the job that cancels a run once the job it is

@@ -51,8 +51,8 @@ func sharedInputs(stacks, jobs, setups []string) []sharedInput {
 		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
 		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
 		{name: "runs-on", required: true, description: `The labels every job runs on as a JSON array, unless a component or hooks-runs-on names its own.`},
-		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings, ` + SaveMainCachesJob + ` and each cancel job. Empty takes runs-on.`},
-		{name: CacheRegistryInput, defaultValue: "", description: `The registry holding the repo's CI cache archives, as host:port over plain HTTP, or with https:// for TLS. Every job restores the main scope's archives of the caches it reads, and ` + SaveMainCachesJob + ` writes them on main. Empty restores and saves nothing, as on a hosted runner.`},
+		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings, ` + WarmMainCachesJob + `, ` + SaveMainCachesJob + ` and each cancel job. Empty takes runs-on.`},
+		{name: CacheRegistryInput, defaultValue: "", description: `The registry holding the repo's CI cache archives, as host:port over plain HTTP, or with https:// for TLS. Each job whose tools keep a cache restores the main scope's archive of it, and ` + WarmMainCachesJob + ` and ` + SaveMainCachesJob + ` write those archives on main. Empty restores and saves nothing, as on a hosted runner.`},
 		{name: callerWorkflowFile, defaultValue: filepath.Base(WorkflowPath), description: `The caller's own file name under ` + filepath.Dir(WorkflowPath) + `. A push skips every job only where a pull request's run of that workflow passed the same tree, and only that workflow's own pull request runs cancel each other. A caller whose pull request runs are not these jobs, such as a fixture, names its own file, so no other workflow's run vouches for it.`},
 	}
 }
@@ -139,8 +139,8 @@ func componentsOf(stack string) string {
 }
 
 // hosted is the condition that holds where labels, an expression, name no
-// self-hosted runner. A hosted runner starts empty, so only there does a job
-// restore a cache archive.
+// self-hosted runner. A hosted runner starts empty and reaches no private
+// registry, so only there does a job restore an actions/cache archive.
 func hosted(labels string) string {
 	return "!contains(" + labels + ", 'self-hosted')"
 }
@@ -252,7 +252,7 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 	}
 	lines = append(lines, noContainerJob(AddedFindingsJob, blockTitle(gate), "", checkout, indentComment(manifest.ApplyAll(stripDescription(gate))))...)
 
-	saves, err := saveMainCachesJob(blocksFS, manifest, checkout)
+	saves, err := mainCacheJobs(blocksFS, manifest, checkout)
 	if err != nil {
 		return "", err
 	}

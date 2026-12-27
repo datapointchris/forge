@@ -1,7 +1,9 @@
-# Save the main scope's caches
+# Fill the main scope's caches
       # The jobs above restore the main scope, so this job fills every cache
       # they read. It builds what they build, warms what they warm, and
-      # compiles the tests without running them, which the go job does.
+      # compiles the tests without running them, which the go job does. A
+      # component that fails leaves its part of a cache unfilled, and the
+      # components after it still fill theirs.
       - name: Install uv
         uses: astral-sh/setup-uv@{{pin}}
         with:
@@ -24,7 +26,8 @@
           export GOTOOLCHAIN=auto
           for dir in $COMPONENT_DIRS; do
             echo "::group::go build in $dir"
-            (cd "$GITHUB_WORKSPACE/$dir" && go build ./... && go test -run '^$' ./...)
+            (cd "$GITHUB_WORKSPACE/$dir" && go build ./... && go test -run '^$' ./...) \
+              || echo "::warning::$dir did not build, so the Go caches lack its part"
             echo "::endgroup::"
           done
           go install golang.org/x/vuln/cmd/govulncheck@{{pin}}
@@ -37,7 +40,8 @@
         run: |
           for dir in $COMPONENT_DIRS; do
             echo "::group::uv sync in $dir"
-            (cd "$GITHUB_WORKSPACE/$dir" && uv sync --all-extras --dev)
+            (cd "$GITHUB_WORKSPACE/$dir" && uv sync --all-extras --dev) \
+              || echo "::warning::$dir did not sync, so the uv cache lacks its part"
             echo "::endgroup::"
           done
 
@@ -61,12 +65,13 @@
             echo "::endgroup::"
           done
 
-      # Each save logs in to OpenBao as the repo's main-scope role, which admits
-      # this job alone, on main. A save that fails leaves main's archive as it
-      # was and passes.
-      - name: Save the main scope's {{tool}} cache
+      # Each pack hands its archive to save-main-caches as a run artifact,
+      # because this job runs the repo's dependencies and hooks, and so holds
+      # no token that could log in as the main scope's writer.
+      - name: Pack the main scope's {{tool}} cache
         uses: ./.reusable-workflows/.github/actions/cache-save
         with:
           registry: ${{ inputs.cache-registry }}
           scope: main
           tool: {{tool}}
+          stage: pack
