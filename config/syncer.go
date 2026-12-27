@@ -120,26 +120,11 @@ type Toolchain struct {
 	// and each one a label the pool's runners carry. Component.RunnerLabels
 	// reaches one component's jobs instead.
 	RunnerLabels []string `json:"runner_labels,omitempty" yaml:"runner_labels,omitempty"`
-	// RunnerSet names a scale set that the repo's hand-written jobs may ask
-	// for by name. No generated job reads it: each asks for labels from the
-	// runner vocabulary. The repo's generated actionlint.yaml still declares
-	// the name, so a hand-written job naming it lints.
-	RunnerSet string `json:"runner_set,omitempty" yaml:"runner_set,omitempty"`
-	// HooksRunnerSet is read as RunnerSet is: a name the repo's hand-written
-	// jobs may ask for, which actionlint.yaml declares and no generated job asks.
-	HooksRunnerSet string `json:"hooks_runner_set,omitempty" yaml:"hooks_runner_set,omitempty"`
 	// ReleaseRunnerSets says runs on main take release seats, so a release
 	// never waits behind pull request CI. Each generated job then asks for the
-	// release label in place of private-ci on main. actionlint.yaml also
-	// declares the repo's -release set names, for its hand-written jobs.
-	// Declared on a private repo only.
+	// release label in place of private-ci on main. Declared on a private repo
+	// only.
 	ReleaseRunnerSets bool `json:"release_runner_sets,omitempty" yaml:"release_runner_sets,omitempty"`
-	// DockerReleaseRunnerSet names the repo's Docker release set in place of
-	// docker-ci-runners-<repo>-release, such as "docker-ci-runners-fdw-release",
-	// because ARC refuses a set name past 45 characters. Like RunnerSet, it is
-	// a name for actionlint.yaml to declare, and no generated job asks for it.
-	// Declared beside ReleaseRunnerSets only.
-	DockerReleaseRunnerSet string `json:"docker_release_runner_set,omitempty" yaml:"docker_release_runner_set,omitempty"`
 	// OpenBaoLogin says a job in this repo logs in to OpenBao, so the
 	// openbao-login die writes release/with-openbao-login into it. Nothing in a
 	// workflow reliably says so: the login may sit in a script it calls.
@@ -188,10 +173,8 @@ type Component struct {
 	TerraformCLI string `json:"terraform_cli,omitempty" yaml:"terraform_cli,omitempty"`
 	// RunnerLabels are added to the self-hosted pool on this component's
 	// generated jobs alone, such as "docker" where its tests start a container.
-	// Every other component's jobs then take the repo's RunnerSet, so a job that
-	// starts no container keeps off the Docker seats. Every job that is not a
-	// component's own takes HooksRunnerSet where the row declares one, and
-	// RunnerSet otherwise. Declared on a private repo with a RunnerSet only, on
+	// Every other job keeps the repo's own seats, so a job that starts no
+	// container keeps off the Docker seats. Declared on a private repo only, on
 	// a component with a job of its own, and never beside the repo's own
 	// RunnerLabels, which already reach every job.
 	RunnerLabels []string `json:"runner_labels,omitempty" yaml:"runner_labels,omitempty"`

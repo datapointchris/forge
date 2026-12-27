@@ -116,7 +116,7 @@ func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Generate: %s", err)
 		}
-		config := ci.ActionlintConfig(assets.Manifest, runner, "")
+		config := ci.ActionlintConfig(assets.Manifest, runner)
 
 		if finding, err := lintWorkflow(ctx, workflow, config); finding != "" || err != nil {
 			t.Errorf("%s: the generated workflow does not lint against its own config: %s, %v", runner, finding, err)
@@ -655,7 +655,6 @@ func componentLabelsRow() (*config.Toolchain, map[string]string) {
 			{Stack: "go", Dir: "cli"},
 			{Stack: "go", Dir: "client"},
 		},
-		RunnerSet: "ci-runners-fixture",
 	}
 	files := map[string]string{
 		"warehouse/pyproject.toml": "[project]\nname = \"warehouse\"\nrequires-python = \">=3.12\"\n",
@@ -718,9 +717,9 @@ func TestAComponentLabelThatCannotHoldIsRefusedNamingTheRow(t *testing.T) {
 		says    string
 	}{
 		{"beside the repo's own labels", func(d *config.Toolchain) {
-			d.RunnerSet, d.RunnerLabels = "", []string{ci.DockerLabel}
+			d.RunnerLabels = []string{ci.DockerLabel}
 		}, true, "own runner_labels"},
-		{"on a repo not declared private", func(d *config.Toolchain) { d.RunnerSet = "" }, false, "not declared private"},
+		{"on a repo not declared private", func(*config.Toolchain) {}, false, "not declared private"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

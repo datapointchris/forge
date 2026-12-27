@@ -146,7 +146,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	// Its content depends on the runner, so a repo that stops being private
 	// sees the pool come out of it as a change to this file.
-	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, ci.HandWrittenSetNames(t.Repo.Name, t.Repo.Toolchain)...)
+	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner)
 	state := ciState{
 		applicable: true,
 		runner:     runner,
