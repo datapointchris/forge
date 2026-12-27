@@ -19,11 +19,12 @@
       # XcodeGen's release zip, checked against the sha256 the declaration
       # records. It holds the binary beside the setting presets it reads. The
       # binary is universal, so one asset and one sha256 serve both
-      # architectures. The download reads the runner's release mirror first
-      # where DOWNLOAD_MIRROR names one, and github.com where it names none or
-      # the mirror fails.
+      # architectures. It is a macOS binary, and an app's job runs on macOS
+      # alone, so the condition says so. The download reads the runner's
+      # release mirror first where DOWNLOAD_MIRROR names one, and github.com
+      # where it names none or the mirror fails.
       - name: Install XcodeGen
-        if: hashFiles('{{dir}}/project.yml') != ''
+        if: runner.os == 'macOS' && hashFiles('{{dir}}/project.yml') != ''
         run: |
           xcodegen_version="{{pin}}"
           xcodegen_sha256="{{pin}}"
