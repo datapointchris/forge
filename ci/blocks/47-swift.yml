@@ -33,9 +33,11 @@
       # An app tests the scheme named as its project, which XcodeGen writes as
       # <name>.xcodeproj from project.yml's name. It runs on the newest iPhone
       # simulator that xcodebuild offers for that scheme, because the
-      # simulators an image holds change with its Xcode. A build plugin or a
-      # macro asks for trust before it runs, which CI cannot give, so both
-      # validations are skipped. Package.resolved pins what they come from.
+      # simulators an image holds change with its Xcode. xcodebuild also lists
+      # each destination it cannot use, with an error: field, and the parse
+      # drops those. A build plugin or a macro asks for trust before it runs,
+      # which CI cannot give, so both validations are skipped.
+      # Package.resolved pins what they come from.
       - name: Test
         run: |
           if [ ! -f project.yml ]; then
@@ -48,7 +50,7 @@
           destinations=$(xcodebuild -showdestinations -project "${projects[0]}" -scheme "$scheme")
           echo "$destinations"
           simulator=$(echo "$destinations" \
-            | sed -nE 's/.*platform:iOS Simulator,.* id:([0-9A-F-]{36}), OS:([0-9.]+), name:iPhone.*/\2 \1/p' \
+            | sed -nE '/error:/d; s/.*platform:iOS Simulator,.* id:([0-9A-F-]{36}), OS:([0-9.]+), name:iPhone.*/\2 \1/p' \
             | sort -t . -k 1,1n -k 2,2n | tail -n 1 | cut -d ' ' -f 2)
           if [ -z "$simulator" ]; then
             echo "::error::xcodebuild offers no iPhone simulator for the $scheme scheme"
