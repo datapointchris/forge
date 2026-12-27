@@ -53,7 +53,11 @@
             echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
             export PATH="$RUNNER_TEMP/swift/usr/bin:$PATH"
           fi
-          installed=$(swift --version 2>&1)
+          if ! installed=$(swift --version 2>&1); then
+            echo "$installed"
+            echo "::error::the pinned Swift ${swift_version} does not start on this image"
+            exit 1
+          fi
           echo "$installed"
           if ! grep -qF "Swift version ${swift_version} " <<<"$installed"; then
             echo "::error::the swift on PATH is not the pinned Swift ${swift_version}"
