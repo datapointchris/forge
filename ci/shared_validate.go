@@ -224,7 +224,7 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 		"# workflow's Go build cache finds the same build keys.",
 		"env:",
 		"  UV_PYTHON: "+interpolated("inputs.uv-python"),
-		"  GOFLAGS: -trimpath",
+		"  GOFLAGS: "+goBuildFlags,
 		"",
 		"jobs:",
 	)

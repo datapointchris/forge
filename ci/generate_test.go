@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -817,6 +818,7 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			custom := map[string]string{
 				"before:go":         "      # > custom:before:go - a database\n      - run: echo database",
 				"after:" + stackJob: "      # > custom:after:" + stackJob + " - generated code is current\n      - run: echo drift",
+				"after:hooks":       "      # > custom:after:hooks - the lines the change adds\n      - run: git diff \"$BASE\" HEAD",
 				"after:all":         "# > custom:after:all - end to end\n  e2e:\n    needs: already-passed\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo e2e",
 			}
 			hooks := owedConfig(t, components)
@@ -840,12 +842,24 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			category := precommit.StackToCategory(stack)
 			hasJob := slices.Contains(withJobs, category)
 			hooksLeave := category == config.StackGo
-			for job, want := range map[string]bool{"go": true, "e2e": true, stackJob: false, AfterJobName(stackJob): hasJob, HooksJob: !hooksLeave} {
+			for job, want := range map[string]bool{"go": true, "e2e": true, stackJob: false, AfterJobName(stackJob): hasJob, HooksJob: !hooksLeave, AfterJobName(HooksJob): hooksLeave} {
 				if _, ok := parsed.Jobs[job]; ok != want {
 					t.Errorf("the caller holds a %s job: %v, want %v\n%s", job, ok, want, workflow)
 				}
 			}
-			for _, job := range []string{"e2e", AfterJobName(stackJob)} {
+			// The section reads the base commit that the hooks job's scope step
+			// fetched, so its own job runs every step ahead of the hooks.
+			hooksSection := "      # > custom:after:hooks - the lines the change adds"
+			if hooksLeave {
+				steps := jobSteps(workflow, AfterJobName(HooksJob))
+				scope, section := strings.Index(steps, "id: hook-scope"), strings.Index(steps, hooksSection)
+				if scope < 0 || section < scope || strings.Contains(steps, `run: bash "$RUNNER_TEMP/run-hook"`) {
+					t.Errorf("the %s job does not run the hooks job's steps ahead of the hooks, then the section:\n%s", AfterJobName(HooksJob), steps)
+				}
+			} else if !strings.Contains(jobSteps(workflow, HooksJob), hooksSection) {
+				t.Errorf("the kept hooks job does not run its after: section:\n%s", jobSteps(workflow, HooksJob))
+			}
+			for _, job := range []string{"e2e", AfterJobName(stackJob), AfterJobName(HooksJob)} {
 				if got, ok := parsed.Jobs[job]; ok && !slices.Equal(got.Needs, []string{ValidateJob}) {
 					t.Errorf("the %s job needs %v, want only %s", job, got.Needs, ValidateJob)
 				}
@@ -876,8 +890,24 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			kept := jobSteps(private, "go")
 			restores, before := strings.Index(kept, restore), strings.Index(kept, "# > custom:before:go")
 			if restores < 0 || before < restores || !strings.Contains(kept, "if: ${{ vars."+CacheRegistryVariable+" != '' }}") ||
-				!strings.Contains(kept, "registry: ${{ vars."+CacheRegistryVariable+" }}") || !strings.Contains(kept, "GOFLAGS: -trimpath") {
+				!strings.Contains(kept, "registry: ${{ vars."+CacheRegistryVariable+" }}") {
 				t.Errorf("the kept go job does not open with the main scope's restores through vars.%s at %q:\n%s", CacheRegistryVariable, restore, kept)
+			}
+			// The archives the kept jobs restore are filled by the main-caches
+			// call, so it is passed the kept Go component and every hook.
+			var fill struct {
+				Jobs map[string]struct {
+					With map[string]any `yaml:"with"`
+				} `yaml:"jobs"`
+			}
+			if err := yaml.Unmarshal([]byte(private), &fill); err != nil {
+				t.Fatal(err)
+			}
+			with := fill.Jobs[MainCachesJob].With
+			var warmed map[string][]sharedComponent
+			if components, _ := with["components"].(string); json.Unmarshal([]byte(components), &warmed) != nil ||
+				!slices.ContainsFunc(warmed[config.StackGo], func(c sharedComponent) bool { return c.Dir == "." }) || with["hooks"] == nil {
+				t.Errorf("the %s call is not passed the kept go component and the hooks: %v\n%s", MainCachesJob, with, private)
 			}
 
 			thin, err := Generate(os.DirFS("blocks"), manifest, components, hooks, nil, Gated, map[string]string{"app": "3.12"}, withDocker)

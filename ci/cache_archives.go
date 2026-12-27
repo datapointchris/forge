@@ -69,6 +69,12 @@ type cachedTool struct {
 	name, condition string
 }
 
+// goBuildFlags is GOFLAGS for every Go build in a job that reads the main
+// scope's go-build archive, the shared workflow's jobs and the caller's alike.
+// Go keys a build cache entry on the flags, so a job built with other flags
+// finds none of the archive's entries.
+const goBuildFlags = "-trimpath"
+
 // stackCaches names each stack job's caches, the ones its tools read.
 var stackCaches = map[string][]cachedTool{
 	config.StackPython: {{"uv", ""}},

@@ -703,6 +703,38 @@ type sharedComponent struct {
 	UVPython string          `json:"uv-python,omitempty"`
 }
 
+// callComponents is what one call of the shared workflow is passed: each stack
+// it runs, and each stack's components on a pull request's run and on main.
+type callComponents struct {
+	stacks   []string
+	pr, main map[string][]sharedComponent
+}
+
+func newCallComponents() *callComponents {
+	return &callComponents{stacks: []string{}, pr: map[string][]sharedComponent{}, main: map[string][]sharedComponent{}}
+}
+
+// add lists c once for each of owns, so the shared workflow's matrix gives
+// each runner its own job.
+func (call *callComponents) add(c declaredComponent, owns []Runner, uvPython string, runners Runners) {
+	for _, own := range owns {
+		for _, entries := range []struct {
+			into   map[string][]sharedComponent
+			runner Runner
+			jobs   Runner
+		}{{call.pr, own, runners.Jobs}, {call.main, runners.onMain(own), runners.onMain(runners.Jobs)}} {
+			entry := sharedComponent{Dir: workspacePath(c.Dir), UVPython: uvPython}
+			if entries.runner != entries.jobs {
+				entry.RunsOn = json.RawMessage(entries.runner.labelsJSON())
+			}
+			entries.into[c.category] = append(entries.into[c.category], entry)
+		}
+	}
+	if !slices.Contains(call.stacks, c.category) {
+		call.stacks = append(call.stacks, c.category)
+	}
+}
+
 // declaredComponent is a component with the blocks its category renders.
 type declaredComponent struct {
 	config.Component
@@ -786,33 +818,19 @@ func Generate(
 	}
 
 	var (
-		jobs                         int
-		jobCategories                []string
-		stacks                       = []string{}
-		hookSetups                   []string
-		callerJobs, afterJobs        []callerJob
-		terraformCLI                 string
-		prComponents, mainComponents = map[string][]sharedComponent{}, map[string][]sharedComponent{}
+		jobs                  int
+		jobCategories         []string
+		hookSetups            []string
+		callerJobs, afterJobs []callerJob
+		terraformCLI          string
 	)
-	// A component on several runners is listed once for each, and the shared
-	// workflow's matrix gives each its own job.
+	// validated is what the validate call runs. warmed is what the main-caches
+	// call fills the caches for, the kept components among them, because a kept
+	// job restores the archives its component's shared job would.
+	validated, warmed := newCallComponents(), newCallComponents()
 	pass := func(c declaredComponent, owns []Runner, uvPython string) {
-		for _, own := range owns {
-			for _, entries := range []struct {
-				into   map[string][]sharedComponent
-				runner Runner
-				jobs   Runner
-			}{{prComponents, own, runners.Jobs}, {mainComponents, runners.onMain(own), runners.onMain(runners.Jobs)}} {
-				entry := sharedComponent{Dir: workspacePath(c.Dir), UVPython: uvPython}
-				if entries.runner != entries.jobs {
-					entry.RunsOn = json.RawMessage(entries.runner.labelsJSON())
-				}
-				entries.into[c.category] = append(entries.into[c.category], entry)
-			}
-		}
-		if !slices.Contains(stacks, c.category) {
-			stacks = append(stacks, c.category)
-		}
+		validated.add(c, owns, uvPython, runners)
+		warmed.add(c, owns, uvPython, runners)
 	}
 	hookGoModules := goModules(components)
 	for _, c := range declared {
@@ -838,8 +856,11 @@ func Generate(
 					strings.Join(c.RunnerLabels, ", "), JobName(c.Component))
 			}
 			// The shared hooks job sets a stack up from its components.
-			if c.setup != "" && !keepHooks {
-				pass(c, []Runner{runners.Jobs}, "")
+			if c.setup != "" {
+				warmed.add(c, []Runner{runners.Jobs}, "", runners)
+				if !keepHooks {
+					validated.add(c, []Runner{runners.Jobs}, "", runners)
+				}
 			}
 			continue
 		}
@@ -868,11 +889,11 @@ func Generate(
 		}
 		if !kept[JobName(c.Component)] {
 			pass(c, runners.runnersOf(c.Component), uvPython)
-			setupSteps, err := sectionSetup(c, own)
-			if err != nil {
-				return "", err
-			}
 			for _, job := range afters {
+				setupSteps, err := sectionSetup(blocksFS, c, job, own)
+				if err != nil {
+					return "", err
+				}
 				afterJobs = append(afterJobs, callerJob{workflowJob{
 					name: AfterJobName(job), title: sectionTitle(customSections["after:"+job], title), dir: c.Dir,
 					checkout: shared, restores: restores, block: setupSteps, uvPython: uvPython,
@@ -882,6 +903,7 @@ func Generate(
 			continue
 		}
 
+		warmed.add(c, runners.runnersOf(c.Component), uvPython, runners)
 		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
 		if slices.Contains(stacksOnSeveralRunners, c.category) {
 			title += " on " + strings.Join(own.labelNames(), ", ")
@@ -925,6 +947,7 @@ func Generate(
 	if jobs == 0 {
 		return "", ErrNoJobs
 	}
+	validatedHooks := hooks
 	_, afterHooks := customSections["after:"+HooksJob]
 	if len(hooks) > 0 && (keepHooks || afterHooks) {
 		block, err := loadBlock(blocksFS, HooksJob)
@@ -934,47 +957,41 @@ func Generate(
 		if block == "" {
 			return "", fmt.Errorf("no %s block to run %s in", HooksJob, strings.Join(hooks, ", "))
 		}
+		restores, err := restoresOf(hooksCaches)
+		if err != nil {
+			return "", err
+		}
+		steps := applyForgeFiles(stripDescription(block))
+		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, restores: restores, trimGoPaths: buildsGo(hooksCaches)}
 		if keepHooks {
-			hookSteps, err := applyHooks(applyForgeFiles(stripDescription(block)), hooks)
+			hookSteps, err := applyHooks(steps, hooks)
 			if err != nil {
 				return "", err
 			}
-			restores, err := restoresOf(hooksCaches)
-			if err != nil {
-				return "", err
-			}
-			job := workflowJob{
-				name: HooksJob, title: blockTitle(block), checkout: shared, restores: restores,
-				block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...), trimGoPaths: buildsGo(hooksCaches),
-			}
+			job.block = joinSteps(append(slices.Clone(hookSetups), hookSteps)...)
 			callerJobs = append(callerJobs, callerJob{job, runners.Hooks})
-			hooks = nil
+			validatedHooks = nil
 		} else {
-			// The section was written against the hooks job's tools: each stack's
-			// setup, then the uv and Node the hooks block installs first.
-			tools, err := stepsBefore(stripDescription(block), hooksOwnStepsStart)
-			if err != nil {
-				return "", fmt.Errorf("the %s block: %w", HooksJob, err)
-			}
-			sectionCaches := hooksSectionCaches(categories)
-			restores, err := restoresOf(sectionCaches)
+			// The section was written to follow the hooks job, so its job is the
+			// hooks job without the hooks: each stack's setup, then every step of
+			// the block ahead of the one that runs a hook, such as the fetch of
+			// the base commit.
+			setup, err := stepsAheadOfHooks(steps)
 			if err != nil {
 				return "", err
 			}
-			afterJobs = append(afterJobs, callerJob{workflowJob{
-				name: AfterJobName(HooksJob), title: sectionTitle(customSections["after:"+HooksJob], blockTitle(block)),
-				checkout: shared, restores: restores, block: joinSteps(append(slices.Clone(hookSetups), withoutLeadingComment(tools))...),
-				trimGoPaths: buildsGo(sectionCaches), afterJob: HooksJob,
-			}, runners.Hooks})
+			job.name, job.title, job.afterJob = AfterJobName(HooksJob), sectionTitle(customSections["after:"+HooksJob], job.title), HooksJob
+			job.block = joinSteps(append(slices.Clone(hookSetups), withoutLeadingComment(setup))...)
+			afterJobs = append(afterJobs, callerJob{job, runners.Hooks})
 		}
 	}
 
 	// This workflow's own push run on main fills the main scope's caches only
-	// where the call passes a job that restores one. Elsewhere that run would
-	// hold a runner and fill nothing, so the caller gets no job for it. Where a
-	// release validates main and the push run fills the caches, it fills them
-	// alone, and every job of the validation skips it.
-	fills := caches && fillsMainCaches(stacks, hooks)
+	// where some job restores one: a job of the call, or one the caller keeps.
+	// Elsewhere that run would hold a runner and fill nothing, so the caller
+	// gets no job for it. Where a release validates main and the push run fills
+	// the caches, it fills them alone, and every job of the validation skips it.
+	fills := caches && fillsMainCaches(warmed.stacks, hooks)
 	skipsOwnPushRun := fills && releaseGated == Gated
 	var keptLines []string
 	for _, job := range append(callerJobs, afterJobs...) {
@@ -1056,43 +1073,47 @@ func Generate(
 		"    permissions:",
 	)
 	lines = append(lines, permissionLines(validateScopes, "      ", false)...)
-	facts := []string{
-		"    with:",
-		"      stacks: " + yamlSingleQuoted(jsonOf(stacks)),
+	facts := func(call *callComponents, hooks []string) []string {
+		facts := []string{
+			"    with:",
+			"      stacks: " + yamlSingleQuoted(jsonOf(call.stacks)),
+		}
+		if len(call.pr) > 0 {
+			facts = append(facts, "      components: "+onMainOr(jsonOf(call.main), jsonOf(call.pr)))
+		}
+		if len(hooks) > 0 {
+			facts = append(facts, "      hooks: "+yamlSingleQuoted(jsonOf(hooks)))
+		}
+		if terraformCLI != "" {
+			facts = append(facts, "      terraform-cli: "+terraformCLI)
+		}
+		if highest != "" {
+			facts = append(facts, fmt.Sprintf("      uv-python: %q", highest))
+		}
+		facts = append(facts, "      runs-on: "+runners.labelsInput(runners.Jobs))
+		if runners.Hooks != runners.Jobs {
+			facts = append(facts, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
+		}
+		if caches {
+			facts = append(facts, "      "+CacheRegistryInput+": "+interpolated("vars."+CacheRegistryVariable))
+		}
+		return facts
 	}
-	if len(prComponents) > 0 {
-		facts = append(facts, "      components: "+onMainOr(jsonOf(mainComponents), jsonOf(prComponents)))
-	}
-	if len(hooks) > 0 {
-		facts = append(facts, "      hooks: "+yamlSingleQuoted(jsonOf(hooks)))
-	}
-	if terraformCLI != "" {
-		facts = append(facts, "      terraform-cli: "+terraformCLI)
-	}
-	if highest != "" {
-		facts = append(facts, fmt.Sprintf("      uv-python: %q", highest))
-	}
-	facts = append(facts, "      runs-on: "+runners.labelsInput(runners.Jobs))
-	if runners.Hooks != runners.Jobs {
-		facts = append(facts, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
-	}
-	if caches {
-		facts = append(facts, "      "+CacheRegistryInput+": "+interpolated("vars."+CacheRegistryVariable))
-	}
-	lines = append(lines, facts...)
+	lines = append(lines, facts(validated, validatedHooks)...)
 	if fills {
 		lines = append(lines,
 			"",
 			"  # On main, this workflow's own push run fills the main scope's cache",
-			"  # archives in a call of their own. A release calling this workflow skips",
-			"  # the job, so the release never waits for them.",
+			"  # archives in a call of their own. It is passed every component and hook,",
+			"  # because a job kept here restores the same archives. A release calling",
+			"  # this workflow skips the job, so the release never waits for them.",
 			"  "+MainCachesJob+":",
 			"    if: "+interpolated(ownPushRun+" && "+onMain),
 			"    uses: "+uses,
 			"    permissions:",
 		)
 		lines = append(lines, permissionLines(validateScopes, "      ", false)...)
-		lines = append(lines, facts...)
+		lines = append(lines, facts(warmed, hooks)...)
 		lines = append(lines, "      "+MainCachesOnlyInput+": true")
 	}
 	lines = append(lines, keptLines...)
@@ -1215,28 +1236,33 @@ func sectionTitle(section, jobTitle string) string {
 	return "Steps after " + jobTitle
 }
 
-// pythonTestStep names the python block's step that runs the tests. Every
-// step ahead of it installs uv and syncs the project.
+// pythonTestStep names the step of the python block, and of the floors block,
+// that runs the tests. Every step ahead of it puts the environment the tests
+// run in in place.
 const pythonTestStep = "Test"
 
-// hooksOwnStepsStart names the hooks block's first step after the uv and Node
-// that it installs for the hooks.
-const hooksOwnStepsStart = "Restore the pre-commit cache"
-
-// sectionSetup is what a component's after: section job sets up before the
-// section's steps, which were written to follow the component's own job: the
-// stack's setup, or, for python, whose block installs its own tools, every
-// step ahead of the tests.
-func sectionSetup(c declaredComponent, own Runner) (string, error) {
+// sectionSetup is what the job of job's after: section sets up before the
+// section's steps, which were written to follow job, one of c's: the stack's
+// setup, or, for python, whose blocks install their own tools, every step of
+// job's own block ahead of the tests.
+func sectionSetup(blocksFS fs.FS, c declaredComponent, job string, own Runner) (string, error) {
 	if c.setup != "" {
 		return applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own), nil
 	}
 	if c.category != config.StackPython {
 		return "", nil
 	}
-	setup, err := stepsBefore(stripDescription(c.checks), pythonTestStep)
+	name, block := c.category, c.checks
+	if job == FloorsJobName(c.Component) {
+		floors, err := loadBlock(blocksFS, pythonFloorsBlock)
+		if err != nil {
+			return "", err
+		}
+		name, block = pythonFloorsBlock, floors
+	}
+	setup, err := stepsBefore(stripDescription(block), pythonTestStep)
 	if err != nil {
-		return "", fmt.Errorf("the %s block: %w", c.category, err)
+		return "", fmt.Errorf("the %s block: %w", name, err)
 	}
 	return setup, nil
 }
@@ -1251,20 +1277,6 @@ func categoriesOf(declared []declaredComponent) []string {
 		}
 	}
 	return categories
-}
-
-// hooksSectionCaches are the caches that an after:hooks section's job
-// restores: uv, which it installs as the hooks job does, and those of each
-// declared stack, which it sets up. pre-commit's and golangci-lint's are read
-// by the hooks alone.
-func hooksSectionCaches(categories []string) []cachedTool {
-	wanted := map[string]bool{"uv": true}
-	for _, category := range categories {
-		for _, tool := range stackCaches[category] {
-			wanted[tool.name] = true
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(hooksCaches), func(tool cachedTool) bool { return !wanted[tool.name] })
 }
 
 // buildsGo reports whether a job restoring tools builds Go, which it does where
@@ -1417,8 +1429,8 @@ type workflowJob struct {
 	// restores are the main scope's cache restores, run right after checkout,
 	// so a before: section's tools read the restored caches too.
 	restores string
-	// trimGoPaths builds Go with -trimpath, as the shared workflow does, so the
-	// job's build keys match the main scope's go-build archive.
+	// trimGoPaths builds Go with goBuildFlags, as the shared workflow does, so
+	// the job's build keys match the main scope's go-build archive.
 	trimGoPaths bool
 	// afterJob names the generated job whose after: section this job runs,
 	// behind the validate job that runs the generated job. It is "" for a job
@@ -1467,7 +1479,7 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 		env = append(env, fmt.Sprintf("      UV_PYTHON: %q", j.uvPython))
 	}
 	if j.trimGoPaths {
-		env = append(env, "      GOFLAGS: -trimpath")
+		env = append(env, "      GOFLAGS: "+goBuildFlags)
 	}
 	if len(env) > 0 {
 		lines = append(append(lines, "    env:"), env...)
@@ -1707,6 +1719,16 @@ func joinSteps(blocks ...string) string {
 
 // hookPlaceholder marks the hooks block's step that becomes one step per hook.
 const hookPlaceholder = "{{hook}}"
+
+// stepsAheadOfHooks is every step of the hooks block ahead of the one naming
+// hookPlaceholder: all that the hooks job sets up before it runs a hook.
+func stepsAheadOfHooks(block string) (string, error) {
+	before, _, ok := splitAtStep(block, func(line string) bool { return strings.Contains(line, hookPlaceholder) })
+	if !ok {
+		return "", fmt.Errorf("the %s block has no step naming %s", HooksJob, hookPlaceholder)
+	}
+	return before, nil
+}
 
 // applyHooks repeats the hooks block's hook step once per hook, a blank line
 // apart. That step runs from the first line naming hookPlaceholder to the next
