@@ -753,9 +753,11 @@ disagree with it. The shared workflow is passed a package twice, once with the m
 once without, so its Linux build is tested too. Each swift job's name ends with its runner, because
 the two entries share a directory. A repo declared private is refused, because GitHub bills its
 macOS minutes, and so is a declaration with no `runners.macos`. The swift setup selects
-`/Applications/Xcode_<xcode pin>.app` on macOS and unpacks swift.org's archive on Linux. It then
+`/Applications/Xcode_<xcode pin>.app` on macOS and unpacks swift.org's archive on Linux. swift.org
+is the archive's host, so a mirror that serves github.com alone falls back to it. It then
 fails where `swift --version` is not the `swift` pin, so the Xcode pin and the Swift pin name one
-release. The archive downloads in seconds on a hosted runner, so no cache holds it. A package's
+release. The archive downloads in seconds on a hosted runner, so no cache holds it. XcodeGen's zip
+holds a universal binary, so its one `sha256` serves both architectures. A package's
 SwiftPM clones are cached on its `Package.resolved`, which `hostedCacheKeyFiles` names.
 
 `ForeignRunners` accepts a custom job asking for the pool with any label of the vocabulary, or a

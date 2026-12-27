@@ -17,13 +17,26 @@
           key: swiftpm-${{ runner.os }}-${{ hashFiles('{{dir}}/Package.resolved') }}
 
       # XcodeGen's release zip, checked against the sha256 the declaration
-      # records. It holds the binary beside the setting presets it reads.
+      # records. It holds the binary beside the setting presets it reads. The
+      # binary is universal, so one asset and one sha256 serve both
+      # architectures. The download reads the runner's release mirror first
+      # where DOWNLOAD_MIRROR names one, and github.com where it names none or
+      # the mirror fails.
       - name: Install XcodeGen
         if: hashFiles('{{dir}}/project.yml') != ''
         run: |
           xcodegen_version="{{pin}}"
           xcodegen_sha256="{{pin}}"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+
+          download_release_asset() {
+            if [ -n "${DOWNLOAD_MIRROR:-}" ] &&
+              curl -fsSL --retry 3 -o "$1" "$DOWNLOAD_MIRROR/${2#https://}"; then
+              return
+            fi
+            curl -fsSL --retry 3 -o "$1" "$2"
+          }
+
+          download_release_asset "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${xcodegen_version}/xcodegen.zip"
           echo "${xcodegen_sha256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
