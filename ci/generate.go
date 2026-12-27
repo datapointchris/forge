@@ -1695,8 +1695,10 @@ var answersFromTheBox = []string{"refcheck"}
 // whether a standard block or the repo's own custom section put it there. It
 // leaves out each id under the config's `ci: skip`, as pre-commit.ci does. That
 // is where a repo names a hook that needs a workstation, such as one that drives
-// an editor or a local stack. Generate drops from the list each hook
-// runInFullByStackJob names for a stack job it emits.
+// an editor or a local stack. It also names a hook that runs a suite one of the
+// repo's stack jobs runs in full, such as a pytest hook beside the python job.
+// Generate drops from the list each standard hook runInFullByStackJob names for
+// a stack job it emits.
 //
 // A hook off the pre-commit stage grades something a pushed tree does not
 // carry, such as a commit message. A hook in answersFromTheBox runs only at

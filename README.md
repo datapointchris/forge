@@ -208,11 +208,12 @@ passes the repo's stacks, components and hooks as inputs. A job whose own steps 
 first stays whole in the caller. Steps a repo runs after a job's checks get a caller job of their
 own, which waits for the call. Each declared
 component with checks of its own gets one job, holding what no hook runs, such as its full test
-suite, a vulnerability scan or a build. One more job, `hooks`, runs the standard hooks from the
-committed pre-commit config that can grade a pushed tree. So it leaves out any hook off the
-`pre-commit` stage, such as a commit-message check, and refcheck, which tests paths against the
-machine it runs on. It also leaves out a hook that a component's own job already runs in full, such
-as the short Go tests. CI runs the hooks themselves rather than copies of their checks, because a
+suite, a vulnerability scan or a build. One more job, `hooks`, runs the hooks from the committed
+pre-commit config that can grade a pushed tree, the repo's own custom hooks among them. So it
+leaves out any hook off the `pre-commit` stage, such as a commit-message check, and refcheck, which
+tests paths against the machine it runs on. It also leaves out a standard hook that a component's
+own job already runs in full, such as the short Go tests, and each hook the config's `ci: skip`
+names. CI runs the hooks themselves rather than copies of their checks, because a
 copy pinning a different release passes what the hook fails. Each stack's job first reads a
 project file, such as `pyproject.toml` or `go.mod`. Where the component's directory lacks it, the
 die holds the workflow back. A missing `.nvmrc` holds it back the same way. A job that cannot start would fail every push.
@@ -245,14 +246,20 @@ What forge refuses to overwrite:
 # > custom:after:all - Description
 ```
 
-- **A `ci:` mapping.** pre-commit.ci's top-level key is the repo's, and regeneration writes it back
-  above `repos:`. Its `skip` lists each hook that needs a workstation, such as one that drives an
-  editor or a local stack, so CI leaves it out. A reason goes in a comment inside the mapping.
+- **A top-level key forge does not write.** forge writes `fail_fast`, `default_stages`, `exclude`
+  and `repos`, and regeneration writes every other top-level key back above `repos:`. The usual one
+  is pre-commit.ci's `ci:`. Its `skip` lists each hook that CI leaves out. One kind needs a
+  workstation, such as a hook that drives an editor or a local stack. The other kind runs a suite
+  that a stack job already runs in full, such as a `pytest` hook beside the python job. A reason
+  goes in a comment inside the mapping.
 
 ```yaml
 ci:
-  # Drives a headless Neovim, which no runner installs.
-  skip: [nvim-specs]
+  skip:
+    # Drives a headless Neovim, which no runner installs.
+    - nvim-specs
+    # The python job runs the same suite.
+    - pytest
 ```
 
 Blocks name no version. Every rev, action version, language floor and binary pin comes from the

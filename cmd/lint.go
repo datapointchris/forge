@@ -29,6 +29,7 @@ Three kinds of hook are not run:
   - A hook at another stage, such as one that reads the commit message.
   - A hook the config's top-level ci: skip names. That is where a repo names a
     hook needing a workstation, such as one driving an editor or a local stack.
+    It also names a hook running a suite that a stack job in CI runs in full.
 
 The repo's generated CI chooses its hooks by the same rule, with one more left
 out. In a repo with a Go component, its Go job runs the tests that

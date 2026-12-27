@@ -35,11 +35,6 @@ var (
 	topKeyRE    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*:`)
 )
 
-// ciKey is pre-commit.ci's top-level key. Its `skip` names the hooks CI leaves
-// out, which generated CI reads too, so the key is the repo's and survives
-// every regeneration.
-const ciKey = "ci:"
-
 // JobHeader matches a workflow job key: two spaces, a name, a colon, nothing
 // after it. Job keys are the only thing at that indent in a generated workflow.
 //
@@ -381,8 +376,8 @@ func suffixHookNames(content, suffix string) string {
 // A section runs from its marker to the next marker, the next job key, a
 // top-level key, or the end of the text. JobHeader says why the job key is
 // there and wholeScope says which section it does not apply to. A top-level key
-// below the last section, such as a repo's `ci:`, is the config's own rather
-// than the section's, and CISection reads it.
+// below the last section belongs to the config rather than the section.
+// RepoTopLevelKeys carries it, with every other key Generate does not write.
 func ExtractCustomSections(configText string) map[string]string {
 	sections := make(map[string]string)
 	var currentKey string
@@ -415,25 +410,6 @@ func ExtractCustomSections(configText string) map[string]string {
 
 	closeSection()
 	return sections
-}
-
-// CISection is a config's top-level `ci:` mapping as the repo wrote it: the key
-// line and every indented or blank line below it, comments included. It is ""
-// where the config has none.
-func CISection(configText string) string {
-	var section []string
-	for _, line := range strings.Split(configText, "\n") {
-		switch {
-		case strings.HasPrefix(line, ciKey):
-			section = []string{line}
-		case section == nil:
-		case strings.TrimSpace(line) == "" || indentOf(line) > 0:
-			section = append(section, line)
-		default:
-			return joinTrimTrailing(section)
-		}
-	}
-	return joinTrimTrailing(section)
 }
 
 // GetCustomHookIDs collects all hook IDs defined in custom sections.
@@ -565,9 +541,9 @@ type Observed struct {
 	Scripts []string
 	// GoSemanticRelease is whether a workflow invokes go-semantic-release.
 	GoSemanticRelease bool
-	// CISection is the config's own `ci:` mapping, from CISection, written back
-	// as it stands.
-	CISection string
+	// RepoTopLevelKeys is the config's own top-level keys, from
+	// RepoTopLevelKeys, written back as they stand.
+	RepoTopLevelKeys string
 }
 
 // Generate composes a .pre-commit-config.yaml from blocks and custom sections.
@@ -629,8 +605,8 @@ func Generate(
 	if declared.Exclude != "" {
 		lines = append(lines, fmt.Sprintf("exclude: %s", declared.Exclude))
 	}
-	if observed.CISection != "" {
-		lines = append(lines, observed.CISection)
+	if observed.RepoTopLevelKeys != "" {
+		lines = append(lines, observed.RepoTopLevelKeys)
 	}
 	lines = append(lines, "repos:")
 

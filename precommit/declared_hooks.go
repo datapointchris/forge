@@ -58,9 +58,10 @@ func ReadDeclared(config string) (Declared, error) {
 // RunsAt reports whether hook runs at stage, as pre-commit decides it: the
 // hook's own stages, else the config's default_stages, else every stage.
 //
-// A remote hook's manifest can name stages the config does not, and only its
-// repo says so. forge writes every standard hook's stages into its block, so
-// that gap is a custom remote hook's alone.
+// RunsAt reads the config alone. Where the config names no stages for a remote
+// hook, pre-commit takes them from the hook repo's manifest before
+// default_stages. So a remote hook whose manifest leaves out stage reads as
+// running there.
 func (d Declared) RunsAt(hook DeclaredHook, stage string) bool {
 	stages := hook.Stages
 	if len(stages) == 0 {

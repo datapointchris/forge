@@ -117,7 +117,7 @@ func TestTheCallerPassesTheRepoOwnHooksLessItsCISkip(t *testing.T) {
 	components := comps("python", ".")
 	cfg, err := precommit.Generate(os.DirFS("../pre-commit/blocks"), testManifest(t),
 		&config.Toolchain{Components: components}, map[string]string{"after:all": ownHooks},
-		precommit.Observed{Versioning: precommit.Versioned, CISection: "ci:\n  # Drives a headless editor.\n  skip: [editor-specs]"})
+		precommit.Observed{Versioning: precommit.Versioned, RepoTopLevelKeys: "ci:\n  # Drives a headless editor.\n  skip: [editor-specs]"})
 	if err != nil {
 		t.Fatalf("precommit.Generate: %v", err)
 	}

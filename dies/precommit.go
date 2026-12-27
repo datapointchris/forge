@@ -343,6 +343,9 @@ type owedPreCommit struct {
 	basis          maintenance
 	customSections map[string]string
 	observed       precommit.Observed
+	// unreadable is why the existing config does not parse. The keys it holds
+	// outside forge's own then cannot be carried, so nothing is written over it.
+	unreadable error
 	// wanted is "" where the basis is not applicable.
 	wanted string
 }
@@ -367,11 +370,13 @@ func preCommitOwed(ctx context.Context, t reconcile.Target) (owedPreCommit, erro
 	if err != nil {
 		return owedPreCommit{}, fmt.Errorf("listing the tracked files for the script hooks: %w", err)
 	}
+	repoKeys, err := precommit.RepoTopLevelKeys(owed.existing)
+	owed.unreadable = err
 	owed.observed = precommit.Observed{
 		Versioning:        precommit.Versioning(t.Versioned()),
 		Scripts:           scripts,
 		GoSemanticRelease: ci.InvokesGoSemanticRelease(t.Repo.Path),
-		CISection:         precommit.CISection(owed.existing),
+		RepoTopLevelKeys:  repoKeys,
 	}
 	owed.wanted, err = precommit.Generate(blocksFS, t.Assets.Manifest, owed.declared, owed.customSections, owed.observed)
 	if err != nil {
@@ -392,6 +397,11 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 	}
 
 	state := preCommitState{basis: owed.basis, config: readGenerated(root, precommit.ConfigPath, wanted)}
+	if owed.unreadable != nil {
+		state.blockers = append(state.blockers, blocker(precommit.ConfigPath,
+			fmt.Sprintf("%s has YAML that does not parse (%v); expected a config pre-commit can read",
+				precommit.ConfigPath, owed.unreadable)))
+	}
 
 	// Unmarked hooks abort a real sync rather than being destroyed. Surfacing
 	// them is the whole point: the fix is adding markers, not letting the sync

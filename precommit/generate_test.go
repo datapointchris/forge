@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -365,34 +364,48 @@ func TestRoundtripPreservesCustom(t *testing.T) {
 	}
 }
 
-// A repo's ci: names the hooks CI skips, so a regeneration keeps it whole and
-// once, whether it sat above repos: or below the after:all section.
-func TestARepoCISectionSurvivesRegeneration(t *testing.T) {
+// A repo writes its own top-level keys by hand, and its ci: names the hooks CI
+// skips, so `forge repos apply precommit` keeps each key whole and once. The
+// cases are a ci: list holding a skip reason at column zero, a flow list closed
+// at column zero, and a key a person put below the after:all section.
+func TestARepoTopLevelKeySurvivesRegeneration(t *testing.T) {
 	blocks := makeTestBlocks()
-	section := "ci:\n  # Drives a headless editor.\n  skip:\n    - editor-specs"
 	after := "# > custom:after:all - Editor specs\n" +
 		"  - repo: local\n" +
 		"    hooks:\n" +
 		"      - id: editor-specs"
-	for name, existing := range map[string]string{
-		"above repos": "fail_fast: true\n" + section + "\nrepos:\n\n" + after + "\n",
-		"below after": "fail_fast: true\nrepos:\n\n" + after + "\n\n" + section + "\n",
+	commentedList := "ci:\n  skip:\n    - editor-specs\n# needs the local stack\n    - stack-e2e"
+	flowList := "ci:\n  skip: [editor-specs,\n]"
+	languages := "default_language_version:\n  python: python3.13"
+	for name, c := range map[string]struct{ existing, key string }{
+		"a ci: list with a column-zero comment, above repos": {
+			"fail_fast: true\n" + commentedList + "\nrepos:\n\n" + after + "\n", commentedList,
+		},
+		"a ci: flow list closed at column zero, below after:all": {
+			"fail_fast: true\nrepos:\n\n" + after + "\n\n" + flowList + "\n", flowList,
+		},
+		"default_language_version below after:all": {
+			"fail_fast: true\nrepos:\n\n" + after + "\n" + languages + "\n", languages,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			config, err := Generate(blocks, testToolchain(t), detected("python"), ExtractCustomSections(existing),
-				Observed{Versioning: Versioned, CISection: CISection(existing)})
+			keys, err := RepoTopLevelKeys(c.existing)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Count(config, section); got != 1 {
-				t.Errorf("the ci: section appears %d times, want 1:\n%s", got, config)
-			}
-			declared, err := ReadDeclared(config)
+			config, err := Generate(blocks, testToolchain(t), detected("python"), ExtractCustomSections(c.existing),
+				Observed{Versioning: Versioned, RepoTopLevelKeys: keys})
 			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(config, c.key); got != 1 {
+				t.Errorf("the key appears %d times, want 1:\n%s", got, config)
+			}
+			if _, err := ReadDeclared(config); err != nil {
 				t.Fatalf("the config does not parse: %v\n%s", err, config)
 			}
-			if !slices.Equal(declared.CISkip, []string{"editor-specs"}) || !contains(getHookIDs(config), "editor-specs") {
-				t.Errorf("CISkip = %v, hooks = %v", declared.CISkip, getHookIDs(config))
+			if !contains(getHookIDs(config), "editor-specs") {
+				t.Errorf("hooks = %v, want editor-specs kept", getHookIDs(config))
 			}
 		})
 	}
