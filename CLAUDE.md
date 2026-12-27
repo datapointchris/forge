@@ -777,7 +777,10 @@ that runner. The ci die tells an app from a package by the `project.yml` in its 
 `ci.SwiftAppProject`. That is detection against the declared-never-detected rule, deliberately: the
 file already says which one the directory is, and a registry field would be a second copy that can
 disagree with it. The shared workflow is passed a package twice, once with the macOS `runs-on` and
-once without, so its Linux build is tested too. Each swift job's name ends with its runner, because
+once without, so its Linux build is tested too. `swift test` builds for the runner's own platform
+and compiles no `#if os(iOS)` code. So where `Package.swift` declares iOS, the macOS job also runs
+`xcodebuild build` for the iOS Simulator, on the `<name>-Package` scheme where `xcodebuild -list`
+offers one, and otherwise on the package's own. Each swift job's name ends with its runner, because
 the two entries share a directory. A custom section in such a package's job is refused. A job kept
 in the caller is one job on one runner, so keeping it would drop the Linux run without a word. The
 section belongs in a self-contained `after:all` job instead. A repo declared private is refused,
