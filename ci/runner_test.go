@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/datapointchris/forge/config"
 )
 
 // runsOnLines returns every runs-on value in a generated workflow.
@@ -410,5 +412,42 @@ func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	}
 	if _, err := Everywhere(Hosted(manifest)).WithReleaseRuns("app", true); err == nil {
 		t.Error("release sets were accepted on a hosted runner, where the job would queue for a day")
+	}
+}
+
+// A swift package's tests run on macOS and again on Linux, and an app's on
+// macOS alone. A package that lost its Linux entry would still pass, so only
+// this names it. The macOS image is hosted, so a private repo is refused.
+func TestASwiftPackageRunsOnMacOSAndLinuxAndAnAppOnMacOSAlone(t *testing.T) {
+	manifest := testManifest(t)
+	components := comps("swift", "ios", "swift", "package")
+	isApp := func(component config.Component) bool { return component.Dir == "ios" }
+	runners, err := Everywhere(Hosted(manifest)).WithSwift("app", manifest, components, isApp)
+	if err != nil {
+		t.Fatalf("WithSwift: %v", err)
+	}
+	workflow, err := Generate(os.DirFS("blocks"), manifest, components, "", nil, Ungated, nil, runners)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var parsed struct {
+		Jobs map[string]struct {
+			With map[string]string `yaml:"with"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+		t.Fatalf("the workflow does not parse: %v", err)
+	}
+	want := fmt.Sprintf(`{"swift":[{"dir":"ios","runs-on":["%[1]s"]},{"dir":"package","runs-on":["%[1]s"]},{"dir":"package"}]}`, manifest.MacOSRunner)
+	if got := parsed.Jobs[ValidateJob].With["components"]; got != want {
+		t.Errorf("components = %s, want %s", got, want)
+	}
+
+	private, err := RunnersFor(true, nil, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := private.WithSwift("app", manifest, components, isApp); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Errorf("WithSwift on a private repo = %v, want a refusal naming it private", err)
 	}
 }

@@ -174,7 +174,10 @@ func TestEachComponentGetsTheJobsGenerateNamesForIt(t *testing.T) {
 	}
 	for _, stack := range jobs {
 		t.Run(stack, func(t *testing.T) {
-			inputs := map[string]any{"components": fmt.Sprintf(`{%q: [{"dir": "."}, {"dir": "api"}], "elsewhere": [{"dir": "other"}]}`, stack)}
+			inputs := map[string]any{
+				"components": fmt.Sprintf(`{%q: [{"dir": "."}, {"dir": "api"}], "elsewhere": [{"dir": "other"}]}`, stack),
+				"runs-on":    hostedRunner(t).labelsJSON(),
+			}
 			var got []string
 			for _, job := range shared.Jobs {
 				if job.Strategy.Matrix.Component == "" {

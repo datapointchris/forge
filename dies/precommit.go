@@ -223,8 +223,8 @@ func strandedToolConfigs(root string, basis maintenance) []reconcile.Change {
 // portfolio differ from the current template is one rewritten comment paragraph,
 // with every key identical. A person adjusting a config changes a setting, so
 // comparing the settings is what separates the two cases. Every one of these
-// formats comments with #, which is the same property that lets them carry the
-// marker at all.
+// formats comments with # or //, which is the same property that lets them
+// carry the marker at all.
 //
 // Anything else is a file forge cannot account for. It is reported, and the
 // finding carries the two ways out.
@@ -246,7 +246,7 @@ func settings(body string) string {
 	var kept []string
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
 			continue
 		}
 		kept = append(kept, trimmed)
@@ -458,7 +458,7 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 		// reason to stop deploying the others.
 		if unattributable(root, tool.Rel, want) {
 			state.blockers = append(state.blockers, blockerWithFix(tool.Rel,
-				fmt.Sprintf("%s has no %s marker and differs from forge's template; expected the template", tool.Rel, managedMark),
+				fmt.Sprintf("%s has no %s marker and differs from forge's template; expected the template", tool.Rel, markOf(want)),
 				fmt.Sprintf("delete %s and run apply to take the template", tool.Rel)))
 			continue
 		}
@@ -849,4 +849,13 @@ func firstLineOf(path string) string {
 	n, _ := file.Read(buf)
 	line, _, _ := strings.Cut(string(buf[:n]), "\n")
 	return strings.TrimRight(line, "\r")
+}
+
+// markOf is the marker on template's first line, which is the one a file at
+// its path carries.
+func markOf(template string) string {
+	if strings.HasPrefix(template, managedMarkJSON5) {
+		return managedMarkJSON5
+	}
+	return managedMark
 }

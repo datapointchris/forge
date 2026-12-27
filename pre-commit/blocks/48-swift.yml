@@ -1,0 +1,15 @@
+  # Swift
+  #
+  # swift-format as the toolchain's own `swift format` subcommand, never a
+  # swift-format binary. Xcode's command-line tools put no swift-format on
+  # PATH, and the toolchain's copy is the pinned Swift release on every desk
+  # and in CI. It reads the .swift-format forge deploys. lint never rewrites a
+  # file, and --strict fails on a warning as well as an error. So a failed
+  # commit is fixed with `swift format format --in-place --recursive <dir>`.
+  - repo: local
+    hooks:
+      - id: swift-format
+        name: swift format lint
+        entry: swift format lint --strict --parallel
+        language: system
+        types: [swift]

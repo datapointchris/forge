@@ -47,24 +47,30 @@ const workflowsDir = ".github/workflows"
 // The ci die refuses to write the workflow where it is missing.
 const NodeVersionFile = ".nvmrc"
 
-// projectFiles names, per category, the file in a component's directory that
-// its job's first step reads, and fails without.
-var projectFiles = map[string]string{
-	config.StackGo:     "go.mod",         // setup-go's go-version-file
-	config.StackPython: "pyproject.toml", // uv sync
-	config.StackRust:   "Cargo.toml",     // cargo build
-	config.StackVue:    "package.json",   // npm run build, for a node component too
+// SwiftAppProject is the XcodeGen spec in a swift app's directory, which its
+// Xcode project is generated from. A swift component whose directory lacks it
+// is a package, built from its Package.swift.
+const SwiftAppProject = "project.yml"
+
+// projectFiles names, per category, the files in a component's directory that
+// its job's first step reads, and fails without. A swift job reads either one.
+var projectFiles = map[string][]string{
+	config.StackGo:     {"go.mod"},                         // setup-go's go-version-file
+	config.StackPython: {"pyproject.toml"},                 // uv sync
+	config.StackRust:   {"Cargo.toml"},                     // cargo build
+	config.StackSwift:  {SwiftAppProject, "Package.swift"}, // xcodegen generate, or swift test
+	config.StackVue:    {"package.json"},                   // npm run build, for a node component too
 }
 
-// ProjectFile is the repo-relative path that the component's job reads first,
-// or false where its stack's job reads none. The ci die refuses to write the
-// workflow where it is missing.
-func ProjectFile(component config.Component) (string, bool) {
-	name, ok := projectFiles[precommit.StackToCategory(component.Stack)]
-	if !ok {
-		return "", false
+// ProjectFiles are the repo-relative paths that the component's job reads
+// first, any one of which it runs from, or none where its stack's job reads
+// none. The ci die refuses to write the workflow where none is present.
+func ProjectFiles(component config.Component) []string {
+	var paths []string
+	for _, name := range projectFiles[precommit.StackToCategory(component.Stack)] {
+		paths = append(paths, filepath.Join(component.Dir, name))
 	}
-	return filepath.Join(component.Dir, name), true
+	return paths
 }
 
 // ActionlintConfigPath is where jactionlint reads the configuration file it
@@ -216,8 +222,13 @@ type Runners struct {
 	Jobs  Runner
 	Hooks Runner
 	// Components is the runner of each component that declares runner labels,
-	// by JobName. Every other component's jobs take Jobs.
+	// and of each swift component, by JobName. Every other component's jobs
+	// take Jobs.
 	Components map[string]Runner
+	// AlsoOnJobs names, by JobName, each component whose jobs run on Jobs as
+	// well as on their own runner: a swift package, whose tests run on macOS
+	// and again on the hosted Ubuntu image.
+	AlsoOnJobs map[string]bool
 	// Release says the repo keeps -release sets, so each job's runs on main ask
 	// ReleaseLabel in place of RunnerLabel.
 	Release bool
@@ -267,8 +278,52 @@ func (r Runners) WithComponentLabels(repo string, components []config.Component)
 	return r, nil
 }
 
+// WithSwift sends each swift component's jobs to the hosted macOS image the
+// declaration pins, and a package's jobs to Jobs as well. isApp reports
+// whether a component's directory holds SwiftAppProject. repo names the
+// registry row in each refusal. The macOS image is hosted, so a repo declared
+// private is refused, as is a declaration that pins no macOS image.
+func (r Runners) WithSwift(repo string, manifest *toolchain.Toolchain, components []config.Component, isApp func(config.Component) bool) (Runners, error) {
+	for _, component := range components {
+		if component.Stack != config.StackSwift {
+			continue
+		}
+		named := fmt.Sprintf("%s declares the swift component %s", repo, JobName(component))
+		if r.Jobs.IsSelfHosted() {
+			return Runners{}, fmt.Errorf("%s and is declared private; its job runs on GitHub's hosted macOS image, which bills a private repo's minutes", named)
+		}
+		if manifest.MacOSRunner == "" {
+			return Runners{}, fmt.Errorf("%s, and the versions file pins no runners.macos for its job to run on", named)
+		}
+		r.Components = maps.Clone(r.Components)
+		if r.Components == nil {
+			r.Components = map[string]Runner{}
+		}
+		r.Components[JobName(component)] = Runner(manifest.MacOSRunner)
+		if isApp(component) {
+			continue
+		}
+		r.AlsoOnJobs = maps.Clone(r.AlsoOnJobs)
+		if r.AlsoOnJobs == nil {
+			r.AlsoOnJobs = map[string]bool{}
+		}
+		r.AlsoOnJobs[JobName(component)] = true
+	}
+	return r, nil
+}
+
+// runnersOf is each runner a component's jobs run on: its own, then Jobs where
+// AlsoOnJobs names the component.
+func (r Runners) runnersOf(component config.Component) []Runner {
+	own := r.ForComponent(component)
+	if r.AlsoOnJobs[JobName(component)] && own != r.Jobs {
+		return []Runner{own, r.Jobs}
+	}
+	return []Runner{own}
+}
+
 // ForComponent is the runner a component's generated jobs take: its own where
-// WithComponentLabels chose one, and Jobs otherwise.
+// WithComponentLabels or WithSwift chose one, and Jobs otherwise.
 func (r Runners) ForComponent(component config.Component) Runner {
 	if own, ok := r.Components[JobName(component)]; ok {
 		return own
@@ -353,12 +408,16 @@ func (r Runner) JSON() string {
 // labelsJSON is the runner as a JSON array of labels, a hosted image's one
 // label included.
 func (r Runner) labelsJSON() string {
-	labels := r.labels()
-	if labels == nil {
-		labels = []string{string(r)}
-	}
-	encoded, _ := json.Marshal(labels)
+	encoded, _ := json.Marshal(r.labelNames())
 	return string(encoded)
+}
+
+// labelNames is the runner's labels, a hosted image's one label included.
+func (r Runner) labelNames() []string {
+	if labels := r.labels(); labels != nil {
+		return labels
+	}
+	return []string{string(r)}
 }
 
 // Everywhere puts every generated job on one runner.
@@ -429,7 +488,9 @@ func yamlSingleQuoted(value string) string {
 // jactionlint knows the hosted images that existed at its release, so a pinned
 // image newer than the pinned jactionlint is reported as an unknown label. The
 // self-hosted pool is on no list at all. Either one fails the repo's
-// jactionlint hook on the next commit.
+// jactionlint hook on the next commit. So the hosted image is declared, and
+// beside it the macOS image, which a hand-written job such as a TestFlight
+// upload asks for.
 //
 // The pool is declared only where the repo takes the self-hosted runner.
 // jactionlint 1 then refuses a public repo's hand-written job asking for the
@@ -457,6 +518,9 @@ func yamlSingleQuoted(value string) string {
 func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...string) string {
 	strict := ""
 	labels := "    - " + manifest.HostedRunner + "\n"
+	if manifest.MacOSRunner != "" {
+		labels += "    - " + manifest.MacOSRunner + "\n"
+	}
 	if runner.IsSelfHosted() {
 		strict = "  strict-labels: true\n"
 		var written []string
@@ -698,17 +762,21 @@ func Generate(
 		terraformCLI                 string
 		prComponents, mainComponents = map[string][]sharedComponent{}, map[string][]sharedComponent{}
 	)
-	pass := func(c declaredComponent, own Runner, uvPython string) {
-		for _, entries := range []struct {
-			into   map[string][]sharedComponent
-			runner Runner
-			jobs   Runner
-		}{{prComponents, own, runners.Jobs}, {mainComponents, runners.onMain(own), runners.onMain(runners.Jobs)}} {
-			entry := sharedComponent{Dir: workspacePath(c.Dir), UVPython: uvPython}
-			if entries.runner != entries.jobs {
-				entry.RunsOn = json.RawMessage(entries.runner.labelsJSON())
+	// A component on several runners is listed once for each, and the shared
+	// workflow's matrix gives each its own job.
+	pass := func(c declaredComponent, owns []Runner, uvPython string) {
+		for _, own := range owns {
+			for _, entries := range []struct {
+				into   map[string][]sharedComponent
+				runner Runner
+				jobs   Runner
+			}{{prComponents, own, runners.Jobs}, {mainComponents, runners.onMain(own), runners.onMain(runners.Jobs)}} {
+				entry := sharedComponent{Dir: workspacePath(c.Dir), UVPython: uvPython}
+				if entries.runner != entries.jobs {
+					entry.RunsOn = json.RawMessage(entries.runner.labelsJSON())
+				}
+				entries.into[c.category] = append(entries.into[c.category], entry)
 			}
-			entries.into[c.category] = append(entries.into[c.category], entry)
 		}
 		if !slices.Contains(stacks, c.category) {
 			stacks = append(stacks, c.category)
@@ -739,7 +807,7 @@ func Generate(
 			}
 			// The shared hooks job sets a stack up from its components.
 			if c.setup != "" && !keepHooks {
-				pass(c, runners.Jobs, "")
+				pass(c, []Runner{runners.Jobs}, "")
 			}
 			continue
 		}
@@ -751,12 +819,16 @@ func Generate(
 			uvPython = floor
 		}
 		if !kept[JobName(c.Component)] {
-			pass(c, own, uvPython)
+			pass(c, runners.runnersOf(c.Component), uvPython)
 			continue
 		}
 
 		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
-		job := workflowJob{name: JobName(c.Component), title: jobTitle(blockTitle(c.checks), pathOf(c.Dir)), dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython}
+		title := jobTitle(blockTitle(c.checks), pathOf(c.Dir))
+		if slices.Contains(stacksOnSeveralRunners, c.category) {
+			title += " on " + strings.Join(own.labelNames(), ", ")
+		}
+		job := workflowJob{name: JobName(c.Component), title: title, dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython}
 		callerJobs = append(callerJobs, callerJob{job, own})
 		if c.category != config.StackPython {
 			continue
@@ -1254,14 +1326,15 @@ const testedCommitTitle = "${{ github.event_name == 'pull_request' && format('{0
 // hostedCacheKeyFiles matches a changed file's path where a cache that a
 // hosted runner saves is keyed on that file. Those caches are pre-commit's,
 // keyed on its config, setup-go's on go.sum, setup-node's on
-// package-lock.json, and setup-uv's on its default cache-dependency-glob. A
+// package-lock.json, setup-uv's on its default cache-dependency-glob, and the
+// swift job's SwiftPM clones on Package.resolved. A
 // pull request's run saves its caches under its own ref, which no other pull
 // request restores from. So a push that changes one of these files runs every
 // job, and its run saves the new key on the default branch. A self-hosted
 // runner keeps no such cache: its caches are its node's, or the cache
 // registry's archives that main's own run writes. So there every push may
 // skip.
-const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
+const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|Package\.resolved|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
 
 // CancelJobPrefix opens the id of the job that cancels a run once the job it is
 // named after fails.

@@ -159,6 +159,11 @@ type Toolchain struct {
 	// release on GitHub's schedule, so a job that passed the day before can
 	// fail with nothing in the repo changed.
 	HostedRunner string `yaml:"hosted_runner"`
+	// MacOSRunner is the GitHub-hosted macOS image a swift component's job
+	// runs on, named by the label for one Xcode major, such as xcode-27. It is
+	// empty where the declaration pins none, and a swift component is refused
+	// there.
+	MacOSRunner string `yaml:"macos_runner"`
 	// SelfHostedLabels is every label a self-hosted runner set may carry and a
 	// job may ask for, read from the vocabulary file that the declaration's
 	// runners.self_hosted_labels names. A private repo's lint config declares
@@ -328,16 +333,16 @@ func Load(assetsFS fs.FS) (*Toolchain, error) {
 	if manifest.Version < 1 {
 		return nil, fmt.Errorf("%s: version must be >= 1, got %d", File, manifest.Version)
 	}
-	if err := manifest.refuseUnusablePins("hosted_runner"); err != nil {
+	if err := manifest.refuseUnusablePins("hosted_runner", "macos_runner"); err != nil {
 		return nil, fmt.Errorf("%s: %w", File, err)
 	}
 	return &manifest, nil
 }
 
 // refuseUnusablePins is every refusal both loaders apply to a manifest once it is
-// read. runnerField is where the loader's file spells the hosted runner, which
-// a refused runner's error names.
-func (t *Toolchain) refuseUnusablePins(runnerField string) error {
+// read. runnerField and macOSField are where the loader's file spells the
+// hosted runner and the macOS runner, which a refused runner's error names.
+func (t *Toolchain) refuseUnusablePins(runnerField, macOSField string) error {
 	if err := t.refuseDerivedBinaries(); err != nil {
 		return err
 	}
@@ -349,6 +354,9 @@ func (t *Toolchain) refuseUnusablePins(runnerField string) error {
 	}
 	if err := t.refuseFloatingRunner(); err != nil {
 		return fmt.Errorf("%s: %w", runnerField, err)
+	}
+	if t.MacOSRunner != "" && !pinnedXcodeImageRE.MatchString(t.MacOSRunner) {
+		return fmt.Errorf("%s: must name one Xcode image such as xcode-27, got %q", macOSField, t.MacOSRunner)
 	}
 	if err := t.refuseUnpinnedActions(); err != nil {
 		return err
@@ -892,6 +900,8 @@ func (t *Toolchain) ApplyWorkflowPins(content string) string {
 var (
 	// pinnedImageRE is a label naming one Ubuntu image release.
 	pinnedImageRE = regexp.MustCompile(`^ubuntu-[0-9]{2}\.[0-9]{2}$`)
+	// pinnedXcodeImageRE is a label naming the macOS image of one Xcode major.
+	pinnedXcodeImageRE = regexp.MustCompile(`^xcode-[0-9]+$`)
 	// labelTokenRE is a maximal run of the characters a runner label is made
 	// of, so `ubuntu-24.04-arm` and `my-ubuntu-latest` arrive whole and are
 	// never mistaken for the label inside them.
@@ -900,37 +910,59 @@ var (
 	listItemRE = regexp.MustCompile(`^( *)-(\s|$)`)
 )
 
-// ApplyRunnerLabels rewrites every general-purpose Ubuntu label in a workflow,
-// `ubuntu-latest` or a release such as `ubuntu-24.04`, to the declared hosted
-// image. That covers runs-on values and OS matrices alike.
-//
-// Left alone: a variant such as `ubuntu-24.04-arm`, which names a different
-// machine; a label right after `:` or `/`, which is an image tag such as
-// `base:ubuntu-22.04`; a comment line, which is prose about a runner; and a
-// list naming two distinct labels, which tests several releases on purpose
-// and would collapse into one release named twice.
-func (t *Toolchain) ApplyRunnerLabels(content string) string {
-	if t.HostedRunner == "" {
-		return content
-	}
-	lines := strings.Split(content, "\n")
-	held := multiReleaseLists(lines)
-	for i, line := range lines {
-		if held[i] {
-			continue
-		}
-		spans := runnerLabelSpans(line)
-		for j := len(spans) - 1; j >= 0; j-- {
-			line = line[:spans[j][0]] + t.HostedRunner + line[spans[j][1]:]
-		}
-		lines[i] = line
-	}
-	return strings.Join(lines, "\n")
+// runnerFamily is one kind of hosted label a workflow may name, and the pin
+// each label of that kind takes.
+type runnerFamily struct {
+	matches func(token string) bool
+	pin     string
 }
 
-// runnerLabelSpans is where each label ApplyRunnerLabels may rewrite sits in
-// one line, and none on a comment line.
-func runnerLabelSpans(line string) [][]int {
+// runnerFamilies are the hosted labels ApplyRunnerLabels rewrites: every
+// general-purpose Ubuntu label, `ubuntu-latest` or a release such as
+// `ubuntu-24.04`, to the hosted image, and every Xcode image such as
+// `xcode-26` to the macOS image.
+func (t *Toolchain) runnerFamilies() []runnerFamily {
+	return []runnerFamily{
+		{matches: func(token string) bool { return token == "ubuntu-latest" || pinnedImageRE.MatchString(token) }, pin: t.HostedRunner},
+		{matches: pinnedXcodeImageRE.MatchString, pin: t.MacOSRunner},
+	}
+}
+
+// ApplyRunnerLabels rewrites each label of a runnerFamilies family in a
+// workflow to that family's pin, where the declaration pins one. That covers
+// runs-on values and OS matrices alike.
+//
+// Left alone: a variant such as `ubuntu-24.04-arm`, which names a different
+// machine; a `macos-` label, which names macOS rather than an Xcode; a label
+// right after `:` or `/`, which is an image tag such as `base:ubuntu-22.04`;
+// a comment line, which is prose about a runner; and a list naming two
+// distinct labels of one family, which tests several releases on purpose and
+// would collapse into one release named twice.
+func (t *Toolchain) ApplyRunnerLabels(content string) string {
+	for _, family := range t.runnerFamilies() {
+		if family.pin == "" {
+			continue
+		}
+		lines := strings.Split(content, "\n")
+		held := multiReleaseLists(lines, family.matches)
+		for i, line := range lines {
+			if held[i] {
+				continue
+			}
+			spans := runnerLabelSpans(line, family.matches)
+			for j := len(spans) - 1; j >= 0; j-- {
+				line = line[:spans[j][0]] + family.pin + line[spans[j][1]:]
+			}
+			lines[i] = line
+		}
+		content = strings.Join(lines, "\n")
+	}
+	return content
+}
+
+// runnerLabelSpans is where each label matches holds for sits in one line, and
+// none on a comment line.
+func runnerLabelSpans(line string, matches func(token string) bool) [][]int {
 	if strings.HasPrefix(strings.TrimSpace(line), "#") {
 		return nil
 	}
@@ -939,7 +971,7 @@ func runnerLabelSpans(line string) [][]int {
 		if loc[0] > 0 && (line[loc[0]-1] == ':' || line[loc[0]-1] == '/') {
 			continue
 		}
-		if token := line[loc[0]:loc[1]]; token == "ubuntu-latest" || pinnedImageRE.MatchString(token) {
+		if matches(line[loc[0]:loc[1]]) {
 			spans = append(spans, loc)
 		}
 	}
@@ -957,14 +989,14 @@ func listItemIndent(line string) (int, bool) {
 }
 
 // multiReleaseLists marks every line of a flow list or block list that names
-// two or more distinct labels. A block list runs from an item to the last line
-// indented under it or beside it at the same indent.
-func multiReleaseLists(lines []string) map[int]bool {
+// two or more distinct labels that matches holds for. A block list runs from
+// an item to the last line indented under it or beside it at the same indent.
+func multiReleaseLists(lines []string, matches func(token string) bool) map[int]bool {
 	held := map[int]bool{}
 	labelsIn := func(from, to int) map[string]bool {
 		labels := map[string]bool{}
 		for _, line := range lines[from:to] {
-			for _, span := range runnerLabelSpans(line) {
+			for _, span := range runnerLabelSpans(line, matches) {
 				labels[line[span[0]:span[1]]] = true
 			}
 		}

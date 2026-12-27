@@ -1,0 +1,58 @@
+# Swift build and tests
+      # An app's directory holds the XcodeGen project.yml its Xcode project is
+      # generated from, and a package's holds Package.swift. An app's job runs
+      # on the macOS image alone. A package's runs there and again on the
+      # hosted Ubuntu image, where its Linux build is tested.
+      #
+      # SwiftPM keeps the packages it clones under .build, and the cache is
+      # keyed on the Package.resolved that pins them. Only those clones are
+      # kept, because a build's products belong to one compiler.
+      - name: Restore the packages SwiftPM clones
+        if: hashFiles('{{dir}}/Package.resolved') != ''
+        uses: actions/cache@{{pin}}
+        with:
+          path: |
+            {{dir}}/.build/checkouts
+            {{dir}}/.build/repositories
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('{{dir}}/Package.resolved') }}
+
+      # XcodeGen's release zip, checked against the sha256 the declaration
+      # records. It holds the binary beside the setting presets it reads.
+      - name: Install XcodeGen
+        if: hashFiles('{{dir}}/project.yml') != ''
+        run: |
+          xcodegen_version="{{pin}}"
+          xcodegen_sha256="{{pin}}"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${xcodegen_version}/xcodegen.zip"
+          echo "${xcodegen_sha256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+
+      # An app tests the scheme named as its project, which XcodeGen writes as
+      # <name>.xcodeproj from project.yml's name. It runs on the newest iPhone
+      # simulator that xcodebuild offers for that scheme, because the
+      # simulators an image holds change with its Xcode. A build plugin or a
+      # macro asks for trust before it runs, which CI cannot give, so both
+      # validations are skipped. Package.resolved pins what they come from.
+      - name: Test
+        run: |
+          if [ ! -f project.yml ]; then
+            swift test
+            exit 0
+          fi
+          xcodegen generate --spec project.yml
+          projects=(*.xcodeproj)
+          scheme="${projects[0]%.xcodeproj}"
+          destinations=$(xcodebuild -showdestinations -project "${projects[0]}" -scheme "$scheme")
+          echo "$destinations"
+          simulator=$(echo "$destinations" \
+            | sed -nE 's/.*platform:iOS Simulator,.* id:([0-9A-F-]{36}), OS:([0-9.]+), name:iPhone.*/\2 \1/p' \
+            | sort -t . -k 1,1n -k 2,2n | tail -n 1 | cut -d ' ' -f 2)
+          if [ -z "$simulator" ]; then
+            echo "::error::xcodebuild offers no iPhone simulator for the $scheme scheme"
+            exit 1
+          fi
+          xcodebuild test -project "${projects[0]}" -scheme "$scheme" -destination "id=$simulator" \
+            -skipPackagePluginValidation -skipMacroValidation

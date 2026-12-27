@@ -14,6 +14,7 @@ version: 1
 
 # No GitHub image carries this release, so a workflow naming it came from here.
 hosted_runner: ubuntu-99.04
+macos_runner: xcode-99
 
 hooks:
   - repo: https://github.com/compilerla/conventional-pre-commit
@@ -160,6 +161,14 @@ binaries:
   - name: trivy
     version: fixture-trivy
     sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  - name: swift
+    version: fixture-swift
+    sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  - name: xcode
+    version: fixture-xcode
+  - name: xcodegen
+    version: fixture-xcodegen
+    sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
 runtimes:
   - name: node

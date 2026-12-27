@@ -54,6 +54,8 @@ type declaration struct {
 	} `json:"schemas"`
 	Runners struct {
 		Hosted string `json:"hosted"`
+		// MacOS is the hosted macOS image a swift component's job runs on.
+		MacOS string `json:"macos"`
 		// SelfHostedLabels names the runner label vocabulary, relative to the
 		// declaration's own directory where the path is not absolute.
 		SelfHostedLabels string `json:"self_hosted_labels"`
@@ -120,6 +122,7 @@ func LoadFile(path string) (*Toolchain, error) {
 		Binaries:     d.Binaries.Pins,
 		Schemas:      d.Schemas.Pins,
 		HostedRunner: d.Runners.Hosted,
+		MacOSRunner:  d.Runners.MacOS,
 		Languages:    map[string]Language{},
 	}
 	if vocabulary := d.Runners.SelfHostedLabels; vocabulary != "" {
@@ -159,7 +162,7 @@ func LoadFile(path string) (*Toolchain, error) {
 		}
 	}
 	sortRuntimes(manifest.Runtimes)
-	if err := manifest.refuseUnusablePins("runners.hosted"); err != nil {
+	if err := manifest.refuseUnusablePins("runners.hosted", "runners.macos"); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return manifest, nil

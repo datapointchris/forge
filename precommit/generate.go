@@ -83,6 +83,7 @@ var categoryMap = map[string]string{
 	"go-release-major":        goReleaseCategory,
 	"vue":                     config.StackVue,
 	"rust":                    config.StackRust,
+	"swift":                   config.StackSwift,
 	"lua":                     config.StackLua,
 	"docker":                  config.StackDocker,
 	"docker-compose-projects": composeCategory,

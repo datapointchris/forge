@@ -390,6 +390,10 @@ template over it, comments and marker included. `pyproject-tools.toml` is merged
 - **`rust-toolchain.toml` is the one template the declaration fills.** Its channel is
   `languages.rust.toolchain`, named by the entry's `toolchainOf`. A declaration without one refuses
   every Rust repo, because a channel rustup cannot resolve fails every cargo call there.
+- **`.swift-format` is JSON5, so its marker is `// forge-managed`.** swift-format reads its config
+  through a JSON5 decoder, and refuses a `#` line. `handWritten` and `settings` read both comment
+  spellings. It indents by four spaces, as `swift package init` and Xcode's templates do, and gives
+  140 columns, the width the other formatters take.
 
 **`merge_pyproject_tools.py`** merges standard tool sections into pyproject.toml using tomlkit (no Go equivalent for lossless TOML editing). **The standard owns exactly the keys it writes**, recorded as `[tool.forge] managed` in each repo's pyproject, and deletes or forces nothing outside that record. The script's module docstring says why: how the record makes retraction possible, why a key the project set to another value is a conflict rather than overwritten, and why paths are stored as arrays. `write_managed_paths` and `apply_standard` hold the idempotence and convergence reasoning. A conflict comes back `Stale` + `ByHand`, so `check` surfaces it and `apply` cannot reach it. A path whose intermediate segment is not a table is the same answer, because reading it as absent would have adoption replace the segment.
 
@@ -568,8 +572,9 @@ block is skipped rather than emitting an empty job. That is why docker has no bl
 built by the deploy, not by validation.
 
 **A component's job waits for its project file.** Each stack's job first reads one file in the
-component's directory: `pyproject.toml`, `go.mod`, `Cargo.toml` or `package.json`. `ci.ProjectFile`
-names it. Where it is missing, the ci die files a `ByHand` blocker on `validate.yml` and writes no workflow, as
+component's directory: `pyproject.toml`, `go.mod`, `Cargo.toml` or `package.json`. A swift job reads
+an app's `project.yml` or a package's `Package.swift`. `ci.ProjectFiles` names them. Where none is
+present, the ci die files a `ByHand` blocker on `validate.yml` and writes no workflow, as
 a missing `.nvmrc` does. New repos often take forge's commit before that file lands. Until it does,
 the job fails every push. Leaving out only that job would not keep the run green. The Python hooks
 run `uv run` too, and the hooks job's Go and Vue setups read the same files. The next `forge repos
@@ -728,6 +733,20 @@ daemon-free]`. It passes the shared workflow `runs-on`, `hooks-runs-on`, and a c
   by name. `docker_release_runner_set` replaces the derived Docker release name, because ARC
   refuses a set name past 45 characters.
 
+**A swift component's job runs on the hosted macOS image that `runners.macos` pins, and a
+package's runs on the hosted Ubuntu image too.** `Runners.WithSwift` gives every swift component
+that runner. The ci die tells an app from a package by the `project.yml` in its directory,
+`ci.SwiftAppProject`. That is detection against the declared-never-detected rule, deliberately: the
+file already says which one the directory is, and a registry field would be a second copy that can
+disagree with it. The shared workflow is passed a package twice, once with the macOS `runs-on` and
+once without, so its Linux build is tested too. Each swift job's name ends with its runner, because
+the two entries share a directory. A repo declared private is refused, because GitHub bills its
+macOS minutes, and so is a declaration with no `runners.macos`. The swift setup selects
+`/Applications/Xcode_<xcode pin>.app` on macOS and unpacks swift.org's archive on Linux. It then
+fails where `swift --version` is not the `swift` pin, so the Xcode pin and the Swift pin name one
+release. The archive downloads in seconds on a hosted runner, so no cache holds it. A package's
+SwiftPM clones are cached on its `Package.resolved`, which `hostedCacheKeyFiles` names.
+
 `ForeignRunners` accepts a custom job asking for the pool with any label of the vocabulary, or a
 set's name. The generated `actionlint.yaml` of every private repo declares every vocabulary label,
 because a hand-written job asks for `docker` whatever the generated jobs ask for.
@@ -736,14 +755,16 @@ because a hand-written job asks for `docker` whatever the generated jobs ask for
 to a new release on GitHub's schedule, and a job that passed the day before then fails with nothing
 in the repo changed. Both loaders refuse a declaration naming no release, or naming `ubuntu-latest`.
 `ApplyWorkflowPins` rewrites `ubuntu-latest` and every `ubuntu-NN.NN` in a hand-written workflow to
-the pin, so a matrix and the `if:` reading it move together. A variant such as `ubuntu-24.04-arm`
-names a different machine and is left alone, and so are macOS and Windows labels. So is a label
-right after `:` or `/`, which is an image tag, and a list naming two distinct Ubuntu labels, which
-tests several releases on purpose.
+the pin, so a matrix and the `if:` reading it move together. It rewrites every `xcode-NN` label to
+`runners.macos` the same way. A variant such as `ubuntu-24.04-arm` names a different machine and is
+left alone, and so are `macos-` and Windows labels. So is a label right after `:` or `/`, which is
+an image tag, and a list naming two distinct labels of one family, which tests several releases on
+purpose.
 
 **The die also writes `.github/actionlint.yaml` into every repo it generates CI for**, declaring the
 labels jactionlint cannot discover. jactionlint compiles in the hosted images that existed at its
-release, so a pin newer than the pinned jactionlint is an unknown label without it. The self-hosted
+release, so a pin newer than the pinned jactionlint is an unknown label without it. The macOS pin is
+declared beside it in every repo, for a hand-written job such as a TestFlight upload. The self-hosted
 pool is declared only where the workflow names it. A repo that turns public has the pool taken out; a
 hand-written config at `.yaml` or `.yml` is reported and left alone. The die lints against that
 config too, and holds back `validate.yml` or a repin it refuses.
