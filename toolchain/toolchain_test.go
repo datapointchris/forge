@@ -129,6 +129,7 @@ func TestLoadRefusesAThirdPartyPinItCannotHoldToACommit(t *testing.T) {
 func TestLoadAcceptsAFirstPartyTagAndAThirdPartyCommit(t *testing.T) {
 	fixture := fstest.MapFS{File: {Data: []byte("version: 1\nhosted_runner: ubuntu-99.04\nactions:\n" +
 		"  - uses: actions/checkout\n    version: v7\n" +
+		"  - uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml\n    version: v1.12.0\n" +
 		"  - uses: astral-sh/setup-uv\n    version: v7.1.2\n    sha: " + strings.Repeat("c", 40) + "\n" +
 		"hooks:\n" +
 		"  - repo: https://github.com/datapointchris/refcheck\n    rev: v2.7.4\n" +
