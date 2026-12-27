@@ -659,12 +659,12 @@ func stepEnv(step []string) []string {
 // runs, from the guard stackGuard writes.
 var servedStackRE = regexp.MustCompile(`contains\(fromJSON\(inputs\.stacks\), '([a-z0-9-]+)'\)`)
 
-// ReleaseLacks names what caller passes its validate and MainCachesJob jobs
-// that shared does not take, where shared is the shared workflow at the
-// release the caller pins: each input it does not declare, and each stack it
-// runs nothing for. GitHub refuses the whole run of a caller passing an
-// undeclared input, and a stack the release runs nothing for passes while
-// testing nothing.
+// ReleaseLacks names what caller passes its validate job, and its MainCachesJob
+// where it has one, that shared does not take, where shared is the shared
+// workflow at the release the caller pins: each input it does not declare, and
+// each stack it runs nothing for. GitHub refuses the whole run of a caller
+// passing an undeclared input, and a stack the release runs nothing for passes
+// while testing nothing.
 func ReleaseLacks(caller, shared string) ([]string, error) {
 	var callerFile struct {
 		Jobs map[string]struct {

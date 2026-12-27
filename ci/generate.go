@@ -687,17 +687,14 @@ func Generate(
 	highest := highestFloor(pythonFloors)
 	// A self-hosted runner reaches the homelab's registry, and a hosted one
 	// does not, so only a private repo's jobs restore and save the archives.
-	// Where a release validates main, this workflow's own push run on main
-	// only fills the main scope's caches, and every job of the validation
-	// skips it.
 	caches := runners.Jobs.IsSelfHosted()
-	skipsOwnPushRun := caches && releaseGated == Gated
 
 	var (
 		jobs                         int
 		jobCategories                []string
 		stacks                       = []string{}
-		hookSetups, keptLines        []string
+		hookSetups                   []string
+		callerJobs                   []callerJob
 		terraformCLI                 string
 		prComponents, mainComponents = map[string][]sharedComponent{}, map[string][]sharedComponent{}
 	)
@@ -759,8 +756,8 @@ func Generate(
 		}
 
 		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
-		job := workflowJob{name: JobName(c.Component), title: jobTitle(blockTitle(c.checks), pathOf(c.Dir)), dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython, skipsOwnPushRun: skipsOwnPushRun}
-		keptLines = append(keptLines, job.render(manifest, customSections, own, runners)...)
+		job := workflowJob{name: JobName(c.Component), title: jobTitle(blockTitle(c.checks), pathOf(c.Dir)), dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython}
+		callerJobs = append(callerJobs, callerJob{job, own})
 		if c.category != config.StackPython {
 			continue
 		}
@@ -772,16 +769,15 @@ func Generate(
 			return "", fmt.Errorf("no %s block to test %s at its dependency floors in", pythonFloorsBlock, job.name)
 		}
 		floorsJob := workflowJob{
-			name:            FloorsJobName(c.Component),
-			title:           jobTitle(blockTitle(floors), pathOf(c.Dir)),
-			dir:             c.Dir,
-			checkout:        shared,
-			repeated:        repeatedSection(customSections["before:"+job.name]),
-			block:           stripDescription(floors),
-			uvPython:        uvPython,
-			skipsOwnPushRun: skipsOwnPushRun,
+			name:     FloorsJobName(c.Component),
+			title:    jobTitle(blockTitle(floors), pathOf(c.Dir)),
+			dir:      c.Dir,
+			checkout: shared,
+			repeated: repeatedSection(customSections["before:"+job.name]),
+			block:    stripDescription(floors),
+			uvPython: uvPython,
 		}
-		keptLines = append(keptLines, floorsJob.render(manifest, customSections, own, runners)...)
+		callerJobs = append(callerJobs, callerJob{floorsJob, own})
 	}
 
 	hooks := slices.DeleteFunc(HooksToRun(preCommitConfig), func(id string) bool {
@@ -807,9 +803,22 @@ func Generate(
 		if err != nil {
 			return "", err
 		}
-		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...), skipsOwnPushRun: skipsOwnPushRun}
-		keptLines = append(keptLines, job.render(manifest, customSections, runners.Hooks, runners)...)
+		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...)}
+		callerJobs = append(callerJobs, callerJob{job, runners.Hooks})
 		hooks = nil
+	}
+
+	// This workflow's own push run on main fills the main scope's caches only
+	// where the call passes a job that restores one. Elsewhere that run would
+	// hold a runner and fill nothing, so the caller gets no job for it. Where a
+	// release validates main and the push run fills the caches, it fills them
+	// alone, and every job of the validation skips it.
+	fills := caches && fillsMainCaches(stacks, hooks)
+	skipsOwnPushRun := fills && releaseGated == Gated
+	var keptLines []string
+	for _, job := range callerJobs {
+		job.skipsOwnPushRun = skipsOwnPushRun
+		keptLines = append(keptLines, job.render(manifest, customSections, job.runner, runners)...)
 	}
 
 	lines := []string{
@@ -834,10 +843,10 @@ func Generate(
 	// emitting push here runs every job twice for one commit. That went unnoticed
 	// across fourteen repos because both runs are green — the cost is only ever a
 	// confusing history. workflow_call still covers main, so nothing is lost.
-	// A repo whose jobs keep caches takes push anyway, because only this
+	// A repo whose call has caches to fill takes push anyway, because only this
 	// workflow's own push run fills main's caches. There the validation skips
 	// the push, so nothing runs twice.
-	if releaseGated == Ungated || caches {
+	if releaseGated == Ungated || fills {
 		lines = append(lines,
 			"  push:",
 			"    branches: [main]",
@@ -910,7 +919,7 @@ func Generate(
 		facts = append(facts, "      "+CacheRegistryInput+": "+interpolated("vars."+CacheRegistryVariable))
 	}
 	lines = append(lines, facts...)
-	if caches {
+	if fills {
 		lines = append(lines,
 			"",
 			"  # On main, this workflow's own push run fills the main scope's cache",
@@ -1136,6 +1145,12 @@ type workflowJob struct {
 	// skipsOwnPushRun holds where the validate job skips the workflow's own
 	// push run, which only fills the main scope's caches.
 	skipsOwnPushRun bool
+}
+
+// callerJob is a job the caller keeps whole, with the runner it takes.
+type callerJob struct {
+	workflowJob
+	runner Runner
 }
 
 // render is the job's lines as the caller keeps it, custom sections included.

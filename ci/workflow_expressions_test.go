@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/datapointchris/forge/config"
 )
 
 // The caller's validate job always starts, and the shared workflow skips its
@@ -94,54 +96,97 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	}
 }
 
-// A private repo's jobs keep caches, so its workflow runs on a push to main
-// whether or not a release validates main. That push run calls the shared
-// workflow for the main scope's caches alone. Where a release validates main,
-// every job of the validation skips the push run, and the release's call
-// starts no caches. Where nothing else validates main, the push run validates
-// too. A pull request never starts the caches.
+// A private repo's call that passes a job restoring a cache, such as the go
+// job, has caches to fill. So its workflow runs on a push to main whether or
+// not a release validates main, and that push run calls the shared workflow
+// for the main scope's caches alone. Where a release validates main, every job
+// of the validation skips the push run, and the release's call starts no
+// caches. Where nothing else validates main, the push run validates too. A
+// pull request never starts the caches.
+//
+// A call whose every job stays in the caller passes nothing that restores a
+// cache. Its caller has no job for the caches, and runs on a push to main only
+// where nothing else validates main. It still names the registry.
 func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) {
 	runners, err := RunnersFor(true, nil, testManifest(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	custom := map[string]string{"before:vue-web": "      # > custom:before:vue-web - browsers\n      - run: echo browsers"}
 	ownPush := callerEvent("push", "validate.yml")["github"].(map[string]any)
 	release := callerEvent("push", "release.yml")["github"].(map[string]any)
 	ready := pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any)
-	validation := []string{ValidateJob, "vue-web"}
-	for gating, starts := range map[ReleaseGating]map[string][]string{
-		Gated:   {"its own push run": {MainCachesJob}, "a release's call": validation, "a pull request": validation},
-		Ungated: {"its own push run": append(slices.Clone(validation), MainCachesJob), "a pull request": validation},
+	goAndVue := comps("go", ".", "vue", "web")
+	pythonKept := comps("python", ".", "shell", ".", "actions", ".")
+	for shape, c := range map[string]struct {
+		components []config.Component
+		preCommit  string
+		custom     map[string]string
+		fills      bool
+		validation []string
+		starts     map[ReleaseGating]map[string][]string
+	}{
+		"a call passing the go stack": {
+			components: goAndVue,
+			fills:      true,
+			custom:     map[string]string{"before:vue-web": "      # > custom:before:vue-web - browsers\n      - run: echo browsers"},
+			validation: []string{ValidateJob, "vue-web"},
+			starts: map[ReleaseGating]map[string][]string{
+				Gated:   {"its own push run": {MainCachesJob}},
+				Ungated: {"its own push run": {ValidateJob, "vue-web", MainCachesJob}},
+			},
+		},
+		"a call whose every job stays in the caller": {
+			components: pythonKept,
+			preCommit:  owedConfig(t, pythonKept),
+			custom:     keepWhole(pythonKept, nil),
+			validation: []string{ValidateJob, JobName(pythonKept[0]), FloorsJobName(pythonKept[0]), HooksJob},
+			starts: map[ReleaseGating]map[string][]string{
+				Gated:   {},
+				Ungated: {"its own push run": {ValidateJob, JobName(pythonKept[0]), FloorsJobName(pythonKept[0]), HooksJob}},
+			},
+		},
 	} {
-		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", ".", "vue", "web"), "", custom, gating, nil, runners)
-		if err != nil {
-			t.Fatalf("Generate: %v", err)
-		}
-		var parsed struct {
-			On struct {
-				Push struct {
-					Branches []string `yaml:"branches"`
-				} `yaml:"push"`
-			} `yaml:"on"`
-			Jobs map[string]jobStart `yaml:"jobs"`
-		}
-		if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
-			t.Fatalf("the workflow does not parse: %v", err)
-		}
-		if !slices.Equal(parsed.On.Push.Branches, []string{"main"}) {
-			t.Errorf("gated %v: push runs on %v, want main", gating, parsed.On.Push.Branches)
-		}
-		for name, github := range map[string]map[string]any{"its own push run": ownPush, "a release's call": release, "a pull request": ready} {
-			want, ok := starts[name]
-			if !ok {
-				continue
+		for gating, starts := range c.starts {
+			starts["a pull request"] = c.validation
+			if gating == Gated {
+				starts["a release's call"] = c.validation
 			}
-			got := slices.DeleteFunc(startedJobs(t, parsed.Jobs, map[string]any{"github": github}, func() string { return "" }, ""), func(job string) bool {
-				return strings.HasPrefix(job, CancelJobPrefix)
-			})
-			if !slices.Equal(got, sortedCopy(want)) {
-				t.Errorf("gated %v, %s: started %v, want %v", gating, name, got, sortedCopy(want))
+			workflow, err := Generate(os.DirFS("blocks"), testManifest(t), c.components, c.preCommit, c.custom, gating, nil, runners)
+			if err != nil {
+				t.Fatalf("%s: Generate: %v", shape, err)
+			}
+			var parsed struct {
+				On struct {
+					Push struct {
+						Branches []string `yaml:"branches"`
+					} `yaml:"push"`
+				} `yaml:"on"`
+				Jobs map[string]jobStart `yaml:"jobs"`
+			}
+			if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+				t.Fatalf("%s: the workflow does not parse: %v", shape, err)
+			}
+			_, ownPushRuns := starts["its own push run"]
+			if wantPush := map[bool][]string{true: {"main"}}[ownPushRuns]; !slices.Equal(parsed.On.Push.Branches, wantPush) {
+				t.Errorf("%s, gated %v: push runs on %v, want %v", shape, gating, parsed.On.Push.Branches, wantPush)
+			}
+			if _, has := parsed.Jobs[MainCachesJob]; has != c.fills {
+				t.Errorf("%s, gated %v: a %s job is %v, want %v", shape, gating, MainCachesJob, has, c.fills)
+			}
+			if got, want := inputOf(workflow, CacheRegistryInput), "${{ vars."+CacheRegistryVariable+" }}"; got != want {
+				t.Errorf("%s, gated %v: %s = %s, want %s", shape, gating, CacheRegistryInput, got, want)
+			}
+			for name, github := range map[string]map[string]any{"its own push run": ownPush, "a release's call": release, "a pull request": ready} {
+				want, ok := starts[name]
+				if !ok {
+					continue
+				}
+				got := slices.DeleteFunc(startedJobs(t, parsed.Jobs, map[string]any{"github": github}, func() string { return "" }, ""), func(job string) bool {
+					return strings.HasPrefix(job, CancelJobPrefix)
+				})
+				if !slices.Equal(got, sortedCopy(want)) {
+					t.Errorf("%s, gated %v, %s: started %v, want %v", shape, gating, name, got, sortedCopy(want))
+				}
 			}
 		}
 	}

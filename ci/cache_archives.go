@@ -112,6 +112,13 @@ func mainCaches() []cachedTool {
 	return tools
 }
 
+// fillsMainCaches reports whether a call passing stacks and hooks leaves
+// WarmMainCachesJob a cache to fill, by the conditions mainCaches writes: a
+// stack whose job restores one, or a hook for the hooks job.
+func fillsMainCaches(stacks, hooks []string) bool {
+	return len(hooks) > 0 || slices.ContainsFunc(stacks, func(stack string) bool { return len(stackCaches[stack]) > 0 })
+}
+
 // anyOf is each condition joined by ||, each in parentheses where there are
 // several.
 func anyOf(conditions ...string) string {

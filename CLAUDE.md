@@ -467,7 +467,7 @@ workflow, listed under the caller's as `validate / <name>`.
   and tests nothing. Where `gh` cannot read the release, the die writes the caller and reports it
   unmeasured.
 
-**`push: main` is emitted only when nothing else covers main, or where the jobs keep caches.**
+**`push: main` is emitted only when nothing else covers main, or where the call has caches to fill.**
 `ReleaseGatesOnValidate` decides by
 reading every other workflow in the repo for a `uses:` naming this one. It reads more than
 `release.yml`, because a repo that releases a nested CLI may gate from a file such as
@@ -475,9 +475,12 @@ reading every other workflow in the repo for a `uses:` naming this one. It reads
 declared-never-detected rule, deliberately: the failure is someone adding a release gate and
 forgetting a flag, which a flag cannot prevent. Every unknown answers false and keeps `push`, so the
 failure mode is a duplicate run rather than an unvalidated main. A private repo's caller takes
-`push: main` either way, because only that push run fills main's caches. Where a release gates on
-the caller, the `validate` job and every job the caller keeps skip that push run, through
-`ownPushRun`, so nothing validates twice.
+`push: main` either way where its call has caches to fill, because only that push run fills main's
+caches. Where a release gates on such a caller, the `validate` job and every job the caller keeps
+skip that push run, through `ownPushRun`, so nothing validates twice. A call has caches to fill
+where it passes a hook, or a stack whose job restores a cache, as `fillsMainCaches` reads from
+`stackCaches`. A caller that keeps every such job whole passes neither, so a release-gated one
+takes no `push: main`.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
@@ -824,7 +827,8 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   else writes one.** Both run only in a call that sets `main-caches-only`, and every other job skips
   that call. The thin caller's `main-caches` job makes the call, only on validate.yml's own push run
   on main. A release calling validate.yml skips that job, so the release never waits for the
-  caches. The call also takes a concurrency group of its own, so it never waits for the validation
+  caches. A caller whose call has no caches to fill gets no such job, because its warm job would
+  hold a runner and fill nothing. Its `validate` call still names the registry. The call also takes a concurrency group of its own, so it never waits for the validation
   beside it. The warm job
   restores, builds each Go component and compiles its tests, syncs each Python component, installs
   each hook's environment, then packs each archive as a run artifact. Each component is guarded on
