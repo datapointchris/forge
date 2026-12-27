@@ -45,6 +45,14 @@
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
 
+      # A package runs swift test. That builds for the runner's own platform,
+      # so it compiles no code under #if os(iOS). Where Package.swift declares
+      # iOS, the macOS job also builds the package for the iOS Simulator. The
+      # <name>-Package scheme builds every product of a package that has
+      # several. A package with one product lists only that product's scheme.
+      # xcodebuild prints any package resolution ahead of its JSON, so the
+      # parse starts at the JSON's first line.
+      #
       # An app tests the scheme named as its project, which XcodeGen writes as
       # <name>.xcodeproj from project.yml's name. It runs on an iPhone
       # simulator of the newest iOS that xcodebuild offers for that scheme,
@@ -52,11 +60,26 @@
       # xcodebuild also lists each destination it cannot use, with an error:
       # field, and the parse drops those. A build plugin or a macro asks for
       # trust before it runs, which CI cannot give, so both validations are
-      # skipped. Package.resolved pins what they come from.
+      # skipped, for an app and a package alike. Package.resolved pins what
+      # they come from.
       - name: Test
         run: |
           if [ ! -f project.yml ]; then
             swift test
+            if [ "$RUNNER_OS" != macOS ]; then
+              exit 0
+            fi
+            package=$(swift package dump-package)
+            if ! jq -e 'any(.platforms[]?; .platformName == "ios")' <<<"$package" > /dev/null; then
+              exit 0
+            fi
+            name=$(jq -r .name <<<"$package")
+            listing=$(xcodebuild -list -json | sed -n '/^{/,$p')
+            echo "$listing"
+            schemes=$(jq -r '.workspace.schemes[]' <<<"$listing")
+            scheme=$(grep -Fx "${name}-Package" <<<"$schemes" || grep -Fx "$name" <<<"$schemes" || head -n 1 <<<"$schemes")
+            xcodebuild build -scheme "$scheme" -destination 'generic/platform=iOS Simulator' \
+              -skipPackagePluginValidation -skipMacroValidation
             exit 0
           fi
           xcodegen generate --spec project.yml
