@@ -501,11 +501,14 @@ Both steps run on `shell: bash`, carry `continue-on-error`, and end before the j
 Each read's status is tested apart from jq's, a failed read is named in the log, and `passed`
 stays false, so an unknown costs a repeat run. `already-passed` itself still passes, and a caller
 with `needs: validate` reads one passed job beside skipped ones as success. chris-birch's deploy
-run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `validateScopes` lists the
-token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`. The
-read-only block on `already-passed` and `GrantValidateCallers` both render from it. It holds no `pull-requests: read`. A called job
-cannot ask for more than its caller grants, so where the pull request read is refused, the second
-parent is the only candidate.
+run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `gitHubTokenScopes` lists
+the token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`.
+The read-only block on `already-passed` renders from it. `validateScopes` adds `id-token: write`,
+which only the shared workflow's `save-main-caches` asks for. GitHub checks every called job's
+permissions at startup, a skipped job's too, so `GrantValidateCallers` and the thin caller grant
+all of `validateScopes`. Neither holds `pull-requests: read`. A called job cannot ask for more than
+its caller grants, so where the pull request read is refused, the second parent is the only
+candidate.
 
 Every other job needs `already-passed`, and `jobGuard` writes its `if:`. GitHub prepends
 `success()` to a condition naming no status function. That would skip every job of a pull request,
@@ -774,8 +777,8 @@ the stamp is reported `ByHand`. What differs from `Generate`:
 - **Each fact is an input.** `stacks` lists the repo's stacks, each by the block category that lints
   it, as `precommit.StackToCategory` names it. `components` is an object keyed by that category, each
   component as `{"dir", "runs-on", "uv-python"}`, with `"."` at the root. `hooks` is `HooksToRun`
-  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on` and `hooks-runs-on` carry the
-  rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
+  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on`, `hooks-runs-on` and
+  `cache-registry` carry the rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
   a boolean.
 - **`caller-workflow-file` names the caller's own file, `validate.yml` by default.** `already-passed`
   counts a passed run of that workflow, and the concurrency group matches that workflow's own pull
@@ -802,6 +805,20 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   workflow's Go build cache finds the same build keys. `Generate` does not set it.
 - **`already-passed` matches each job by its innermost name.** A called workflow's job is listed
   under its caller's, as `validate / validate / <name>` where a release calls the repo's caller.
+- **Each job restores the main scope's cache archives where the caller names `cache-registry`.**
+  `02-cache-restore.yml` checks out reusable-workflows' `cache-restore` and `cache-save` actions at
+  `job.workflow_sha`, sparsely, into `.reusable-workflows`. Its restore step repeats once per tool
+  that the job reads: `uv` for python and its floors, `go-build` and `go-mod` for go, and
+  `pre-commit`, `uv` and the Go tools' caches for hooks. `stackCaches`, `hooksCaches` and
+  `mainCaches` in `ci/cache_archives.go` name them. A miss leaves the tool an empty directory of the
+  job's own, so the job runs cold. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
+  its jobs run self-hosted. A hosted runner reaches no homelab registry and keeps `actions/cache`.
+- **`save-main-caches` writes every main-scope archive on main, and nothing else writes one.** It
+  needs no job, so it runs where `already-passed` skips the rest. It restores, builds each Go
+  component and compiles its tests, syncs each Python component, installs each hook's environment,
+  then saves. It is the one job that mints an OIDC token. OpenBao's role for the main scope admits
+  that token on main alone. Job-level `continue-on-error` keeps a failed save from failing the run,
+  and no cancel job follows it.
 
 **`forge repos check` is the pre-rollout gate.** The `precommit` and `ci` dies run jactionlint and
 `pre-commit validate-config`, and report what would block a real sync as `ByHand`. Where a validator is

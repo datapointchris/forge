@@ -66,6 +66,9 @@ func TestAPublicRepoNeverNamesTheSelfHostedPool(t *testing.T) {
 	if strings.Contains(workflow, RunnerLabel) {
 		t.Errorf("a public repo's workflow names %q:\n%s", RunnerLabel, workflow)
 	}
+	if got := inputOf(workflow, CacheRegistryInput); got != "" {
+		t.Errorf("a public repo's caller names a cache registry, which no hosted runner reaches: %s", got)
+	}
 }
 
 // A public repo's hand-written workflow can ask for the pool in any runs-on
@@ -367,6 +370,9 @@ func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	}
 	if got := inputOf(workflow, "hooks-runs-on"); got != "" {
 		t.Errorf("hooks-runs-on = %s, want none beside a daemon-free runs-on", got)
+	}
+	if got, want := inputOf(workflow, CacheRegistryInput), "${{ vars."+CacheRegistryVariable+" }}"; got != want {
+		t.Errorf("%s = %s, want %s", CacheRegistryInput, got, want)
 	}
 	if got, want := inputOf(workflow, "components"), `'{"go":[{"dir":"."},{"dir":"api","runs-on":["self-hosted","private-ci","docker"]}]}'`; got != want {
 		t.Errorf("components = %s, want %s", got, want)

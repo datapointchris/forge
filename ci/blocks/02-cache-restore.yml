@@ -1,0 +1,27 @@
+# Restore the caches
+      # The cache actions are this workflow's own repository's, checked out at
+      # the commit this workflow runs from, so they move with it. A local action
+      # resolves from the workspace, so they sit in it, in a directory holding
+      # no source a stack's tools read: the two actions and the OpenBao login.
+      - name: Check out the cache actions at this workflow's commit
+        uses: actions/checkout@{{pin}}
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable-workflows
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /release/with-openbao-login
+          persist-credentials: false
+
+      # The main scope alone, which only save-main-caches writes, on main. A
+      # job of a pull request reads it and writes nothing back. Where
+      # the archive is missing or unreadable, the restore leaves the tool an
+      # empty directory of the job's own and passes, so the job runs cold.
+      - name: Restore the main scope's {{tool}} cache
+        uses: ./.reusable-workflows/.github/actions/cache-restore
+        with:
+          registry: ${{ inputs.cache-registry }}
+          scope: main
+          tool: {{tool}}

@@ -19,10 +19,15 @@ var workflowScopes = []tokenScope{{"contents", "read"}}
 // cancelJobScopes is a cancel job's whole permissions.
 var cancelJobScopes = []tokenScope{{"actions", "write"}}
 
-// validateScopes is each GITHUB_TOKEN scope the generated workflow's jobs use.
-// GrantValidateCallers grants each to every caller. AlreadyPassedJob reads with
-// each, and writes with none.
-var validateScopes = slices.Concat(cancelJobScopes, workflowScopes)
+// gitHubTokenScopes is each GITHUB_TOKEN scope the generated workflow's jobs
+// use. AlreadyPassedJob reads with each, and writes with none.
+var gitHubTokenScopes = slices.Concat(cancelJobScopes, workflowScopes)
+
+// validateScopes is each scope the generated workflow's jobs ask for, the
+// shared workflow's save of the main scope's caches among them. GitHub checks
+// every called job's permissions at startup, a job its conditions skip
+// included. So GrantValidateCallers grants each to every caller.
+var validateScopes = slices.Concat(gitHubTokenScopes, mainCacheSaveScopes)
 
 // permissionLines are scopes as the lines of a permissions block, each
 // indented by indent. readOnly grants every scope read alone.

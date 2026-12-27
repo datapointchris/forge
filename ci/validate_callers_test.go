@@ -14,7 +14,8 @@ import (
 // the shared workflow's jobs name, or GitHub refuses the run at startup. A
 // caller with a permissions block of its own gains each scope it lacks. Each
 // workflow reads the repo alone, the validate job grants the shared jobs what
-// they ask, and only a cancel job, which runs one request, writes.
+// they ask, and only a cancel job, which runs one request, writes. The one
+// OIDC token a job mints is the save of the main scope's caches, on main.
 func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 	caller, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
@@ -49,6 +50,12 @@ func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 					continue
 				}
 				asked[scope] = access
+				if scope == "id-token" {
+					if name != SaveMainCachesJob {
+						t.Errorf("%s mints an OIDC token, and only %s may", name, SaveMainCachesJob)
+					}
+					continue
+				}
 				if !strings.HasPrefix(name, CancelJobPrefix) || len(job.Steps) != 1 {
 					t.Errorf("%s holds %s: write beside %d steps, and only a cancel job's one request may write", name, scope, len(job.Steps))
 				}

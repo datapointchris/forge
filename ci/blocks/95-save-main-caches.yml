@@ -1,0 +1,72 @@
+# Save the main scope's caches
+      # The jobs above restore the main scope, so this job fills every cache
+      # they read. It builds what they build, warms what they warm, and
+      # compiles the tests without running them, which the go job does.
+      - name: Install uv
+        uses: astral-sh/setup-uv@{{pin}}
+        with:
+          version: "{{pin}}"
+
+      - name: Install Node for the hooks
+        if: ${{ join(fromJSON(inputs.hooks), '') != '' }}
+        uses: actions/setup-node@{{pin}}
+        with:
+          node-version: "{{pin}}"
+
+      # Each module's go switches to the toolchain its go.mod names, as the
+      # hooks job lets it. govulncheck is the go job's, at its pin.
+      - name: Build each Go component and compile its tests
+        if: ${{ contains(fromJSON(inputs.stacks), 'go') }}
+        continue-on-error: true
+        env:
+          COMPONENT_DIRS: ${{ join(fromJSON(inputs.components).go.*.dir, ' ') }}
+        run: |
+          export GOTOOLCHAIN=auto
+          for dir in $COMPONENT_DIRS; do
+            echo "::group::go build in $dir"
+            (cd "$GITHUB_WORKSPACE/$dir" && go build ./... && go test -run '^$' ./...)
+            echo "::endgroup::"
+          done
+          go install golang.org/x/vuln/cmd/govulncheck@{{pin}}
+
+      - name: Sync each Python component's locked dependencies
+        if: ${{ contains(fromJSON(inputs.stacks), 'python') }}
+        continue-on-error: true
+        env:
+          COMPONENT_DIRS: ${{ join(fromJSON(inputs.components).python.*.dir, ' ') }}
+        run: |
+          for dir in $COMPONENT_DIRS; do
+            echo "::group::uv sync in $dir"
+            (cd "$GITHUB_WORKSPACE/$dir" && uv sync --all-extras --dev)
+            echo "::endgroup::"
+          done
+
+      # pre-commit installs a hook's environment before it looks for files, so
+      # a hook run with no files to check builds its environment and stops
+      # there. golangci-lint runs over every file, because its cache holds what
+      # each run analyzed. A finding is the hooks job's to report, not this
+      # job's.
+      - name: Install each hook's environment, and lint the Go code
+        if: ${{ join(fromJSON(inputs.hooks), '') != '' }}
+        continue-on-error: true
+        env:
+          HOOKS: ${{ join(fromJSON(inputs.hooks), ' ') }}
+        run: |
+          export GOTOOLCHAIN=auto
+          for hook in $HOOKS; do
+            echo "::group::pre-commit run $hook"
+            scope=(--files)
+            case $hook in golangci-lint | golangci-lint-*) scope=(--all-files) ;; esac
+            uvx --python {{pin}} --exclude-newer {{pin}} pre-commit@{{pin}} run "$hook" "${scope[@]}" || true
+            echo "::endgroup::"
+          done
+
+      # Each save logs in to OpenBao as the repo's main-scope role, which admits
+      # this job alone, on main. A save that fails leaves main's archive as it
+      # was and passes.
+      - name: Save the main scope's {{tool}} cache
+        uses: ./.reusable-workflows/.github/actions/cache-save
+        with:
+          registry: ${{ inputs.cache-registry }}
+          scope: main
+          tool: {{tool}}

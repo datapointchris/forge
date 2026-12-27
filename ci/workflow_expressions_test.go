@@ -183,6 +183,7 @@ func sortedCopy(names []string) []string {
 func pullRequestEvent(workflow string, draft bool, action string) map[string]any {
 	return map[string]any{"github": map[string]any{
 		"event_name":   "pull_request",
+		"ref":          "refs/pull/7/merge",
 		"workflow_ref": "datapointchris/forge/.github/workflows/" + workflow + "@refs/pull/7/merge",
 		"run_id":       "4242",
 		"event":        map[string]any{"action": action, "pull_request": map[string]any{"number": 7.0, "draft": draft}},
@@ -194,6 +195,7 @@ func pullRequestEvent(workflow string, draft bool, action string) map[string]any
 func callerEvent(event, workflow string) map[string]any {
 	return map[string]any{"github": map[string]any{
 		"event_name":   event,
+		"ref":          "refs/heads/main",
 		"workflow_ref": "datapointchris/forge/.github/workflows/" + workflow + "@refs/heads/main",
 		"run_id":       "4242",
 		"event":        map[string]any{},

@@ -51,8 +51,9 @@ func with(inputs map[string]any, extra ...string) map[string]any {
 // every job where already-passed finds a run of the caller's workflow that
 // passed the tree, with the run's jobs named under the caller's jobs. A
 // fixture names its own file, so a passed run of the repository's validate.yml
-// skips none of its jobs. Only the caller's own pull request runs cancel each
-// other.
+// skips none of its jobs. A caller naming a cache registry saves the main
+// scope's caches on main, a passed tree included, and never on a pull
+// request. Only the caller's own pull request runs cancel each other.
 func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 	workflow := sharedWorkflow(t)
 	var parsed struct {
@@ -72,6 +73,7 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 	release := callerEvent("push", "release.yml")["github"]
 	goAndDocker := map[string]any{"stacks": `["go", "docker"]`, "hooks": `["gitleaks", "hadolint"]`, callerWorkflowFile: "validate.yml"}
 	hosted := map[string]any{"runs-on": `["ubuntu-26.04"]`}
+	cached := with(goAndDocker, CacheRegistryInput, "registry.example:5000")
 	for name, c := range map[string]struct {
 		github  any
 		inputs  map[string]any
@@ -85,7 +87,11 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 			nil,
 			[]string{"python", "python-floors", AddedFindingsJob},
 		},
-		"a draft's event": {pullRequestEvent("validate.yml", true, "opened")["github"], goAndDocker, nil, nil},
+		"a draft's event":                        {pullRequestEvent("validate.yml", true, "opened")["github"], goAndDocker, nil, nil},
+		"a pull request naming a cache registry": {ready, cached, nil, []string{"go", HooksJob, AddedFindingsJob}},
+		"a release naming a cache registry, whose tree its pull request's run passed": {release, cached, func(t *testing.T) string {
+			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
+		}, []string{AlreadyPassedJob, SaveMainCachesJob}},
 		"a release whose tree its pull request's run passed": {release, goAndDocker, func(t *testing.T) string {
 			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
 		}, []string{AlreadyPassedJob}},

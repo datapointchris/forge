@@ -51,7 +51,8 @@ func sharedInputs(stacks, jobs, setups []string) []sharedInput {
 		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
 		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
 		{name: "runs-on", required: true, description: `The labels every job runs on as a JSON array, unless a component or hooks-runs-on names its own.`},
-		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings and each cancel job. Empty takes runs-on.`},
+		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings, ` + SaveMainCachesJob + ` and each cancel job. Empty takes runs-on.`},
+		{name: CacheRegistryInput, defaultValue: "", description: `The registry holding the repo's CI cache archives, as host:port over plain HTTP, or with https:// for TLS. Every job restores the main scope's archives of the caches it reads, and ` + SaveMainCachesJob + ` writes them on main. Empty restores and saves nothing, as on a hosted runner.`},
 		{name: callerWorkflowFile, defaultValue: filepath.Base(WorkflowPath), description: `The caller's own file name under ` + filepath.Dir(WorkflowPath) + `. A push skips every job only where a pull request's run of that workflow passed the same tree, and only that workflow's own pull request runs cancel each other. A caller whose pull request runs are not these jobs, such as a fixture, names its own file, so no other workflow's run vouches for it.`},
 	}
 }
@@ -179,7 +180,8 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 		"# validate.yml was rendered from, and a hand edit is lost on the next render.",
 		"# A repository's validate.yml can call it, passing its stacks, components,",
 		"# hooks and runner labels. Each job names the permissions it uses, and the",
-		"# calling job grants contents: read and actions: write, their union.",
+		"# calling job grants their union: contents: read, actions: write and",
+		"# id-token: write.",
 		"on:",
 		"  workflow_call:",
 		"    inputs:",
@@ -250,6 +252,12 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 	}
 	lines = append(lines, noContainerJob(AddedFindingsJob, blockTitle(gate), "", checkout, indentComment(manifest.ApplyAll(stripDescription(gate))))...)
 
+	saves, err := saveMainCachesJob(blocksFS, manifest, checkout)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, saves...)
+
 	lines = append(lines, "")
 	workflow := strings.Join(lines, "\n")
 	if missing := toolchain.Unpinned(workflow); len(missing) > 0 {
@@ -272,7 +280,11 @@ func sharedStackJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout, st
 	if err != nil {
 		return nil, err
 	}
-	block := joinSteps(setup, withTerraformBinary(stripDescription(checks), interpolated(terraformCLI)))
+	restores, err := cacheRestoreSteps(blocksFS, stackCaches[stack])
+	if err != nil {
+		return nil, err
+	}
+	block := joinSteps(restores, setup, withTerraformBinary(stripDescription(checks), interpolated(terraformCLI)))
 	lines := matrixJob(stack, blockTitle(checks), stack, checkout, renderForComponent(manifest, block))
 	if stack != config.StackPython {
 		return lines, nil
@@ -284,7 +296,7 @@ func sharedStackJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout, st
 	if floors == "" {
 		return nil, fmt.Errorf("no %s block to test the python components at their dependency floors in", pythonFloorsBlock)
 	}
-	return append(lines, matrixJob(stack+"-floors", blockTitle(floors), stack, checkout, renderForComponent(manifest, stripDescription(floors)))...), nil
+	return append(lines, matrixJob(stack+"-floors", blockTitle(floors), stack, checkout, renderForComponent(manifest, joinSteps(restores, stripDescription(floors))))...), nil
 }
 
 // componentSetup is the setup a stack's own job opens with. A terraform job
@@ -410,7 +422,11 @@ func sharedHooksJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout stri
 	if block == "" {
 		return nil, fmt.Errorf("no %s block for the hooks job", HooksJob)
 	}
-	var steps []string
+	restores, err := cacheRestoreSteps(blocksFS, hooksCaches)
+	if err != nil {
+		return nil, err
+	}
+	steps := []string{restores}
 	for _, stack := range setups {
 		setup, err := hookSetup(blocksFS, stack)
 		if err != nil {
@@ -423,7 +439,7 @@ func sharedHooksJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout stri
 		return nil, err
 	}
 	rendered := indentComment(manifest.ApplyAll(joinSteps(append(steps, hooks)...)))
-	return noContainerJob(HooksJob, blockTitle(block), "join(fromJSON(inputs.hooks), '') != ''", checkout, rendered), nil
+	return noContainerJob(HooksJob, blockTitle(block), hooksGiven, checkout, rendered), nil
 }
 
 // hookSetup is stack's setup as the hooks job runs it, where the caller

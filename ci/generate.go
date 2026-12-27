@@ -882,6 +882,11 @@ func Generate(
 	if runners.Hooks != runners.Jobs {
 		lines = append(lines, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
 	}
+	// A self-hosted runner reaches the homelab's registry, and a hosted one
+	// does not, so only a private repo's jobs restore and save the archives.
+	if runners.Jobs.IsSelfHosted() {
+		lines = append(lines, "      "+CacheRegistryInput+": "+interpolated("vars."+CacheRegistryVariable))
+	}
 	lines = append(lines, keptLines...)
 
 	// A custom section is the repo's own apart from its pins, which a version
@@ -1167,7 +1172,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, w
 		"    permissions:",
 		"      # The find step lists this workflow's earlier runs and their jobs.",
 	}
-	lines = append(lines, permissionLines(validateScopes, "      ", true)...)
+	lines = append(lines, permissionLines(gitHubTokenScopes, "      ", true)...)
 	return append(lines,
 		"    outputs:",
 		"      passed: ${{ steps.find.outputs.passed }}",
