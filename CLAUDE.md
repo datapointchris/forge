@@ -823,6 +823,16 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   the tool an empty directory of the job's own, so the job runs cold. A Go hook builds in the hooks
   job's own Go caches in every repo, because gitleaks is one in a repo that declares no Go. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
   its jobs run self-hosted. A hosted runner reaches no homelab registry and keeps `actions/cache`.
+- **The ci die reports a caller whose caches go through an unset `HOMELAB_REGISTRY`.** GitHub reads
+  an unset variable as empty, so every cache step skips and the jobs run cold with nothing failing.
+  Where the caller has a `main-caches` job, `ci.CachesThroughRegistryVariable` holds, and the die
+  reads the variable through `gh`. A repo without it gets a `ByHand` finding with the
+  `gh variable set` line as its fix. The finding names no file, so `validate.yml` is still written.
+  forge never sets the variable, because the registry's address is homelab's. GitHub refuses a
+  variable read to a token without the variables permission. The fleet App's installation token
+  got that 403 from `gh api repos/datapointchris/forge/actions/variables/HOMELAB_REGISTRY` on
+  2026-12-27. `RepoVariableIsSetFromGitHub` reports the refusal as unmeasured on the first repo
+  that meets it, and reads no other repo's variables in that process.
 - **`warm-main-caches` and `save-main-caches` write every main-scope archive on main, and nothing
   else writes one.** Both run only in a call that sets `main-caches-only`, and every other job skips
   that call. The thin caller's `main-caches` job makes the call, only on validate.yml's own push run

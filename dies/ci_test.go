@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -232,6 +233,77 @@ func TestACallerItsPinnedReleaseCannotRunIsHeldBack(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A private repo whose caller caches through the registry variable runs every
+// job cold where the variable is unset, and no run fails to say so. check
+// names the variable, and the workflow is still written. A token GitHub
+// refuses a variable read is reported on the first repo alone.
+func TestACallerCachingThroughAnUnsetRegistryVariableIsNamedAndStillWritten(t *testing.T) {
+	variableChanges := func(measured reconcile.Measurement) []reconcile.Change {
+		var found []reconcile.Change
+		for _, change := range measured.Changes {
+			if change.Item == ci.CacheRegistryVariable {
+				found = append(found, change)
+			}
+		}
+		return found
+	}
+	assess := func(t *testing.T, answer string, names ...string) []reconcile.Measurement {
+		t.Helper()
+		bin := filepath.Join(t.TempDir(), "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkTool(t, bin, "git")
+		script := "#!/bin/sh\ncase \"$1\" in\n" +
+			"repo) name=${3##*/}; echo \"datapointchris/${name%.git} main\" ;;\n" +
+			"api) " + answer + " ;;\n" +
+			"esac\n"
+		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		read := RepoVariableIsSetFromGitHub()
+		var measured []reconcile.Measurement
+		for _, name := range names {
+			target := privateFixture(t, stacks("go"), goRepo(nil))
+			target.Assets.RepoVariableIsSet = read
+			withRemote(t, target, "git@github.com:datapointchris/"+name+".git")
+			measured = append(measured, reconcile.Assess(t.Context(), target, CI{}))
+		}
+		return measured
+	}
+
+	t.Run("unset", func(t *testing.T) {
+		measured := assess(t, "echo 'gh: Not Found (HTTP 404)' >&2; exit 1", "thing")[0]
+		found := variableChanges(measured)
+		if len(found) != 1 || found[0].Verdict != reconcile.Missing || found[0].Repair != reconcile.ByHand {
+			t.Fatalf("variable changes = %+v, want one missing by-hand finding", found)
+		}
+		if want := "gh variable set HOMELAB_REGISTRY -R datapointchris/thing"; !strings.HasPrefix(found[0].Advice, want) {
+			t.Errorf("advice = %q, want it to open %q", found[0].Advice, want)
+		}
+		if !slices.Contains(plannedItems(measured), ci.WorkflowPath) {
+			t.Errorf("the finding held back %s: %+v", ci.WorkflowPath, measured.Changes)
+		}
+	})
+	t.Run("set", func(t *testing.T) {
+		measured := assess(t, "echo 'zot.example:5000'", "thing")[0]
+		if found := variableChanges(measured); len(found) != 0 {
+			t.Errorf("variable changes = %+v, want none", found)
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		measured := assess(t, "echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1", "first", "second")
+		first, second := variableChanges(measured[0]), variableChanges(measured[1])
+		if len(first) != 1 || first[0].Verdict != reconcile.Unknown {
+			t.Errorf("first repo's variable changes = %+v, want one unknown", first)
+		}
+		if len(second) != 0 {
+			t.Errorf("second repo's variable changes = %+v, want none, because the first said it", second)
+		}
+	})
 }
 
 // Several repos hand-wrote a workflow before generation existed. Overwriting

@@ -156,7 +156,8 @@ func loadAssets() (reconcile.Assets, error) {
 
 	return reconcile.Assets{
 		PreCommit: preCommitFS, CI: ciFS, CIScripts: scriptsFS, Manifest: manifest,
-		SharedValidate: dies.SharedValidateFromGitHub(),
+		SharedValidate:    dies.SharedValidateFromGitHub(),
+		RepoVariableIsSet: dies.RepoVariableIsSetFromGitHub(),
 	}, nil
 }
 

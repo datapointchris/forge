@@ -176,6 +176,9 @@ func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) 
 			if got, want := inputOf(workflow, CacheRegistryInput), "${{ vars."+CacheRegistryVariable+" }}"; got != want {
 				t.Errorf("%s, gated %v: %s = %s, want %s", shape, gating, CacheRegistryInput, got, want)
 			}
+			if caches, err := CachesThroughRegistryVariable(workflow); err != nil || caches != c.fills {
+				t.Errorf("%s, gated %v: CachesThroughRegistryVariable = %v, %v; want %v", shape, gating, caches, err, c.fills)
+			}
 			for name, github := range map[string]map[string]any{"its own push run": ownPush, "a release's call": release, "a pull request": ready} {
 				want, ok := starts[name]
 				if !ok {

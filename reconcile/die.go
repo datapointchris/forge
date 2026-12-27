@@ -28,6 +28,10 @@ type Assets struct {
 	// validate.yml calls, at the commit or tag its pin names. Nil skips the
 	// check that a caller passes only what that release takes.
 	SharedValidate func(ctx context.Context, ref string) (string, error)
+	// RepoVariableIsSet reads whether the GitHub repo slug, as owner/name,
+	// holds the Actions variable name with a value. Nil skips the check that a
+	// caller caching through the registry variable has it.
+	RepoVariableIsSet func(ctx context.Context, slug, name string) (bool, error)
 }
 
 // Target is one repo a die acts on, with what it needs to act.

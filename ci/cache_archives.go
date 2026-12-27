@@ -9,6 +9,7 @@ import (
 
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/toolchain"
+	"gopkg.in/yaml.v3"
 )
 
 // CacheRegistryInput is the shared workflow's input naming the registry that
@@ -117,6 +118,24 @@ func mainCaches() []cachedTool {
 // stack whose job restores one, or a hook for the hooks job.
 func fillsMainCaches(stacks, hooks []string) bool {
 	return len(hooks) > 0 || slices.ContainsFunc(stacks, func(stack string) bool { return len(stackCaches[stack]) > 0 })
+}
+
+// CachesThroughRegistryVariable reports whether caller, a validate.yml that
+// Generate rendered, restores and saves its cache archives through the
+// registry CacheRegistryVariable names. It does where its MainCachesJob passes
+// that variable as CacheRegistryInput, because Generate renders the job only
+// where the call passes a job that restores a cache.
+func CachesThroughRegistryVariable(caller string) (bool, error) {
+	var callerFile struct {
+		Jobs map[string]struct {
+			With map[string]any `yaml:"with"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(caller), &callerFile); err != nil {
+		return false, fmt.Errorf("the caller does not parse: %w", err)
+	}
+	given, _ := callerFile.Jobs[MainCachesJob].With[CacheRegistryInput].(string)
+	return given == interpolated("vars."+CacheRegistryVariable), nil
 }
 
 // anyOf is each condition joined by ||, each in parentheses where there are
