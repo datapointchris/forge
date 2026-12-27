@@ -674,9 +674,10 @@ func (t *Toolchain) ApplyDependencyVersions(content string) string {
 }
 
 // ApplyPreCommitPins runs every substitution a pre-commit config takes: hook
-// revs, the modules a local Go hook installs, and the schema catalogs it reads.
+// revs, the modules a local Go hook installs, the schema catalogs it reads,
+// and the binary releases a system hook checks for.
 func (t *Toolchain) ApplyPreCommitPins(content string) string {
-	return t.ApplySchemaPins(t.ApplyDependencyVersions(t.ApplyRevs(content)))
+	return t.ApplyBinaryVersions(t.ApplySchemaPins(t.ApplyDependencyVersions(t.ApplyRevs(content))))
 }
 
 // ApplySchemaPins rewrites `<name>_version="X"` and `<name>_commit="X"` shell

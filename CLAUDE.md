@@ -760,6 +760,12 @@ release. The archive downloads in seconds on a hosted runner, so no cache holds 
 holds a universal binary, so its one `sha256` serves both architectures. A package's
 SwiftPM clones are cached on its `Package.resolved`, which `hostedCacheKeyFiles` names.
 
+**The swift-format hook runs the swift on `PATH`, and refuses one that is not the `swift` pin.**
+The formatter ships inside the toolchain, so no hook environment can install it. The hook's
+`swift_version="{{pin}}"` line is filled from `binaries` by `ApplyPreCommitPins`, as a CI block's
+is. A desk whose Swift moved off the pin then fails the commit with the release named, rather than
+linting by a release CI does not run.
+
 `ForeignRunners` accepts a custom job asking for the pool with any label of the vocabulary, or a
 set's name. The generated `actionlint.yaml` of every private repo declares every vocabulary label,
 because a hand-written job asks for `docker` whatever the generated jobs ask for.

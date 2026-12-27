@@ -2,14 +2,31 @@
   #
   # swift-format as the toolchain's own `swift format` subcommand, never a
   # swift-format binary. Xcode's command-line tools put no swift-format on
-  # PATH, and the toolchain's copy is the pinned Swift release on every desk
-  # and in CI. It reads the .swift-format forge deploys. lint never rewrites a
-  # file, and --strict fails on a warning as well as an error. So a failed
-  # commit is fixed with `swift format format --in-place --recursive <dir>`.
+  # PATH. The hook formats with the swift on PATH, so it first refuses one that
+  # is not the pinned Swift release, which CI's swift setup installs. A desk
+  # then fails with the release named, rather than linting by another one. It
+  # reads the .swift-format forge deploys. lint never rewrites a file, and
+  # --strict fails on a warning as well as an error. So a failed commit is
+  # fixed with `swift format format --in-place --recursive <dir>`.
+  # pre-commit execs entry without a shell, hence `bash -c … --`.
   - repo: local
     hooks:
       - id: swift-format
         name: swift format lint
-        entry: swift format lint --strict --parallel
+        entry: |
+          bash -c '
+          swift_version="{{pin}}"
+          if ! installed=$(swift --version 2>&1); then
+            echo "$installed"
+            echo "swift does not start; this hook formats with Swift ${swift_version}"
+            exit 1
+          fi
+          if ! grep -qF "Swift version ${swift_version} " <<<"$installed"; then
+            echo "$installed"
+            echo "the swift on PATH is not Swift ${swift_version}, the release CI formats with; install Swift ${swift_version}"
+            exit 1
+          fi
+          exec swift format lint --strict --parallel "$@"
+          ' --
         language: system
         types: [swift]
