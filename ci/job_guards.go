@@ -18,10 +18,14 @@ const DraftGuard = "github.event_name != 'pull_request' || !github.event.pull_re
 // Every other job needs it.
 const AlreadyPassedJob = "already-passed"
 
+// validationRuns holds where the shared workflow's validation jobs run. A
+// call for the main scope's caches alone runs none of them.
+const validationRuns = "!" + mainCachesOnly
+
 // alreadyPassedRuns holds where AlreadyPassedJob runs. A release calls this
 // workflow on a push. A pull request's run tests its own tree, so the job
 // skips there.
-const alreadyPassedRuns = "github.event_name == 'push'"
+const alreadyPassedRuns = "github.event_name == 'push' && " + validationRuns
 
 // notAlreadyPassed holds where gate found no passed run of this tree, through
 // the passed output that AlreadyPassedJob sets and the shared workflow passes
@@ -39,10 +43,11 @@ const canceledCheck = "cancelled()" //nolint:misspell // GitHub's spelling of it
 // to a job's condition that names none.
 var statusFunctionRE = regexp.MustCompile(`\b(?:success|failure|always|` + strings.TrimSuffix(canceledCheck, "()") + `)\s*\(`)
 
-// jobGuard is the `if:` of a shared workflow's job, which needs AlreadyPassedJob
-// beside needs.
+// jobGuard is the `if:` of a shared workflow's validation job, which needs
+// AlreadyPassedJob beside needs. The job skips a call for the main scope's
+// caches alone, where AlreadyPassedJob skips too.
 func jobGuard(needs []string, own string) string {
-	return guardBehind(AlreadyPassedJob, needs, own)
+	return guardBehind(AlreadyPassedJob, needs, own, validationRuns)
 }
 
 // guardBehind is the `if:` of a job that needs gate beside needs, its other
@@ -55,9 +60,10 @@ func jobGuard(needs []string, own string) string {
 // the guard opens with the negated canceledCheck and requires each other
 // need's success itself, as success() would. Behind ValidateJob it requires
 // that job's success too, because the job follows the validation. Where own
-// names a status function, that function decides.
-func guardBehind(gate string, needs []string, own string) string {
-	terms := []string{"(" + DraftGuard + ")", notAlreadyPassed(gate)}
+// names a status function, that function decides. Each of also is a term of
+// forge's own after the gate's.
+func guardBehind(gate string, needs []string, own string, also ...string) string {
+	terms := append([]string{"(" + DraftGuard + ")", notAlreadyPassed(gate)}, also...)
 	if !statusFunctionRE.MatchString(own) {
 		terms = append([]string{"!" + canceledCheck}, terms...)
 		if gate == ValidateJob {
@@ -78,14 +84,17 @@ func guardBehind(gate string, needs []string, own string) string {
 // draft ready tests the same commit, so its run waits for the draft's run to
 // end rather than cancel it. Any other run is keyed to its own run, so nothing
 // cancels it. A caller's group differs, because GitHub cancels a called
-// workflow that shares its caller's group as a deadlock.
+// workflow that shares its caller's group as a deadlock. A call for the main
+// scope's caches alone takes a group of its own, so it never waits for the
+// validation that its caller runs beside it.
 func concurrencyFor(ownRun string) []string {
 	return []string{
 		"# A newer push to a pull request cancels its run in progress. A run another",
 		"# workflow calls, such as a release, is keyed to its own run, so nothing",
-		"# cancels it.",
+		"# cancels it. A call for the main scope's caches is grouped apart from the",
+		"# validation beside it.",
 		"concurrency:",
-		"  group: validate-${{ " + ownRun + " && github.event.pull_request.number || github.run_id }}",
+		"  group: validate-${{ " + ownRun + " && github.event.pull_request.number || github.run_id }}${{ " + mainCachesOnly + " && '-" + MainCachesJob + "' || '' }}",
 		"  cancel-in-progress: ${{ " + ownRun + " && github.event.action == 'synchronize' }}",
 	}
 }

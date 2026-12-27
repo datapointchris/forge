@@ -467,13 +467,17 @@ workflow, listed under the caller's as `validate / <name>`.
   and tests nothing. Where `gh` cannot read the release, the die writes the caller and reports it
   unmeasured.
 
-**`push: main` is emitted only when nothing else covers main.** `ReleaseGatesOnValidate` decides by
+**`push: main` is emitted only when nothing else covers main, or where the jobs keep caches.**
+`ReleaseGatesOnValidate` decides by
 reading every other workflow in the repo for a `uses:` naming this one. It reads more than
 `release.yml`, because a repo that releases a nested CLI may gate from a file such as
 `release-cli.yml`. That is detection against the usual
 declared-never-detected rule, deliberately: the failure is someone adding a release gate and
 forgetting a flag, which a flag cannot prevent. Every unknown answers false and keeps `push`, so the
-failure mode is a duplicate run rather than an unvalidated main.
+failure mode is a duplicate run rather than an unvalidated main. A private repo's caller takes
+`push: main` either way, because only that push run fills main's caches. Where a release gates on
+the caller, the `validate` job and every job the caller keeps skip that push run, through
+`ownPushRun`, so nothing validates twice.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
@@ -535,7 +539,8 @@ own `permissions:` is `contents: read` alone, so no job that runs a repo's hooks
 scripts holds a token that can cancel or re-run a workflow. `cancelJobLines` says why there is one
 per job. It takes the hooks job's runner, so on a self-hosted pool whose every seat is taken, the
 cancel waits for a seat. A cancel job concludes `skipped` in a run that passed. So
-`already-passed` leaves out each job whose name opens with `cancelJobTitlePrefix`. In the hooks
+`already-passed` leaves out each job whose name opens with `cancelJobTitlePrefix`. It also leaves
+out the caller's `main-caches` job, which skips every pull request's run. In the hooks
 job, `GITHUB_TOKEN` reaches only the tflint hook's step, which `callsGitHub` names.
 
 **A newer push to a pull request cancels that pull request's run in progress.** The workflow's
@@ -779,7 +784,7 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   component as `{"dir", "runs-on", "uv-python"}`, with `"."` at the root. `hooks` is `HooksToRun`
   less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on`, `hooks-runs-on` and
   `cache-registry` carry the rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
-  a boolean.
+  a boolean. `main-caches-only` is the one boolean.
 - **`caller-workflow-file` names the caller's own file, `validate.yml` by default.** `already-passed`
   counts a passed run of that workflow, and the concurrency group matches that workflow's own pull
   request runs. A caller whose pull request runs are not these jobs, such as reusable-workflows'
@@ -816,7 +821,11 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   job's own Go caches in every repo, because gitleaks is one in a repo that declares no Go. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
   its jobs run self-hosted. A hosted runner reaches no homelab registry and keeps `actions/cache`.
 - **`warm-main-caches` and `save-main-caches` write every main-scope archive on main, and nothing
-  else writes one.** The warm job needs no job, so it runs where `already-passed` skips the rest. It
+  else writes one.** Both run only in a call that sets `main-caches-only`, and every other job skips
+  that call. The thin caller's `main-caches` job makes the call, only on validate.yml's own push run
+  on main. A release calling validate.yml skips that job, so the release never waits for the
+  caches. The call also takes a concurrency group of its own, so it never waits for the validation
+  beside it. The warm job
   restores, builds each Go component and compiles its tests, syncs each Python component, installs
   each hook's environment, then packs each archive as a run artifact. Each component is guarded on
   its own, so one that fails leaves the next to fill its part. The save job needs the warm job,

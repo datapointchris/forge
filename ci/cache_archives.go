@@ -29,6 +29,17 @@ const WarmMainCachesJob = "warm-main-caches"
 // WarmMainCachesJob packed as the main scope's archives, on main.
 const SaveMainCachesJob = "save-main-caches"
 
+// MainCachesOnlyInput is the shared workflow's boolean input that runs
+// WarmMainCachesJob and SaveMainCachesJob and no other job. Unset, every
+// validation job runs and neither of those does. So a release behind a
+// validation never waits for the caches.
+const MainCachesOnlyInput = "main-caches-only"
+
+// MainCachesJob is the caller's job that calls the shared workflow with
+// MainCachesOnlyInput set. It runs only on validate.yml's own push run on
+// main, so a release calling validate.yml skips it.
+const MainCachesJob = "main-caches"
+
 // mainCacheSaveScopes is SaveMainCachesJob's token scopes beyond the
 // GITHUB_TOKEN scopes. id-token: write is the OIDC token the job logs in to
 // OpenBao with, so no other job holds it. It is no GITHUB_TOKEN scope, and it
@@ -45,6 +56,9 @@ const (
 	// onMain holds on a run of main, the one ref that writes the main scope.
 	// OpenBao's role for the scope binds the same ref.
 	onMain = "github.ref == 'refs/heads/main'"
+	// mainCachesOnly holds where the caller asks for the main scope's caches
+	// alone.
+	mainCachesOnly = "inputs." + MainCachesOnlyInput
 )
 
 // cachedTool is one cache archive a job restores or saves, and the condition
@@ -209,10 +223,10 @@ func cacheRestoreSteps(blocksFS fs.FS, tools []cachedTool) (string, error) {
 }
 
 // mainCacheJobs is WarmMainCachesJob, then SaveMainCachesJob. Both run on
-// main where the caller names a registry, and neither needs a job of the
-// validation, so a tree that already passed, whose every other job skips,
-// still saves. continue-on-error holds for each whole job, so a failure in
-// either fails neither the run nor a release behind it. Neither starts a
+// main where the caller names a registry and sets MainCachesOnlyInput, which
+// skips every validation job. A release's validation therefore never waits for
+// them, and a tree that already passed still saves. continue-on-error holds for
+// each whole job, so a failure in either fails no run. Neither starts a
 // container, so each runs where the hooks job does. No cancel job follows
 // them, because their failure says nothing about the commit.
 //
@@ -263,7 +277,7 @@ func mainCacheJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout strin
 		"",
 		fmt.Sprintf("  %s:", WarmMainCachesJob),
 		fmt.Sprintf("    name: %q", blockTitle(warmBlock)),
-		"    if: " + interpolated(registryGiven+" && "+onMain),
+		"    if: " + interpolated(mainCachesOnly+" && "+registryGiven+" && "+onMain),
 		"    runs-on: " + interpolated(noContainerRunsOn),
 		"    timeout-minutes: 60",
 		"    continue-on-error: true",
@@ -282,7 +296,7 @@ func mainCacheJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout strin
 		fmt.Sprintf("    name: %q", blockTitle(saveBlock)),
 		"    needs: "+WarmMainCachesJob,
 		"    # It pushes whatever the warm job packed, however that job ended.",
-		"    if: "+interpolated("!"+canceledCheck+" && "+registryGiven+" && "+onMain),
+		"    if: "+interpolated("!"+canceledCheck+" && "+mainCachesOnly+" && "+registryGiven+" && "+onMain),
 		"    runs-on: "+interpolated(noContainerRunsOn),
 		"    timeout-minutes: 30",
 		"    continue-on-error: true",
