@@ -51,8 +51,11 @@ func with(inputs map[string]any, extra ...string) map[string]any {
 // every job where already-passed finds a run of the caller's workflow that
 // passed the tree, with the run's jobs named under the caller's jobs. A
 // fixture names its own file, so a passed run of the repository's validate.yml
-// skips none of its jobs. Only the caller's own pull request runs cancel each
-// other.
+// skips none of its jobs. A caller naming a cache registry restores its
+// caches in every job. Only a call asking for the main scope's caches alone
+// saves them, on main, and it starts no other job, a release's included. Only
+// the caller's own pull request runs cancel each other, and a call for the
+// caches alone is grouped apart from the validation beside it.
 func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 	workflow := sharedWorkflow(t)
 	var parsed struct {
@@ -72,6 +75,10 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 	release := callerEvent("push", "release.yml")["github"]
 	goAndDocker := map[string]any{"stacks": `["go", "docker"]`, "hooks": `["gitleaks", "hadolint"]`, callerWorkflowFile: "validate.yml"}
 	hosted := map[string]any{"runs-on": `["ubuntu-26.04"]`}
+	cached := with(goAndDocker, CacheRegistryInput, "registry.example:5000")
+	cachesOnly := maps.Clone(cached)
+	cachesOnly[MainCachesOnlyInput] = true
+	ownPush := callerEvent("push", "validate.yml")["github"]
 	for name, c := range map[string]struct {
 		github  any
 		inputs  map[string]any
@@ -85,7 +92,14 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 			nil,
 			[]string{"python", "python-floors", AddedFindingsJob},
 		},
-		"a draft's event": {pullRequestEvent("validate.yml", true, "opened")["github"], goAndDocker, nil, nil},
+		"a draft's event":                        {pullRequestEvent("validate.yml", true, "opened")["github"], goAndDocker, nil, nil},
+		"a pull request naming a cache registry": {ready, cached, nil, []string{"go", HooksJob, AddedFindingsJob}},
+		"a release naming a cache registry, whose tree its pull request's run passed": {release, cached, func(t *testing.T) string {
+			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
+		}, []string{AlreadyPassedJob}},
+		"validate.yml's own push run asking for the main scope's caches alone":    {ownPush, cachesOnly, nil, []string{SaveMainCachesJob, WarmMainCachesJob}},
+		"a pull request asking for the main scope's caches alone":                 {ready, cachesOnly, nil, nil},
+		"a push asking for the main scope's caches alone, with no registry named": {ownPush, with(cachesOnly, CacheRegistryInput, ""), nil, nil},
 		"a release whose tree its pull request's run passed": {release, goAndDocker, func(t *testing.T) string {
 			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
 		}, []string{AlreadyPassedJob}},
@@ -119,6 +133,19 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 		event["inputs"] = map[string]any{callerWorkflowFile: "validate.yml"}
 		if group := interpolate(t, parsed.Concurrency.Group, event); group != want {
 			t.Errorf("a pull request's run of %s is grouped as %q, want %q", caller, group, want)
+		}
+	}
+	for name, c := range map[string]struct {
+		inputs map[string]any
+		want   string
+	}{
+		"the validation":                       {cached, "validate-4242"},
+		"the call for the main scope's caches": {cachesOnly, "validate-4242-" + MainCachesJob},
+	} {
+		event := callerEvent("push", "validate.yml")
+		event["inputs"] = c.inputs
+		if group := interpolate(t, parsed.Concurrency.Group, event); group != c.want {
+			t.Errorf("%s on validate.yml's own push run is grouped as %q, want %q", name, group, c.want)
 		}
 	}
 }

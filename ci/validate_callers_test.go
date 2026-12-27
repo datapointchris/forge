@@ -14,7 +14,8 @@ import (
 // the shared workflow's jobs name, or GitHub refuses the run at startup. A
 // caller with a permissions block of its own gains each scope it lacks. Each
 // workflow reads the repo alone, the validate job grants the shared jobs what
-// they ask, and only a cancel job, which runs one request, writes.
+// they ask, and only a cancel job, which runs one request, writes. The one
+// OIDC token a job mints is the save of the main scope's caches, on main.
 func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 	caller, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
 	if err != nil {
@@ -49,6 +50,14 @@ func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 					continue
 				}
 				asked[scope] = access
+				if name == SaveMainCachesJob {
+					runsOnlyTheCacheActions(t, name, job.Steps)
+					continue
+				}
+				if scope == "id-token" {
+					t.Errorf("%s mints an OIDC token, and only %s may", name, SaveMainCachesJob)
+					continue
+				}
 				if !strings.HasPrefix(name, CancelJobPrefix) || len(job.Steps) != 1 {
 					t.Errorf("%s holds %s: write beside %d steps, and only a cancel job's one request may write", name, scope, len(job.Steps))
 				}
@@ -76,5 +85,25 @@ func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 				t.Errorf("the caller grants %v, and the workflow asks for %v:\n%s", got, asked, written)
 			}
 		})
+	}
+}
+
+// runsOnlyTheCacheActions fails where a job holding a write scope or the push
+// login runs a step of its own, or checks out the caller's code. Every step
+// of such a job could mint what the job holds.
+func runsOnlyTheCacheActions(t *testing.T, name string, steps []any) {
+	t.Helper()
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		uses, _ := step["uses"].(string)
+		with, _ := step["with"].(map[string]any)
+		switch {
+		case step["run"] != nil:
+			t.Errorf("%s runs a script of its own, beside the push login it holds", name)
+		case strings.HasPrefix(uses, "actions/checkout@") && with["repository"] == "${{ job.workflow_repository }}":
+		case uses == "./.reusable-workflows/.github/actions/cache-save":
+		default:
+			t.Errorf("%s runs %q, beside the push login it holds", name, uses)
+		}
 	}
 }

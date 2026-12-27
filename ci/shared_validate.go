@@ -28,12 +28,13 @@ const SharedWorkflowsRepo = "datapointchris/reusable-workflows"
 // stacks, components, hooks and runner labels as inputs.
 const SharedValidatePath = ".github/workflows/validate-stacks.yml"
 
-// sharedInput is one input of the shared workflow. Every input is a string,
-// because a workflow_call input holds no list or object, so a list arrives as
-// JSON and each job reads it with fromJSON.
+// sharedInput is one input of the shared workflow. Every input but a boolean
+// is a string, because a workflow_call input holds no list or object, so a
+// list arrives as JSON and each job reads it with fromJSON. A boolean defaults
+// to false.
 type sharedInput struct {
 	name, description, defaultValue string
-	required                        bool
+	required, boolean               bool
 }
 
 // callerWorkflowFile is the input naming the caller's own workflow file.
@@ -51,7 +52,9 @@ func sharedInputs(stacks, jobs, setups []string) []sharedInput {
 		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
 		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
 		{name: "runs-on", required: true, description: `The labels every job runs on as a JSON array, unless a component or hooks-runs-on names its own.`},
-		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings and each cancel job. Empty takes runs-on.`},
+		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings, ` + WarmMainCachesJob + `, ` + SaveMainCachesJob + ` and each cancel job. Empty takes runs-on.`},
+		{name: CacheRegistryInput, defaultValue: "", description: `The registry holding the repo's CI cache archives, as host:port over plain HTTP, or with https:// for TLS. Each job whose tools keep a cache restores the main scope's archive of it, and a call setting ` + MainCachesOnlyInput + ` writes those archives on main. Empty restores and saves nothing, as on a hosted runner.`},
+		{name: MainCachesOnlyInput, boolean: true, description: `true runs ` + WarmMainCachesJob + ` and ` + SaveMainCachesJob + `, which fill the main scope's cache archives on main and push them to ` + CacheRegistryInput + `, and no other job. false runs every validation job and neither of those, so a release behind the validation never waits for the caches.`},
 		{name: callerWorkflowFile, defaultValue: filepath.Base(WorkflowPath), description: `The caller's own file name under ` + filepath.Dir(WorkflowPath) + `. A push skips every job only where a pull request's run of that workflow passed the same tree, and only that workflow's own pull request runs cancel each other. A caller whose pull request runs are not these jobs, such as a fixture, names its own file, so no other workflow's run vouches for it.`},
 	}
 }
@@ -138,8 +141,8 @@ func componentsOf(stack string) string {
 }
 
 // hosted is the condition that holds where labels, an expression, name no
-// self-hosted runner. A hosted runner starts empty, so only there does a job
-// restore a cache archive.
+// self-hosted runner. A hosted runner starts empty and reaches no private
+// registry, so only there does a job restore an actions/cache archive.
 func hosted(labels string) string {
 	return "!contains(" + labels + ", 'self-hosted')"
 }
@@ -179,20 +182,25 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 		"# validate.yml was rendered from, and a hand edit is lost on the next render.",
 		"# A repository's validate.yml can call it, passing its stacks, components,",
 		"# hooks and runner labels. Each job names the permissions it uses, and the",
-		"# calling job grants contents: read and actions: write, their union.",
+		"# calling job grants their union: contents: read, actions: write and",
+		"# id-token: write.",
 		"on:",
 		"  workflow_call:",
 		"    inputs:",
 	}
 	for _, input := range sharedInputs(stacks, jobs, setups) {
+		kind, defaultValue := "string", fmt.Sprintf("%q", input.defaultValue)
+		if input.boolean {
+			kind, defaultValue = "boolean", "false"
+		}
 		lines = append(lines,
 			"      "+input.name+":",
 			fmt.Sprintf("        description: %q", input.description),
-			"        type: string",
+			"        type: "+kind,
 			fmt.Sprintf("        required: %t", input.required),
 		)
 		if !input.required {
-			lines = append(lines, fmt.Sprintf("        default: %q", input.defaultValue))
+			lines = append(lines, "        default: "+defaultValue)
 		}
 	}
 	lines = append(lines,
@@ -250,6 +258,12 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 	}
 	lines = append(lines, noContainerJob(AddedFindingsJob, blockTitle(gate), "", checkout, indentComment(manifest.ApplyAll(stripDescription(gate))))...)
 
+	saves, err := mainCacheJobs(blocksFS, manifest, checkout)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, saves...)
+
 	lines = append(lines, "")
 	workflow := strings.Join(lines, "\n")
 	if missing := toolchain.Unpinned(workflow); len(missing) > 0 {
@@ -272,7 +286,11 @@ func sharedStackJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout, st
 	if err != nil {
 		return nil, err
 	}
-	block := joinSteps(setup, withTerraformBinary(stripDescription(checks), interpolated(terraformCLI)))
+	restores, err := cacheRestoreSteps(blocksFS, stackCaches[stack])
+	if err != nil {
+		return nil, err
+	}
+	block := joinSteps(restores, setup, withTerraformBinary(stripDescription(checks), interpolated(terraformCLI)))
 	lines := matrixJob(stack, blockTitle(checks), stack, checkout, renderForComponent(manifest, block))
 	if stack != config.StackPython {
 		return lines, nil
@@ -284,7 +302,7 @@ func sharedStackJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout, st
 	if floors == "" {
 		return nil, fmt.Errorf("no %s block to test the python components at their dependency floors in", pythonFloorsBlock)
 	}
-	return append(lines, matrixJob(stack+"-floors", blockTitle(floors), stack, checkout, renderForComponent(manifest, stripDescription(floors)))...), nil
+	return append(lines, matrixJob(stack+"-floors", blockTitle(floors), stack, checkout, renderForComponent(manifest, joinSteps(restores, stripDescription(floors))))...), nil
 }
 
 // componentSetup is the setup a stack's own job opens with. A terraform job
@@ -410,7 +428,11 @@ func sharedHooksJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout stri
 	if block == "" {
 		return nil, fmt.Errorf("no %s block for the hooks job", HooksJob)
 	}
-	var steps []string
+	restores, err := cacheRestoreSteps(blocksFS, hooksCaches)
+	if err != nil {
+		return nil, err
+	}
+	steps := []string{restores}
 	for _, stack := range setups {
 		setup, err := hookSetup(blocksFS, stack)
 		if err != nil {
@@ -423,7 +445,7 @@ func sharedHooksJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout stri
 		return nil, err
 	}
 	rendered := indentComment(manifest.ApplyAll(joinSteps(append(steps, hooks)...)))
-	return noContainerJob(HooksJob, blockTitle(block), "join(fromJSON(inputs.hooks), '') != ''", checkout, rendered), nil
+	return noContainerJob(HooksJob, blockTitle(block), hooksGiven, checkout, rendered), nil
 }
 
 // hookSetup is stack's setup as the hooks job runs it, where the caller
@@ -637,21 +659,26 @@ func stepEnv(step []string) []string {
 // runs, from the guard stackGuard writes.
 var servedStackRE = regexp.MustCompile(`contains\(fromJSON\(inputs\.stacks\), '([a-z0-9-]+)'\)`)
 
-// ReleaseLacks names what caller passes its validate job that shared does not
-// take, where shared is the shared workflow at the release the caller pins:
-// each input it does not declare, and each stack it runs nothing for. GitHub
-// refuses the whole run of a caller passing an undeclared input, and a stack
-// the release runs nothing for passes while testing nothing.
+// ReleaseLacks names what caller passes its validate and MainCachesJob jobs
+// that shared does not take, where shared is the shared workflow at the
+// release the caller pins: each input it does not declare, and each stack it
+// runs nothing for. GitHub refuses the whole run of a caller passing an
+// undeclared input, and a stack the release runs nothing for passes while
+// testing nothing.
 func ReleaseLacks(caller, shared string) ([]string, error) {
 	var callerFile struct {
 		Jobs map[string]struct {
-			With map[string]string `yaml:"with"`
+			With map[string]any `yaml:"with"`
 		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(caller), &callerFile); err != nil {
 		return nil, fmt.Errorf("the caller does not parse: %w", err)
 	}
-	with := callerFile.Jobs[ValidateJob].With
+	with := maps.Clone(callerFile.Jobs[ValidateJob].With)
+	if with == nil {
+		with = map[string]any{}
+	}
+	maps.Copy(with, callerFile.Jobs[MainCachesJob].With)
 	var sharedFile struct {
 		On struct {
 			WorkflowCall struct {
@@ -669,7 +696,8 @@ func ReleaseLacks(caller, shared string) ([]string, error) {
 		}
 	}
 	var stacks []string
-	if err := json.Unmarshal([]byte(cmp.Or(with["stacks"], "[]")), &stacks); err != nil {
+	given, _ := with["stacks"].(string)
+	if err := json.Unmarshal([]byte(cmp.Or(given, "[]")), &stacks); err != nil {
 		return nil, fmt.Errorf("the caller's stacks input is not a JSON list: %w", err)
 	}
 	served := map[string]bool{}

@@ -467,13 +467,17 @@ workflow, listed under the caller's as `validate / <name>`.
   and tests nothing. Where `gh` cannot read the release, the die writes the caller and reports it
   unmeasured.
 
-**`push: main` is emitted only when nothing else covers main.** `ReleaseGatesOnValidate` decides by
+**`push: main` is emitted only when nothing else covers main, or where the jobs keep caches.**
+`ReleaseGatesOnValidate` decides by
 reading every other workflow in the repo for a `uses:` naming this one. It reads more than
 `release.yml`, because a repo that releases a nested CLI may gate from a file such as
 `release-cli.yml`. That is detection against the usual
 declared-never-detected rule, deliberately: the failure is someone adding a release gate and
 forgetting a flag, which a flag cannot prevent. Every unknown answers false and keeps `push`, so the
-failure mode is a duplicate run rather than an unvalidated main.
+failure mode is a duplicate run rather than an unvalidated main. A private repo's caller takes
+`push: main` either way, because only that push run fills main's caches. Where a release gates on
+the caller, the `validate` job and every job the caller keeps skip that push run, through
+`ownPushRun`, so nothing validates twice.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
@@ -501,11 +505,14 @@ Both steps run on `shell: bash`, carry `continue-on-error`, and end before the j
 Each read's status is tested apart from jq's, a failed read is named in the log, and `passed`
 stays false, so an unknown costs a repeat run. `already-passed` itself still passes, and a caller
 with `needs: validate` reads one passed job beside skipped ones as success. chris-birch's deploy
-run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `validateScopes` lists the
-token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`. The
-read-only block on `already-passed` and `GrantValidateCallers` both render from it. It holds no `pull-requests: read`. A called job
-cannot ask for more than its caller grants, so where the pull request read is refused, the second
-parent is the only candidate.
+run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `gitHubTokenScopes` lists
+the token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`.
+The read-only block on `already-passed` renders from it. `validateScopes` adds `id-token: write`,
+which only the shared workflow's `save-main-caches` asks for, beside `actions: write`. GitHub checks every called job's
+permissions at startup, a skipped job's too, so `GrantValidateCallers` and the thin caller grant
+all of `validateScopes`. Neither holds `pull-requests: read`. A called job cannot ask for more than
+its caller grants, so where the pull request read is refused, the second parent is the only
+candidate.
 
 Every other job needs `already-passed`, and `jobGuard` writes its `if:`. GitHub prepends
 `success()` to a condition naming no status function. That would skip every job of a pull request,
@@ -532,7 +539,8 @@ own `permissions:` is `contents: read` alone, so no job that runs a repo's hooks
 scripts holds a token that can cancel or re-run a workflow. `cancelJobLines` says why there is one
 per job. It takes the hooks job's runner, so on a self-hosted pool whose every seat is taken, the
 cancel waits for a seat. A cancel job concludes `skipped` in a run that passed. So
-`already-passed` leaves out each job whose name opens with `cancelJobTitlePrefix`. In the hooks
+`already-passed` leaves out each job whose name opens with `cancelJobTitlePrefix`. It also leaves
+out the caller's `main-caches` job, which skips every pull request's run. In the hooks
 job, `GITHUB_TOKEN` reaches only the tflint hook's step, which `callsGitHub` names.
 
 **A newer push to a pull request cancels that pull request's run in progress.** The workflow's
@@ -774,9 +782,9 @@ the stamp is reported `ByHand`. What differs from `Generate`:
 - **Each fact is an input.** `stacks` lists the repo's stacks, each by the block category that lints
   it, as `precommit.StackToCategory` names it. `components` is an object keyed by that category, each
   component as `{"dir", "runs-on", "uv-python"}`, with `"."` at the root. `hooks` is `HooksToRun`
-  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on` and `hooks-runs-on` carry the
-  rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
-  a boolean.
+  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on`, `hooks-runs-on` and
+  `cache-registry` carry the rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
+  a boolean. `main-caches-only` is the one boolean.
 - **`caller-workflow-file` names the caller's own file, `validate.yml` by default.** `already-passed`
   counts a passed run of that workflow, and the concurrency group matches that workflow's own pull
   request runs. A caller whose pull request runs are not these jobs, such as reusable-workflows'
@@ -802,6 +810,32 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   workflow's Go build cache finds the same build keys. `Generate` does not set it.
 - **`already-passed` matches each job by its innermost name.** A called workflow's job is listed
   under its caller's, as `validate / validate / <name>` where a release calls the repo's caller.
+- **A job whose tools keep a cache restores its main-scope archive where the caller names
+  `cache-registry`.**
+  `02-cache-restore.yml` checks out reusable-workflows' `cache-restore` and `cache-save` actions at
+  `job.workflow_sha`, sparsely, into `.reusable-workflows`. Its restore step repeats once per tool
+  that the job reads: `uv` for python and its floors, `go-build` and `go-mod` for go, and
+  `pre-commit`, `uv` and the Go tools' caches for hooks. `stackCaches`, `hooksCaches` and
+  `mainCaches` in `ci/cache_archives.go` name them, and `mainCaches` is their union. A miss leaves
+  the tool an empty directory of the job's own, so the job runs cold. A Go hook builds in the hooks
+  job's own Go caches in every repo, because gitleaks is one in a repo that declares no Go. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
+  its jobs run self-hosted. A hosted runner reaches no homelab registry and keeps `actions/cache`.
+- **`warm-main-caches` and `save-main-caches` write every main-scope archive on main, and nothing
+  else writes one.** Both run only in a call that sets `main-caches-only`, and every other job skips
+  that call. The thin caller's `main-caches` job makes the call, only on validate.yml's own push run
+  on main. A release calling validate.yml skips that job, so the release never waits for the
+  caches. The call also takes a concurrency group of its own, so it never waits for the validation
+  beside it. The warm job
+  restores, builds each Go component and compiles its tests, syncs each Python component, installs
+  each hook's environment, then packs each archive as a run artifact. Each component is guarded on
+  its own, so one that fails leaves the next to fill its part. The save job needs the warm job,
+  checks out only the cache actions, and pushes each artifact, then deletes it. It is the one job
+  that mints an OIDC token, because a job's every step can mint what the job holds. The warm job
+  runs the repo's dependencies, its tests' `init` and every hook, so it holds `contents: read` alone.
+  `TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames` fails a save job that runs a step of
+  its own. Job-level `continue-on-error` keeps a failed save from failing the run, and no cancel job
+  follows either. `TestTheWarmJobRunsEachCommandAsTheJobThatReadsTheCacheWritesIt` holds each
+  command the warm block copies to the block of the job that reads that cache.
 
 **`forge repos check` is the pre-rollout gate.** The `precommit` and `ci` dies run jactionlint and
 `pre-commit validate-config`, and report what would block a real sync as `ByHand`. Where a validator is
@@ -824,10 +858,12 @@ version is left alone, because a hand-written matrix may test several on purpose
 pin on an action the declaration names by tag alone, because the tag would loosen it.
 
 **A third-party action is used by commit, a first-party one by tag.** An action outside `actions/*`
-declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
+and `datapointchris/*` declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
 whatever ref it held, so an older commit moves with the declaration. A tag's owner can move it to
 other code after review, and a commit cannot move. `actions/*` stays on a major tag: a commit there
-is a hand-updated hash on a first-party tool for no gain. Load refuses a third-party entry without a
+is a hand-updated hash on a first-party tool for no gain. A `datapointchris/*` workflow stays on its
+exact release, as a `datapointchris/*` hook repo does. GitHub mints that ref into a called job's
+`job_workflow_ref`, and homelab's cache roles admit a release there and never a commit. Load refuses a third-party entry without a
 full commit, and a commit beside a tag naming no single release, such as `v7`. A release comment
 already on the line is replaced, and any other note after the ref is kept whole.
 

@@ -92,9 +92,9 @@ var (
 // commit pin there is a hand-updated hash on a first-party tool for no gain.
 const firstPartyOwner = "actions"
 
-// firstPartyHookOwner publishes the fleet's own pre-commit repos, and those stay
-// on tags as first-party actions do.
-const firstPartyHookOwner = "datapointchris"
+// fleetOwner publishes the fleet's own pre-commit repos and shared workflows,
+// and those stay on tags as GitHub's actions do.
+const fleetOwner = "datapointchris"
 
 // frozenComment is the spelling `pre-commit autoupdate --freeze` writes.
 const frozenComment = "  # frozen: "
@@ -229,7 +229,7 @@ type Hook struct {
 func (h Hook) firstParty() bool {
 	host, path, _ := strings.Cut(strings.TrimPrefix(h.Repo, "https://"), "/")
 	owner, _, _ := strings.Cut(path, "/")
-	return host == "github.com" && owner == firstPartyHookOwner
+	return host == "github.com" && owner == fleetOwner
 }
 
 // configRev is what a config's `rev:` holds: the commit with its tag beside
@@ -276,10 +276,10 @@ type Action struct {
 	Sha string `yaml:"sha" json:"sha"`
 }
 
-// firstParty reports whether GitHub publishes the action itself.
+// firstParty reports whether GitHub or the fleet publishes the action itself.
 func (a Action) firstParty() bool {
 	owner, _, _ := strings.Cut(a.Uses, "/")
-	return owner == firstPartyOwner
+	return owner == firstPartyOwner || owner == fleetOwner
 }
 
 // repo is the GitHub repository holding the action, without the path an

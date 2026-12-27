@@ -595,6 +595,11 @@ func handWrittenWorkflowsMatch(root string, ref *regexp.Regexp) (bool, error) {
 // `validate / <job name>`.
 const ValidateJob = "validate"
 
+// ownPushRun holds on a push run of validate.yml itself. Inside a workflow
+// that a release calls, every github value is the release's, workflow_ref
+// included, so a release's call never matches.
+const ownPushRun = "github.event_name == 'push' && contains(github.workflow_ref, '/" + WorkflowPath + "@')"
+
 // SharedValidateUses is what a caller's uses names, without its ref, and the
 // actions entry in the declaration that pins its release.
 const SharedValidateUses = SharedWorkflowsRepo + "/" + SharedValidatePath
@@ -680,6 +685,13 @@ func Generate(
 	kept := keptInCaller(declared, customSections)
 	keepHooks := len(kept) > 0 || hasSection(customSections, HooksJob)
 	highest := highestFloor(pythonFloors)
+	// A self-hosted runner reaches the homelab's registry, and a hosted one
+	// does not, so only a private repo's jobs restore and save the archives.
+	// Where a release validates main, this workflow's own push run on main
+	// only fills the main scope's caches, and every job of the validation
+	// skips it.
+	caches := runners.Jobs.IsSelfHosted()
+	skipsOwnPushRun := caches && releaseGated == Gated
 
 	var (
 		jobs                         int
@@ -747,7 +759,7 @@ func Generate(
 		}
 
 		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
-		job := workflowJob{name: JobName(c.Component), title: jobTitle(blockTitle(c.checks), pathOf(c.Dir)), dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython}
+		job := workflowJob{name: JobName(c.Component), title: jobTitle(blockTitle(c.checks), pathOf(c.Dir)), dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython, skipsOwnPushRun: skipsOwnPushRun}
 		keptLines = append(keptLines, job.render(manifest, customSections, own, runners)...)
 		if c.category != config.StackPython {
 			continue
@@ -760,13 +772,14 @@ func Generate(
 			return "", fmt.Errorf("no %s block to test %s at its dependency floors in", pythonFloorsBlock, job.name)
 		}
 		floorsJob := workflowJob{
-			name:     FloorsJobName(c.Component),
-			title:    jobTitle(blockTitle(floors), pathOf(c.Dir)),
-			dir:      c.Dir,
-			checkout: shared,
-			repeated: repeatedSection(customSections["before:"+job.name]),
-			block:    stripDescription(floors),
-			uvPython: uvPython,
+			name:            FloorsJobName(c.Component),
+			title:           jobTitle(blockTitle(floors), pathOf(c.Dir)),
+			dir:             c.Dir,
+			checkout:        shared,
+			repeated:        repeatedSection(customSections["before:"+job.name]),
+			block:           stripDescription(floors),
+			uvPython:        uvPython,
+			skipsOwnPushRun: skipsOwnPushRun,
 		}
 		keptLines = append(keptLines, floorsJob.render(manifest, customSections, own, runners)...)
 	}
@@ -794,7 +807,7 @@ func Generate(
 		if err != nil {
 			return "", err
 		}
-		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...)}
+		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...), skipsOwnPushRun: skipsOwnPushRun}
 		keptLines = append(keptLines, job.render(manifest, customSections, runners.Hooks, runners)...)
 		hooks = nil
 	}
@@ -821,7 +834,10 @@ func Generate(
 	// emitting push here runs every job twice for one commit. That went unnoticed
 	// across fourteen repos because both runs are green — the cost is only ever a
 	// confusing history. workflow_call still covers main, so nothing is lost.
-	if releaseGated == Ungated {
+	// A repo whose jobs keep caches takes push anyway, because only this
+	// workflow's own push run fills main's caches. There the validation skips
+	// the push, so nothing runs twice.
+	if releaseGated == Ungated || caches {
 		lines = append(lines,
 			"  push:",
 			"    branches: [main]",
@@ -858,29 +874,56 @@ func Generate(
 		"  # The shared workflow runs forge's CI blocks for the stacks and components",
 		"  # named here, at the release the toolchain declaration pins.",
 		"  "+ValidateJob+":",
+	)
+	if skipsOwnPushRun {
+		lines = append(lines,
+			"    # A release validates main, so this workflow's own push run skips it.",
+			"    if: "+interpolated("!("+ownPushRun+")"),
+		)
+	}
+	lines = append(lines,
 		"    uses: "+uses,
 		"    permissions:",
 	)
 	lines = append(lines, permissionLines(validateScopes, "      ", false)...)
-	lines = append(lines,
+	facts := []string{
 		"    with:",
-		"      stacks: "+yamlSingleQuoted(jsonOf(stacks)),
-	)
+		"      stacks: " + yamlSingleQuoted(jsonOf(stacks)),
+	}
 	if len(prComponents) > 0 {
-		lines = append(lines, "      components: "+onMainOr(jsonOf(mainComponents), jsonOf(prComponents)))
+		facts = append(facts, "      components: "+onMainOr(jsonOf(mainComponents), jsonOf(prComponents)))
 	}
 	if len(hooks) > 0 {
-		lines = append(lines, "      hooks: "+yamlSingleQuoted(jsonOf(hooks)))
+		facts = append(facts, "      hooks: "+yamlSingleQuoted(jsonOf(hooks)))
 	}
 	if terraformCLI != "" {
-		lines = append(lines, "      terraform-cli: "+terraformCLI)
+		facts = append(facts, "      terraform-cli: "+terraformCLI)
 	}
 	if highest != "" {
-		lines = append(lines, fmt.Sprintf("      uv-python: %q", highest))
+		facts = append(facts, fmt.Sprintf("      uv-python: %q", highest))
 	}
-	lines = append(lines, "      runs-on: "+runners.labelsInput(runners.Jobs))
+	facts = append(facts, "      runs-on: "+runners.labelsInput(runners.Jobs))
 	if runners.Hooks != runners.Jobs {
-		lines = append(lines, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
+		facts = append(facts, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
+	}
+	if caches {
+		facts = append(facts, "      "+CacheRegistryInput+": "+interpolated("vars."+CacheRegistryVariable))
+	}
+	lines = append(lines, facts...)
+	if caches {
+		lines = append(lines,
+			"",
+			"  # On main, this workflow's own push run fills the main scope's cache",
+			"  # archives in a call of their own. A release calling this workflow skips",
+			"  # the job, so the release never waits for them.",
+			"  "+MainCachesJob+":",
+			"    if: "+interpolated(ownPushRun+" && "+onMain),
+			"    uses: "+uses,
+			"    permissions:",
+		)
+		lines = append(lines, permissionLines(validateScopes, "      ", false)...)
+		lines = append(lines, facts...)
+		lines = append(lines, "      "+MainCachesOnlyInput+": true")
 	}
 	lines = append(lines, keptLines...)
 
@@ -1090,17 +1133,25 @@ type workflowJob struct {
 	// repeated is another job's before: section, run after checkout. It
 	// carries no marker, so extraction reads only the original.
 	repeated string
+	// skipsOwnPushRun holds where the validate job skips the workflow's own
+	// push run, which only fills the main scope's caches.
+	skipsOwnPushRun bool
 }
 
 // render is the job's lines as the caller keeps it, custom sections included.
 // runner is the job's own runner, and runs-on carries runners.runsOn of it. It
-// runs beside the validate job, so it skips only a draft's run.
+// runs beside the validate job, so it skips a draft's run, and the run that
+// the validate job skips.
 func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[string]string, runner Runner, runners Runners) []string {
 	lines := []string{"", fmt.Sprintf("  %s:", j.name)}
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
-	lines = append(lines, "    if: ${{ "+DraftGuard+" }}")
+	guard := DraftGuard
+	if j.skipsOwnPushRun {
+		guard = "(" + DraftGuard + ") && !(" + ownPushRun + ")"
+	}
+	lines = append(lines, "    if: ${{ "+guard+" }}")
 	lines = append(lines, fmt.Sprintf("    runs-on: %s", runners.runsOn(runner)))
 	if j.dir != "" && j.dir != "." {
 		lines = append(lines, "    defaults:", "      run:", fmt.Sprintf("        working-directory: %s", j.dir))
@@ -1156,6 +1207,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, w
 		"{{workflowfile}}", workflowFile,
 		"{{cachekeyfiles}}", cacheKeyFiles,
 		"{{canceljobs}}", cancelJobTitlePrefix,
+		"{{maincachesjob}}", MainCachesJob,
 	).Replace(stripDescription(block))
 	lines := []string{
 		"",
@@ -1167,7 +1219,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, w
 		"    permissions:",
 		"      # The find step lists this workflow's earlier runs and their jobs.",
 	}
-	lines = append(lines, permissionLines(validateScopes, "      ", true)...)
+	lines = append(lines, permissionLines(gitHubTokenScopes, "      ", true)...)
 	return append(lines,
 		"    outputs:",
 		"      passed: ${{ steps.find.outputs.passed }}",
@@ -1191,7 +1243,9 @@ const testedCommitTitle = "${{ github.event_name == 'pull_request' && format('{0
 // pull request's run saves its caches under its own ref, which no other pull
 // request restores from. So a push that changes one of these files runs every
 // job, and its run saves the new key on the default branch. A self-hosted
-// runner keeps these caches on its own disk, so there every push may skip.
+// runner keeps no such cache: its caches are its node's, or the cache
+// registry's archives that main's own run writes. So there every push may
+// skip.
 const hostedCacheKeyFiles = `(^|/)(\.pre-commit-config\.yaml|go\.sum|package-lock\.json|uv\.lock|pyproject\.toml|[^/]*(requirements|constraints)[^/]*\.(txt|in)|[^/]*\.py\.lock)$`
 
 // CancelJobPrefix opens the id of the job that cancels a run once the job it is

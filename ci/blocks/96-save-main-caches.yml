@@ -1,0 +1,12 @@
+# Save the main scope's caches
+      # Each push logs in to OpenBao as the repo's main-scope role, which admits
+      # this job alone, on main. It pushes the archive warm-main-caches packed,
+      # then deletes that artifact. A push that fails leaves main's archive as
+      # it was and passes.
+      - name: Push the main scope's {{tool}} cache
+        uses: ./.reusable-workflows/.github/actions/cache-save
+        with:
+          registry: ${{ inputs.cache-registry }}
+          scope: main
+          tool: {{tool}}
+          stage: push

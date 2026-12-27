@@ -9,8 +9,9 @@
       # release. Each step's deadline ends inside the job's, because a job that
       # runs out of time fails whatever its steps allow.
       #
-      # jq installs from its release, checked against its declared sha256. A
-      # self-hosted job's image ships no jq.
+      # jq installs from its release, checked against its declared sha256. Each
+      # runner then runs the release the declaration pins, whatever jq its image
+      # carries.
       - name: Install jq
         continue-on-error: true
         timeout-minutes: 1
@@ -35,8 +36,10 @@
       # title records that merge. A run whose title records none counts for
       # nothing. A run counts only where every job but this one concluded
       # success. A job named with CANCEL_JOBS is left out of that count, because
-      # it runs only once another job fails. A draft's run skips every job and
-      # still concludes success, so that run counts for nothing.
+      # it runs only once another job fails. So is the caller's job named
+      # MAIN_CACHES_JOB, because it runs only on the caller's own push run on
+      # main. A draft's run skips every job and still concludes success, so that
+      # run counts for nothing.
       #
       # Each job is matched by its innermost name. A job of a called workflow
       # is listed under its caller's job, as `validate / <name>`, and one more
@@ -58,6 +61,7 @@
           OWN_JOB: "{{title}}"
           WORKFLOW_FILE: "{{workflowfile}}"
           CANCEL_JOBS: "{{canceljobs}}"
+          MAIN_CACHES_JOB: "{{maincachesjob}}"
           CACHE_KEY_FILES: {{cachekeyfiles}}
         run: |
           passed=false
@@ -122,7 +126,7 @@
               # caller's own never ran on this tree, so it counts against the
               # run, and so does a run where no job passed, as a draft's.
               if ! body=$(api "actions/runs/$run/jobs?per_page=100") ||
-                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" '[.jobs[] | (.name | split(" / ")) as $path | ($path | last) as $job | select($job != $own and ($job | startswith($cancel) | not)) | {conclusion, called: ($path | length > 1)}] | any(.conclusion == "success") and all(.conclusion == "success" or (.called and .conclusion == "skipped"))' <<<"$body"); then
+                ! verdict=$(jq -r --arg own "$OWN_JOB" --arg cancel "$CANCEL_JOBS" --arg caches "$MAIN_CACHES_JOB" '[.jobs[] | (.name | split(" / ")) as $path | ($path | last) as $job | select($job != $own and ($job | startswith($cancel) | not) and $path != [$caches]) | {conclusion, called: ($path | length > 1)}] | any(.conclusion == "success") and all(.conclusion == "success" or (.called and .conclusion == "skipped"))' <<<"$body"); then
                 unread+=("the jobs of run $run")
                 continue
               fi

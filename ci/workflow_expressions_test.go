@@ -94,6 +94,59 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	}
 }
 
+// A private repo's jobs keep caches, so its workflow runs on a push to main
+// whether or not a release validates main. That push run calls the shared
+// workflow for the main scope's caches alone. Where a release validates main,
+// every job of the validation skips the push run, and the release's call
+// starts no caches. Where nothing else validates main, the push run validates
+// too. A pull request never starts the caches.
+func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) {
+	runners, err := RunnersFor(true, nil, testManifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := map[string]string{"before:vue-web": "      # > custom:before:vue-web - browsers\n      - run: echo browsers"}
+	ownPush := callerEvent("push", "validate.yml")["github"].(map[string]any)
+	release := callerEvent("push", "release.yml")["github"].(map[string]any)
+	ready := pullRequestEvent("validate.yml", false, "ready_for_review")["github"].(map[string]any)
+	validation := []string{ValidateJob, "vue-web"}
+	for gating, starts := range map[ReleaseGating]map[string][]string{
+		Gated:   {"its own push run": {MainCachesJob}, "a release's call": validation, "a pull request": validation},
+		Ungated: {"its own push run": append(slices.Clone(validation), MainCachesJob), "a pull request": validation},
+	} {
+		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", ".", "vue", "web"), "", custom, gating, nil, runners)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		var parsed struct {
+			On struct {
+				Push struct {
+					Branches []string `yaml:"branches"`
+				} `yaml:"push"`
+			} `yaml:"on"`
+			Jobs map[string]jobStart `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+			t.Fatalf("the workflow does not parse: %v", err)
+		}
+		if !slices.Equal(parsed.On.Push.Branches, []string{"main"}) {
+			t.Errorf("gated %v: push runs on %v, want main", gating, parsed.On.Push.Branches)
+		}
+		for name, github := range map[string]map[string]any{"its own push run": ownPush, "a release's call": release, "a pull request": ready} {
+			want, ok := starts[name]
+			if !ok {
+				continue
+			}
+			got := slices.DeleteFunc(startedJobs(t, parsed.Jobs, map[string]any{"github": github}, func() string { return "" }, ""), func(job string) bool {
+				return strings.HasPrefix(job, CancelJobPrefix)
+			})
+			if !slices.Equal(got, sortedCopy(want)) {
+				t.Errorf("gated %v, %s: started %v, want %v", gating, name, got, sortedCopy(want))
+			}
+		}
+	}
+}
+
 // jobStart is what decides whether GitHub starts a job: its condition and the
 // jobs it needs, written as one name or a list.
 type jobStart struct {
@@ -183,6 +236,7 @@ func sortedCopy(names []string) []string {
 func pullRequestEvent(workflow string, draft bool, action string) map[string]any {
 	return map[string]any{"github": map[string]any{
 		"event_name":   "pull_request",
+		"ref":          "refs/pull/7/merge",
 		"workflow_ref": "datapointchris/forge/.github/workflows/" + workflow + "@refs/pull/7/merge",
 		"run_id":       "4242",
 		"event":        map[string]any{"action": action, "pull_request": map[string]any{"number": 7.0, "draft": draft}},
@@ -194,6 +248,7 @@ func pullRequestEvent(workflow string, draft bool, action string) map[string]any
 func callerEvent(event, workflow string) map[string]any {
 	return map[string]any{"github": map[string]any{
 		"event_name":   event,
+		"ref":          "refs/heads/main",
 		"workflow_ref": "datapointchris/forge/.github/workflows/" + workflow + "@refs/heads/main",
 		"run_id":       "4242",
 		"event":        map[string]any{},

@@ -233,6 +233,9 @@ func TestTheStepAnswersPassedOnlyWhereARunPassedTheSameTree(t *testing.T) {
 		"a thin caller's run, where the shared workflow skipped each stack the caller does not declare": {api: edited(func(api map[string]any) {
 			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = withJobs(recorded, map[string]any{"name": "validate / Python tests", "conclusion": "skipped"})
 		}), want: "true"},
+		"a private repo's run, which skips the caller's job for the main scope's caches": {api: edited(func(api map[string]any) {
+			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = withJobs(recorded, map[string]any{"name": MainCachesJob, "conclusion": "skipped"})
+		}), want: "true"},
 		"a run where a job of the caller's own skipped": {api: edited(func(api map[string]any) {
 			api["actions/runs/"+recordedRun+"/jobs?per_page=100"] = withJobs(recorded, map[string]any{"name": "Deploy on main", "conclusion": "skipped"})
 		}), want: "false", says: "a job in it did not pass"},
