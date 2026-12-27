@@ -9,8 +9,9 @@
       # release. Each step's deadline ends inside the job's, because a job that
       # runs out of time fails whatever its steps allow.
       #
-      # jq installs from its release, checked against its declared sha256. A
-      # self-hosted job's image ships no jq.
+      # jq installs from its release, checked against its declared sha256. Each
+      # runner then runs the release the declaration pins, whatever jq its image
+      # carries.
       - name: Install jq
         continue-on-error: true
         timeout-minutes: 1
