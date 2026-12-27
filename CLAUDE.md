@@ -458,13 +458,38 @@ with its rollout. The job passes the repo's facts as inputs and grants the scope
 `validateScopes`. The paragraphs below describe the jobs the blocks render, which run in the shared
 workflow, listed under the caller's as `validate / <name>`.
 
-- **A generated job holding a custom section stays whole in the caller.** Its steps run inside that
-  job: a section starts the job's test database, installs a tool its tests call, or sets a flag they
-  read. A job of their own after `validate` would run them with none of that. So the job, its
-  floors job, and the hooks job stay in the caller, rendered from the same blocks.
-  The shared workflow gets the other components. A kept job runs beside `validate`, skips only a
-  draft's events, and lists under its own name. A repo shortens its caller by moving such a
-  section into a self-contained `after:all` job, as forge's `dies-with-validators` is.
+- **A generated job holding a `before:` section stays whole in the caller, its floors job with
+  it.** The section starts the job's test database, installs a tool its tests call, or sets a flag
+  they read, and no input of the shared workflow carries steps. The shared workflow gets the other
+  components. A kept job runs beside `validate` and lists under its own name. It skips what the
+  shared jobs skip: a draft's events, and the workflow's own push run where a release validates
+  main. A repo shortens its caller by moving such a section into a self-contained `after:all`
+  job, as forge's `dies-with-validators` is.
+- **A kept job opens with the main scope's cache restores where its runner is self-hosted**, as the
+  shared job does, before its `before:` section. `callerCacheRestoreSteps` calls reusable-workflows'
+  `cache-restore` action remotely, at the release `validate` calls, so the caller checks out no
+  `.reusable-workflows`. It reads the registry from `vars.HOMELAB_REGISTRY`, because a caller has
+  no inputs. `declaredIn` resolves a restore that the shared workflow conditions on
+  `inputs.stacks`, golangci-lint's, from the declared components. A caller job that builds Go sets
+  `GOFLAGS` to `goBuildFlags`, the shared workflow's value, so its build keys match the go-build
+  archive. The `main-caches` call fills what a kept job restores, as the paragraph on
+  `warm-main-caches` below says.
+- **An `after:` section of a job the call runs gets a caller job of its own, `after-<job>`, behind
+  `validate`.** The section still holds its marker, so a regeneration finds it there. The job
+  checks the commit out, restores the generated job's caches, and sets up what that job set up
+  before its checks. For a component that is the stack's setup block. For python, whose blocks
+  install their own tools, it is the steps of the job's own block ahead of `Test`, so a floors
+  job's section meets the floors. For the hooks job it is every component's setup, then every step
+  of the hooks block ahead of the one naming `{{hook}}`, with the hooks job's restores. That keeps
+  the fetch of the base commit, which a section diffing the change reads, and bats, jq, yq and rg.
+  The job takes the marker's description as its name and the `after:all` guard, and no cancel job
+  follows it. An `after:` section of a kept job stays in that job, after the job's own steps.
+- **The hooks job goes to the call unless a `before:hooks` section holds it, or a kept component's
+  stack is one the shared hooks job cannot set up for it.** `hooksStayInCaller` decides. The shared
+  hooks job sets a stack up only where the call passes a component of that stack. It runs a step
+  pinned to `{{dir}}`, such as vue's `npm ci`, only in each passed component's directory.
+  go-vet-repo-mod calls `go` from `PATH`, so a repo whose only Go component is kept keeps its hooks
+  job.
 - **An `after:all` job waits for `validate`.** `guardCustomJobs` writes its guard against
   `validate`, and rewrites an `already-passed` need to `validate`. The guard reads the shared
   workflow's `passed` output, so the job skips a push whose tree already passed. Before the pinned
@@ -494,8 +519,8 @@ failure mode is a duplicate run rather than an unvalidated main. A private repo'
 caches. Where a release gates on such a caller, the `validate` job and every job the caller keeps
 skip that push run, through `ownPushRun`, so nothing validates twice. A call has caches to fill
 where it passes a hook, or a stack whose job restores a cache, as `fillsMainCaches` reads from
-`stackCaches`. A caller that keeps every such job whole passes neither, so a release-gated one
-takes no `push: main`.
+`stackCaches`. The `main-caches` call is passed the kept components and hooks too, so a caller
+that keeps every job still has the caches its kept jobs restore to fill.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
@@ -549,7 +574,8 @@ jobs start on each event, and `ci/workflow_expressions_test.go` which caller job
 
 **Each rendered job is followed by `cancel-run-after-<job>`, which cancels the run once that job
 fails.** GitHub cancels a run's other jobs only inside one matrix, so a failed job would otherwise
-leave its siblings holding runners. The cancel job needs its one job and holds `actions: write` as
+leave its siblings holding runners. An `after-<job>` job runs once `validate` ends, as an `after:all`
+job does, so neither gets one. The cancel job needs its one job and holds `actions: write` as
 its only permission. Its one step is the cancel request. Its `if:` is `failure()` and that job's
 own `failure` result, because a job's `failure()` also holds once any ancestor fails, and
 `already-passed` is every job's ancestor. The workflow's
@@ -671,7 +697,8 @@ parallel hooks end the median run no sooner. A matrix repeats the job's setup fo
 a runner pool capped at a few pods.
 
 **A custom section whose job is gone holds the workflow back.** Custom sections are keyed
-`before:<job>` or `after:<job>`, and `Generate` renders one only beside a job it emits. A section
+`before:<job>` or `after:<job>`, and `Generate` renders one only beside a job it emits, or, for an
+`after:` section, in the `after-<job>` job it emits for a job the call runs. A section
 keyed to a removed job would vanish on the next write, and it is the one part of the file nothing
 else can recreate. `ci.OrphanedSections` names each, and the die reports it `ByHand` against
 `validate.yml` until the marker moves to a job that exists, such as `before:hooks`.
@@ -850,9 +877,11 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   keep the block step's environment. Only the second, which runs the tflint hooks, keeps its
   `GITHUB_TOKEN`. That keeps the token out of the other hooks' environment and is no fence, because
   the checkout keeps the job's token in `.git/config`.
-- **Custom sections have no input**, so a repo keeps those jobs in its own caller.
+- **Custom sections have no input**, so a repo's caller keeps each job holding a `before:` section,
+  and each `after:` section's own job.
 - **Every Go build takes `GOFLAGS=-trimpath`**, as fleet's run pods build, so a pod restoring this
-  workflow's Go build cache finds the same build keys. `Generate` does not set it.
+  workflow's Go build cache finds the same build keys. `goBuildFlags` holds the value, and
+  `Generate` sets it on each caller job that builds Go.
 - **`already-passed` matches each job by its innermost name.** A called workflow's job is listed
   under its caller's, as `validate / validate / <name>` where a release calls the repo's caller.
 - **A job whose tools keep a cache restores its main-scope archive where the caller names
@@ -878,7 +907,9 @@ the stamp is reported `ByHand`. What differs from `Generate`:
 - **`warm-main-caches` and `save-main-caches` write every main-scope archive on main, and nothing
   else writes one.** Both run only in a call that sets `main-caches-only`, and every other job skips
   that call. The thin caller's `main-caches` job makes the call, only on validate.yml's own push run
-  on main. A release calling validate.yml skips that job, so the release never waits for the
+  on main. It passes every declared component and hook, the kept ones among them, because a job
+  the caller keeps restores the archives its shared job would. A release calling validate.yml
+  skips that job, so the release never waits for the
   caches. A caller whose call has no caches to fill gets no such job, because its warm job would
   hold a runner and fill nothing. Its `validate` call still names the registry. The call also takes a concurrency group of its own, so it never waits for the validation
   beside it. The warm job

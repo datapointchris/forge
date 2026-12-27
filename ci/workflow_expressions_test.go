@@ -104,9 +104,9 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 // caches. Where nothing else validates main, the push run validates too. A
 // pull request never starts the caches.
 //
-// A call whose every job stays in the caller passes nothing that restores a
-// cache. Its caller has no job for the caches, and runs on a push to main only
-// where nothing else validates main. It still names the registry.
+// A call whose every job stays in the caller has caches to fill too, because
+// each kept job restores the archives its shared job would. Its push run fills
+// them just as a call passing the go stack does.
 func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) {
 	runners, err := RunnersFor(true, nil, testManifest(t))
 	if err != nil {
@@ -139,10 +139,11 @@ func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) 
 			components: pythonKept,
 			preCommit:  owedConfig(t, pythonKept),
 			custom:     keepWhole(pythonKept, nil),
+			fills:      true,
 			validation: []string{ValidateJob, JobName(pythonKept[0]), FloorsJobName(pythonKept[0]), HooksJob},
 			starts: map[ReleaseGating]map[string][]string{
-				Gated:   {},
-				Ungated: {"its own push run": {ValidateJob, JobName(pythonKept[0]), FloorsJobName(pythonKept[0]), HooksJob}},
+				Gated:   {"its own push run": {MainCachesJob}},
+				Ungated: {"its own push run": {ValidateJob, JobName(pythonKept[0]), FloorsJobName(pythonKept[0]), HooksJob, MainCachesJob}},
 			},
 		},
 	} {
