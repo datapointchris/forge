@@ -398,15 +398,15 @@ func printDieStatsSummary(w io.Writer, window string, aggregated []dies.DieStats
 	if window != "" {
 		row(w, "\nRuns%s\n", window)
 	}
-	row(w, "\n%s\n", bold.Sprintf("%-50s %5s %-16s %5s %5s %5s", "Die", "Runs", "Last run", "OK", "Skip", "Fail"))
-	row(w, "%s\n", dim.Sprint(strings.Repeat("─", 92)))
+	row(w, "\n%s\n", bold.Sprintf("%-50s %5s %-16s %9s %5s %5s", "Die", "Runs", "Last run", "Converged", "Drift", "Issue"))
+	row(w, "%s\n", dim.Sprint(strings.Repeat("─", 96)))
 
 	for _, s := range aggregated {
 		row(w, "%s %s %s %s %s %s\n",
 			cyan.Sprintf("%-50s", s.Die),
 			bold.Sprintf("%5d", s.Runs),
 			s.LastRun.Format("2006-01-02 15:04"),
-			green.Sprintf("%5d", s.OK),
+			green.Sprintf("%9d", s.OK),
 			yellow.Sprintf("%5d", s.Skip),
 			red.Sprintf("%5d", s.Fail))
 	}
@@ -423,13 +423,13 @@ func printDieRunHistory(w io.Writer, name, window string, records []dies.RunReco
 	red := color.New(color.FgHiRed)
 
 	row(w, "\n%s\n", cyan.Sprint(name+window))
-	row(w, "%s\n", bold.Sprintf("%-16s %5s %5s %5s", "Run", "OK", "Skip", "Fail"))
-	row(w, "%s\n", dim.Sprint(strings.Repeat("─", 34)))
+	row(w, "%s\n", bold.Sprintf("%-16s %9s %5s %5s", "Run", "Converged", "Drift", "Issue"))
+	row(w, "%s\n", dim.Sprint(strings.Repeat("─", 38)))
 
 	for _, r := range records {
 		row(w, "%s %s %s %s\n",
 			r.Timestamp.Format("2006-01-02 15:04"),
-			green.Sprintf("%5d", r.OK),
+			green.Sprintf("%9d", r.OK),
 			yellow.Sprintf("%5d", r.Skip),
 			red.Sprintf("%5d", r.Fail))
 	}

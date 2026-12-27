@@ -346,11 +346,22 @@ whose per-platform packages carry the release binary from the npm registry. The 
 `hooks` stays the one declaration of the release: `hookPinnedTools` maps the package to that repo,
 and `ApplyDependencyVersions` fills the quoted item with its rev.
 
+**The mkdocs block runs the project's own mkdocs as `python -m mkdocs`, never a bare `uv run
+mkdocs`.** Where the project declares no mkdocs, uv falls back to one on `PATH`. A workstation's
+then passes the commit, and a runner has none. The hook takes the mypy hook's uv flags, so a repo
+may keep mkdocs in a docs group that a plain `uv run` leaves out. `--directory {{dir}}` builds from
+the component's `mkdocs.yml` and finds the project from there. Its `files` selects only the
+component's `docs/` and `mkdocs.yml`. So a page that `docs/` reaches through a symlink into another
+directory changes no file the hook selects. The stack has no CI block. The hooks job installs uv
+for every repo and runs the hook by id.
+
 **Every template in `pre-commit/configs/` that forge deploys whole carries `# forge-managed` on its
 first line.** `handWritten` reads it, and a file at a managed path without it is reported rather
-than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). `pyproject-tools.toml` is
-merged into a repo's `pyproject.toml` rather than deployed, so it carries none. What each deployed
-config has learned:
+than overwritten (`TestEveryDeployedToolConfigCarriesTheManagedMarker`). The exception is a file
+whose settings, its lines other than comments and blanks, match the template. `unattributable`
+reads that file as forge's own output from before the marker, so forge adopts it and writes the
+template over it, comments and marker included. `pyproject-tools.toml` is merged into a repo's
+`pyproject.toml` rather than deployed, so it carries none. What each deployed config has learned:
 
 - **markdownlint and prettier are YAML, not JSON**, because JSON cannot carry the marker and prettier
   warns on an unknown key every run. Both tools prefer the JSON file when both exist, so
@@ -431,17 +442,56 @@ reach it. `check` reports each one as `ByHand` under its own item, and the confi
 
 ## CI Standardization System
 
-`ci/blocks/` fragments compose into `.github/workflows/validate.yml`, triggered on `pull_request` and
-exposed via `workflow_call` so a release workflow can `needs:` it. Versions come from the same
-declaration as the hooks, and the same `# > custom:` markers preserve repo-specific steps.
+`ci/blocks/` fragments compose into jobs, and every repo's `.github/workflows/validate.yml` runs
+them. It is triggered on `pull_request` and exposed via `workflow_call`, so a release workflow can
+`needs:` it. Versions come from the same declaration as the hooks, and the same `# > custom:`
+markers preserve repo-specific steps.
 
-**`push: main` is emitted only when nothing else covers main.** `ReleaseGatesOnValidate` decides by
+**`validate.yml` is a thin caller of the shared `validate-stacks.yml`.** Its one generated job,
+`validate`, calls the shared workflow at the release the declaration's `actions` entry pins, as
+`@<sha> # <version>`. The stamp moves with that pin, so a new shared validate reaches a repo only
+with its rollout. The job passes the repo's facts as inputs and grants the scopes in
+`validateScopes`. The paragraphs below describe the jobs the blocks render, which run in the shared
+workflow, listed under the caller's as `validate / <name>`.
+
+- **A generated job holding a custom section stays whole in the caller.** Its steps run inside that
+  job: a section starts the job's test database, installs a tool its tests call, or sets a flag they
+  read. A job of their own after `validate` would run them with none of that. So the job, its
+  floors job, and the hooks job stay in the caller, rendered from the same blocks.
+  The shared workflow gets the other components. A kept job runs beside `validate`, skips only a
+  draft's events, and lists under its own name. A repo shortens its caller by moving such a
+  section into a self-contained `after:all` job, as forge's `dies-with-validators` is.
+- **An `after:all` job waits for `validate`.** `guardCustomJobs` writes its guard against
+  `validate`, and rewrites an `already-passed` need to `validate`. The guard reads the shared
+  workflow's `passed` output, so the job skips a push whose tree already passed. Before the pinned
+  release names that output, it reads empty and every such job runs.
+- **The caller writes `run-name` and no `concurrency`.** The shared workflow keys its own group to
+  the caller's pull request, and a caller sharing its callee's group is canceled as a deadlock.
+- **A change to a block or a tool pin reaches a repo's CI in five steps.** forge merges it.
+  `forge repos apply shared-validate` writes it into reusable-workflows, which then cuts a release.
+  The declaration pins that release and moves the stamp. The rollout writes each caller. A tool
+  pin's bump and the new release's pin go in one declaration change. Apart, the hooks would run the
+  new release of a tool while the shared jobs ran the old one.
+- **The ci die holds back a caller that its pinned release cannot run.** It reads the release's
+  file through `Assets.SharedValidate`, and `ci.ReleaseLacks` compares the two. GitHub refuses a
+  whole run that passes an undeclared input. A stack that the release runs no job for passes green
+  and tests nothing. Where `gh` cannot read the release, the die writes the caller and reports it
+  unmeasured.
+
+**`push: main` is emitted only when nothing else covers main, or where the call has caches to fill.**
+`ReleaseGatesOnValidate` decides by
 reading every other workflow in the repo for a `uses:` naming this one. It reads more than
 `release.yml`, because a repo that releases a nested CLI may gate from a file such as
 `release-cli.yml`. That is detection against the usual
 declared-never-detected rule, deliberately: the failure is someone adding a release gate and
 forgetting a flag, which a flag cannot prevent. Every unknown answers false and keeps `push`, so the
-failure mode is a duplicate run rather than an unvalidated main.
+failure mode is a duplicate run rather than an unvalidated main. A private repo's caller takes
+`push: main` either way where its call has caches to fill, because only that push run fills main's
+caches. Where a release gates on such a caller, the `validate` job and every job the caller keeps
+skip that push run, through `ownPushRun`, so nothing validates twice. A call has caches to fill
+where it passes a hook, or a stack whose job restores a cache, as `fillsMainCaches` reads from
+`stackCaches`. A caller that keeps every such job whole passes neither, so a release-gated one
+takes no `push: main`.
 
 **Every job skips a draft pull request's events, and `ready_for_review` starts the one tested run.**
 Queued workers open their pull requests as drafts, so that the review round comes before CI. The
@@ -469,25 +519,29 @@ Both steps run on `shell: bash`, carry `continue-on-error`, and end before the j
 Each read's status is tested apart from jq's, a failed read is named in the log, and `passed`
 stays false, so an unknown costs a repeat run. `already-passed` itself still passes, and a caller
 with `needs: validate` reads one passed job beside skipped ones as success. chris-birch's deploy
-run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `validateScopes` lists the
-token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`. The
-read-only block on `already-passed` and `GrantValidateCallers` both render from it. It holds no `pull-requests: read`. A called job
-cannot ask for more than its caller grants, so where the pull request read is refused, the second
-parent is the only candidate.
+run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `gitHubTokenScopes` lists
+the token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`.
+The read-only block on `already-passed` renders from it. `validateScopes` adds `id-token: write`,
+which only the shared workflow's `save-main-caches` asks for, beside `actions: write`. GitHub checks every called job's
+permissions at startup, a skipped job's too, so `GrantValidateCallers` and the thin caller grant
+all of `validateScopes`. Neither holds `pull-requests: read`. A called job cannot ask for more than
+its caller grants, so where the pull request read is refused, the second parent is the only
+candidate.
 
 Every other job needs `already-passed`, and `jobGuard` writes its `if:`. GitHub prepends
 `success()` to a condition naming no status function. That would skip every job of a pull request,
 where `already-passed` skips. So the guard opens on not-canceled and checks each other need's
 success itself. A custom job whose own condition names a status function keeps that function
 instead. `always()` would start a job in a canceled run, so it is not used. `guardCustomJobs`
-gives each job in an `after:all` section the same guard, with the job's one-line `if:` as its last
-term, and adds `already-passed` to its `needs:`. It writes `guardMarker` on the line above, as the
+gives each job in a caller's `after:all` section the guard behind `validate`, with the job's
+one-line `if:` as its last term, and adds `validate` to its `needs:`. Behind `validate`, the guard
+also requires `validate` itself to succeed. It writes `guardMarker` on the line above, as the
 record of that write. A regeneration reads the job's own condition back from the last term under
 the marker, so a changed guard replaces the old one whatever the old one said. The one guard
 forge wrote with no marker sits in `unmarkedGuards`, frozen as it was written.
 `ci/already_passed_test.go` runs the step's script on the shell it names, against a stand-in
-`curl` answering from recorded payloads. `ci/workflow_expressions_test.go` simulates which jobs
-start on each event.
+`curl` answering from recorded payloads. `ci/shared_validate_test.go` simulates which shared
+jobs start on each event, and `ci/workflow_expressions_test.go` which caller jobs do.
 
 **Each rendered job is followed by `cancel-run-after-<job>`, which cancels the run once that job
 fails.** GitHub cancels a run's other jobs only inside one matrix, so a failed job would otherwise
@@ -499,7 +553,8 @@ own `permissions:` is `contents: read` alone, so no job that runs a repo's hooks
 scripts holds a token that can cancel or re-run a workflow. `cancelJobLines` says why there is one
 per job. It takes the hooks job's runner, so on a self-hosted pool whose every seat is taken, the
 cancel waits for a seat. A cancel job concludes `skipped` in a run that passed. So
-`already-passed` leaves out each job whose name opens with `cancelJobTitlePrefix`. In the hooks
+`already-passed` leaves out each job whose name opens with `cancelJobTitlePrefix`. It also leaves
+out the caller's `main-caches` job, which skips every pull request's run. In the hooks
 job, `GITHUB_TOKEN` reaches only the tflint hook's step, which `callsGitHub` names.
 
 **A newer push to a pull request cancels that pull request's run in progress.** The workflow's
@@ -658,53 +713,35 @@ self-hosted pool, because GitHub bills hosted minutes on private repos only. Any
 declared private takes the hosted image, and that direction is the safety property: a fork's pull
 request on a public repo runs the fork's code, and a self-hosted runner sits inside a private network.
 `TestNoProductionCallerOutsideThisPackageNamesTheSelfHostedRunner` keeps the choice in `RunnersFor`.
+A public repo passes the image as a one-item JSON list.
 
-**A private repo's `toolchain.runner_labels` joins the pool on every generated job.** A custom
-section inside a generated job cannot set that job's `runs-on`, so a section starting a container
-needs the repo to declare `docker`. Every generated job in that repo then asks for it. `RunnerFor`
-refuses a label no self-hosted runner carries, and any label on a repo not declared private,
-because GitHub queues such a job for a day with no runner to take it. `ForeignRunners` accepts a
-custom job asking for the pool with any of its labels. The generated `actionlint.yaml` of every
-private repo declares all of them, because a hand-written job asks for `docker` whatever the
-generated jobs ask for.
+**A generated job asks for seats by label, from the fleet library's runner vocabulary.** forge
+holds the labels as constants: `private-ci` for pull request trust, `release` for main, and
+`daemon-free` or `docker` for the pod. A private repo's job asks `[self-hosted, private-ci,
+daemon-free]`. It passes the shared workflow `runs-on`, `hooks-runs-on`, and a component's own
+`runs-on`, each as a JSON list.
 
-**`toolchain.hooks_runner_set` sends every generated job that is not a component's own to a named
-daemon-free scale set.** Those are the hooks, added-findings, already-passed and cancel jobs, and
-none starts a container. A job asking for the pool alone also matches a repo's Docker
-set, so it can take a Docker slot it has no use for.
-A scale set always carries its own name as a label, so `[self-hosted, private-ci, ci-runners-fleet]`
-reaches that set and no other. A new label would not do this: ARC sends a set's labels to GitHub
-only when it creates the set, so a live set never gains one. `RunnersFor` refuses a name outside
-`DaemonFreeSetPrefix` and any name on a repo not declared private, and the repo's generated
-`actionlint.yaml` declares the name.
+- **A private repo's `toolchain.runner_labels` asks for `docker` seats on every generated job.** A
+  custom section inside a generated job cannot set that job's `runs-on`, so a section starting a
+  container needs the repo to declare `docker`. The hooks job keeps `daemon-free`, because it starts
+  no container. `RunnerFor` refuses a label no self-hosted runner carries, and any label on a repo
+  not declared private, because GitHub queues such a job for a day with no runner to take it.
+- **A component's own `runner_labels` asks for `docker` seats on that component's jobs alone**, its
+  floors job among them. `WithComponentLabels` refuses one on a repo not declared private, and one
+  beside the repo's own `runner_labels`, which already reach every job. Each refusal names the row.
+  `Generate` also refuses a label on a component with no job of its own, such as a shell, docker or
+  actions component. Its checks run in the hooks job, so the label would reach no job.
+- **`toolchain.release_runner_sets` sends every generated job on main to `release` seats**, in place
+  of `private-ci`. `WithReleaseRuns` refuses it on a repo not declared private.
+- **No generated job reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`.**
+  `ci.HandWrittenSetNames` reads them, with the `-release` names that `release_runner_sets`
+  implies, and the repo's `actionlint.yaml` declares each one. Its hand-written jobs ask for sets
+  by name. `docker_release_runner_set` replaces the derived Docker release name, because ARC
+  refuses a set name past 45 characters.
 
-**`toolchain.runner_set` sends every generated job to a named daemon-free scale set**, for a repo
-whose generated jobs start no container while a hand-written job still needs its Docker set.
-`hooks_runner_set` still overrides it for every job that is not a component's own. `RunnersFor` checks it
-as it checks the hooks set, and refuses it beside `runner_labels`, because a daemon-free set
-carries none of them.
-
-**A component's own `runner_labels` joins the pool on that component's jobs alone, and every other
-component's jobs take `toolchain.runner_set`.** This suits a repo where one component's tests start
-a container and the rest start none. A job asking for the pool alone also matches the repo's Docker
-set, so a component with no labels names the daemon-free set, as the hooks job does. Every job
-that is not a component's own takes `hooks_runner_set` where the row declares one, and
-`runner_set` otherwise. A Python component's floors job runs its tests too, so it takes the
-component's labels. On release sets, a labeled job takes the Docker release twin on main, and
-every other job its own set's twin. `WithComponentLabels` refuses a component label in three
-cases, and each refusal names the row:
-
-- on a repo not declared private
-- beside the repo's own `runner_labels`, which already reach every job
-- on a row with no `runner_set` to send the other jobs to
-
-`Generate` also refuses a label on a component with no job of its own, such as a shell, docker or
-actions component. Its checks run in the hooks job, so the label would reach no job.
-
-A row moves one component's jobs off the Docker seats like this: drop the repo's `runner_labels`,
-set `runner_set` to the repo's `ci-runners-<repo>` set, and put `"runner_labels": ["docker"]` on
-each component whose tests start a container. A `hooks_runner_set` naming the same set is then
-redundant.
+`ForeignRunners` accepts a custom job asking for the pool with any label of the vocabulary, or a
+set's name. The generated `actionlint.yaml` of every private repo declares every vocabulary label,
+because a hand-written job asks for `docker` whatever the generated jobs ask for.
 
 **The hosted image is a pinned release, `runners.hosted` in the declaration.** `ubuntu-latest` moves
 to a new release on GitHub's schedule, and a job that passed the day before then fails with nothing
@@ -721,6 +758,13 @@ release, so a pin newer than the pinned jactionlint is an unknown label without 
 pool is declared only where the workflow names it. A repo that turns public has the pool taken out; a
 hand-written config at `.yaml` or `.yml` is reported and left alone. The die lints against that
 config too, and holds back `validate.yml` or a repin it refuses.
+
+**A private repo's config also declares every label in the runner label vocabulary.** The
+declaration's `runners.self_hosted_labels` names that file, by a path relative to the declaration.
+`LoadFile` reads the name of each entry under its `labels`, and nothing else in the file. So a
+hand-written job may ask for any label a set carries, such as `daemon-free` or `release`, with no
+registry field naming it. When the declaration names no vocabulary, forge declares only its own
+labels. `LoadFile` refuses the declaration where the named file cannot be read or names no label.
 
 **The same config sets `profile: correctness` and makes a private repo's labels strict.**
 jactionlint 2's default profile adds security rules. Its `unpinned-uses` rule flags every
@@ -752,9 +796,9 @@ the stamp is reported `ByHand`. What differs from `Generate`:
 - **Each fact is an input.** `stacks` lists the repo's stacks, each by the block category that lints
   it, as `precommit.StackToCategory` names it. `components` is an object keyed by that category, each
   component as `{"dir", "runs-on", "uv-python"}`, with `"."` at the root. `hooks` is `HooksToRun`
-  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on` and `hooks-runs-on` carry the
-  rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
-  a boolean.
+  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on`, `hooks-runs-on` and
+  `cache-registry` carry the rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
+  a boolean. `main-caches-only` is the one boolean.
 - **`caller-workflow-file` names the caller's own file, `validate.yml` by default.** `already-passed`
   counts a passed run of that workflow, and the concurrency group matches that workflow's own pull
   request runs. A caller whose pull request runs are not these jobs, such as reusable-workflows'
@@ -780,6 +824,43 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   workflow's Go build cache finds the same build keys. `Generate` does not set it.
 - **`already-passed` matches each job by its innermost name.** A called workflow's job is listed
   under its caller's, as `validate / validate / <name>` where a release calls the repo's caller.
+- **A job whose tools keep a cache restores its main-scope archive where the caller names
+  `cache-registry`.**
+  `02-cache-restore.yml` checks out reusable-workflows' `cache-restore` and `cache-save` actions at
+  `job.workflow_sha`, sparsely, into `.reusable-workflows`. Its restore step repeats once per tool
+  that the job reads: `uv` for python and its floors, `go-build` and `go-mod` for go, and
+  `pre-commit`, `uv` and the Go tools' caches for hooks. `stackCaches`, `hooksCaches` and
+  `mainCaches` in `ci/cache_archives.go` name them, and `mainCaches` is their union. A miss leaves
+  the tool an empty directory of the job's own, so the job runs cold. A Go hook builds in the hooks
+  job's own Go caches in every repo, because gitleaks is one in a repo that declares no Go. The thin caller passes `${{ vars.HOMELAB_REGISTRY }}` only where
+  its jobs run self-hosted. A hosted runner reaches no homelab registry and keeps `actions/cache`.
+- **The ci die reports a caller whose caches go through an unset `HOMELAB_REGISTRY`.** GitHub reads
+  an unset variable as empty, so every cache step skips and the jobs run cold with nothing failing.
+  Where the caller has a `main-caches` job, `ci.CachesThroughRegistryVariable` holds, and the die
+  reads the variable through `gh`. A repo without it gets a `ByHand` finding with the
+  `gh variable set` line as its fix. The finding names no file, so `validate.yml` is still written.
+  forge never sets the variable, because the registry's address is homelab's. GitHub refuses a
+  variable read to a token without the variables permission. The fleet App's installation token
+  got that 403 from `gh api repos/datapointchris/forge/actions/variables/HOMELAB_REGISTRY` on
+  2026-12-27. `RepoVariableIsSetFromGitHub` reports the refusal as unmeasured on the first repo
+  that meets it, and reads no other repo's variables in that process.
+- **`warm-main-caches` and `save-main-caches` write every main-scope archive on main, and nothing
+  else writes one.** Both run only in a call that sets `main-caches-only`, and every other job skips
+  that call. The thin caller's `main-caches` job makes the call, only on validate.yml's own push run
+  on main. A release calling validate.yml skips that job, so the release never waits for the
+  caches. A caller whose call has no caches to fill gets no such job, because its warm job would
+  hold a runner and fill nothing. Its `validate` call still names the registry. The call also takes a concurrency group of its own, so it never waits for the validation
+  beside it. The warm job
+  restores, builds each Go component and compiles its tests, syncs each Python component, installs
+  each hook's environment, then packs each archive as a run artifact. Each component is guarded on
+  its own, so one that fails leaves the next to fill its part. The save job needs the warm job,
+  checks out only the cache actions, and pushes each artifact, then deletes it. It is the one job
+  that mints an OIDC token, because a job's every step can mint what the job holds. The warm job
+  runs the repo's dependencies, its tests' `init` and every hook, so it holds `contents: read` alone.
+  `TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames` fails a save job that runs a step of
+  its own. Job-level `continue-on-error` keeps a failed save from failing the run, and no cancel job
+  follows either. `TestTheWarmJobRunsEachCommandAsTheJobThatReadsTheCacheWritesIt` holds each
+  command the warm block copies to the block of the job that reads that cache.
 
 **`forge repos check` is the pre-rollout gate.** The `precommit` and `ci` dies run jactionlint and
 `pre-commit validate-config`, and report what would block a real sync as `ByHand`. Where a validator is
@@ -795,15 +876,19 @@ the `versions_file` config key, and unset is an error, because forge ships no pi
 **The declared pins reach workflows forge did not write.** The `ci` die rewrites the declared action,
 the release a downloading action installs, and `go install`, uvx and binary versions in every
 hand-written workflow and in every custom section of the generated one, through
-`ApplyWorkflowPins`, and changes nothing else in them. A runtime version is left alone, because a
-hand-written matrix may test several on purpose. So is a commit pin on an action the declaration
-names by tag alone, because the tag would loosen it.
+`ApplyWorkflowPins`. In a hand-written workflow, `GrantValidateCallers` also adds to each job that
+calls `validate.yml` every scope of `validateScopes` that the job lacks. GitHub refuses a called
+workflow that asks for more than its caller grants. Nothing else in those files changes. A runtime
+version is left alone, because a hand-written matrix may test several on purpose. So is a commit
+pin on an action the declaration names by tag alone, because the tag would loosen it.
 
 **A third-party action is used by commit, a first-party one by tag.** An action outside `actions/*`
-declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
+and `datapointchris/*` declares `sha` beside an exact `version`, and every line naming it becomes `@<sha> # <version>`,
 whatever ref it held, so an older commit moves with the declaration. A tag's owner can move it to
 other code after review, and a commit cannot move. `actions/*` stays on a major tag: a commit there
-is a hand-updated hash on a first-party tool for no gain. Load refuses a third-party entry without a
+is a hand-updated hash on a first-party tool for no gain. A `datapointchris/*` workflow stays on its
+exact release, as a `datapointchris/*` hook repo does. GitHub mints that ref into a called job's
+`job_workflow_ref`, and homelab's cache roles admit a release there and never a commit. Load refuses a third-party entry without a
 full commit, and a commit beside a tag naming no single release, such as `v7`. A release comment
 already on the line is replaced, and any other note after the ref is kept whole.
 

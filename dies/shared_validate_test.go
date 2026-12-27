@@ -2,6 +2,7 @@ package dies
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,9 @@ func TestTheSharedWorkflowIsWrittenOnlyIntoTheSharedWorkflowRepository(t *testin
 	if err := os.WriteFile(shared.Path(ci.SharedValidatePath), []byte("name: by hand\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	changes := reconcile.Assess(t.Context(), shared, SharedValidate{}).Changes
+	// On a runner without jactionlint, the render is also unmeasured.
+	changes := slices.DeleteFunc(reconcile.Assess(t.Context(), shared, SharedValidate{}).Changes,
+		func(c reconcile.Change) bool { return c.Verdict == reconcile.Unknown })
 	if len(changes) != 1 || changes[0].Repair != reconcile.ByHand {
 		t.Errorf("a hand-written %s drew %v, want one change apply cannot make", ci.SharedValidatePath, changes)
 	}

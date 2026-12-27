@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Language is a language's declared versions.
@@ -51,7 +54,45 @@ type declaration struct {
 	} `json:"schemas"`
 	Runners struct {
 		Hosted string `json:"hosted"`
+		// SelfHostedLabels names the runner label vocabulary, relative to the
+		// declaration's own directory where the path is not absolute.
+		SelfHostedLabels string `json:"self_hosted_labels"`
 	} `json:"runners"`
+}
+
+// runnerLabelVocabulary is the part of the runner label vocabulary forge reads:
+// each label's name. The file holds more, such as what each label promises and
+// which sets carry it, for the other tools that read it.
+type runnerLabelVocabulary struct {
+	Labels []struct {
+		Name string `yaml:"name"`
+	} `yaml:"labels"`
+}
+
+// readRunnerLabels returns the name of each label in the vocabulary at path, in
+// the file's order. A file naming no label is refused, because a vocabulary the
+// declaration names and that holds nothing would leave every hand-written job
+// that asks by label failing jactionlint with no word of why.
+func readRunnerLabels(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var vocabulary runnerLabelVocabulary
+	if err := yaml.Unmarshal(data, &vocabulary); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", path, err)
+	}
+	var names []string
+	for i, label := range vocabulary.Labels {
+		if label.Name == "" {
+			return nil, fmt.Errorf("%s: labels[%d] has no name", path, i)
+		}
+		names = append(names, label.Name)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%s names no label", path)
+	}
+	return names, nil
 }
 
 // LoadFile reads the declaration at path into the same shape Load produces, so
@@ -80,6 +121,16 @@ func LoadFile(path string) (*Toolchain, error) {
 		Schemas:      d.Schemas.Pins,
 		HostedRunner: d.Runners.Hosted,
 		Languages:    map[string]Language{},
+	}
+	if vocabulary := d.Runners.SelfHostedLabels; vocabulary != "" {
+		if !filepath.IsAbs(vocabulary) {
+			vocabulary = filepath.Join(filepath.Dir(path), vocabulary)
+		}
+		labels, err := readRunnerLabels(vocabulary)
+		if err != nil {
+			return nil, fmt.Errorf("%s: runners.self_hosted_labels: %w", path, err)
+		}
+		manifest.SelfHostedLabels = labels
 	}
 
 	// Every language entry carries prose alongside its versions, so the two

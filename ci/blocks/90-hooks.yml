@@ -19,8 +19,9 @@
         with:
           node-version: "{{pin}}"
 
-      # A self-hosted runner keeps pre-commit's cache between jobs, so there
-      # the archive is a download of what is already on disk.
+      # A self-hosted job's pre-commit cache is its node's, or the cache
+      # registry's archive that the restore above fetched. So this archive is
+      # a hosted runner's alone.
       - name: Restore the pre-commit cache
         uses: actions/cache@{{pin}}
         if: runner.environment == 'github-hosted'

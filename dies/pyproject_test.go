@@ -13,8 +13,8 @@ import (
 )
 
 // requireUV skips only where uv genuinely cannot be run, and fails where it is
-// expected. FORGE_REQUIRE_UV is set in the go job, so an absent uv there is a
-// broken gate rather than a machine without a tool.
+// expected. FORGE_REQUIRE_UV is set in the dies-with-validators job, so an absent uv
+// there is a broken gate rather than a machine without a tool.
 func requireUV(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("uv"); err == nil {

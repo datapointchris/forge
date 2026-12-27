@@ -1,6 +1,7 @@
 package dies
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
@@ -34,7 +36,7 @@ type CI struct{}
 func (CI) Name() string { return "ci" }
 
 func (CI) Description() string {
-	return "Generate .github/workflows/validate.yml from the standard CI blocks: one job per declared component for what no hook checks, such as its tests, and one running every standard pre-commit hook. Reports a hand-written pipeline rather than overwriting it."
+	return "Generate .github/workflows/validate.yml from the standard CI blocks: one job per declared component for what no hook checks, such as its tests, and one running every standard pre-commit hook. Reports a hand-written pipeline rather than overwriting it, and a self-hosted caller whose caches need a HOMELAB_REGISTRY variable the repo lacks."
 }
 
 func (CI) Tags() []string { return []string{"ci", "actions", "standardization", "golden-path"} }
@@ -57,6 +59,10 @@ type ciState struct {
 	// and nothing else changed.
 	repinned []generatedFile
 	blockers []reconcile.Change
+	// registryVariable is what was found of ci.CacheRegistryVariable. It names
+	// no file, so it holds back no write and leaves the summary's claim about
+	// validate.yml alone.
+	registryVariable []reconcile.Change
 }
 
 func (s ciState) Summary() string {
@@ -104,28 +110,20 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	var (
 		runnerLabels []string
-		jobsSet      string
-		hooksSet     string
-		releaseRepo  string
-		dockerSet    string
+		release      bool
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
-		jobsSet = t.Repo.Toolchain.RunnerSet
-		hooksSet = t.Repo.Toolchain.HooksRunnerSet
-		dockerSet = t.Repo.Toolchain.DockerReleaseRunnerSet
-		if t.Repo.Toolchain.ReleaseRunnerSets {
-			releaseRepo = t.Repo.Name
-		}
+		release = t.Repo.Toolchain.ReleaseRunnerSets
 	}
-	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, jobsSet, hooksSet, t.Assets.Manifest)
+	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, t.Assets.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	if runners, err = runners.WithComponentLabels(t.Repo.Name, components); err != nil {
 		return nil, err
 	}
-	if runners, err = runners.WithReleaseSets(releaseRepo, dockerSet); err != nil {
+	if runners, err = runners.WithReleaseRuns(t.Repo.Name, release); err != nil {
 		return nil, err
 	}
 	runner := runners.Jobs
@@ -142,7 +140,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 
 	// Its content depends on the runner, so a repo that stops being private
 	// sees the pool come out of it as a change to this file.
-	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, append([]string{jobsSet, hooksSet}, runners.ReleaseSetLabels()...)...)
+	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, runner, ci.HandWrittenSetNames(t.Repo.Name, t.Repo.Toolchain)...)
 	state := ciState{
 		applicable: true,
 		runner:     runner,
@@ -242,6 +240,13 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 		}
 	}
 
+	if t.Assets.SharedValidate != nil {
+		state.blockers = append(state.blockers, sharedReleaseFindings(ctx, t.Assets, wanted)...)
+	}
+	if t.Assets.RepoVariableIsSet != nil {
+		state.registryVariable = registryVariableFindings(ctx, t, wanted)
+	}
+
 	if unexpandedPlaceholder(wanted) {
 		state.blockers = append(state.blockers, blockerWithFix("generated workflow",
 			"the workflow forge would write has an unfilled {{ placeholder; expected every placeholder filled",
@@ -285,6 +290,161 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	return state, nil
+}
+
+// sharedReleaseFindings holds the caller back where the release of the shared
+// workflow that it pins cannot run it. forge renders the caller from its own
+// blocks, and the caller runs whatever release the declaration pins, so a new
+// input lands in callers before any release takes it. Where that release went
+// unread, the caller is reported unmeasured and still written, as a missing
+// validator leaves it.
+func sharedReleaseFindings(ctx context.Context, assets reconcile.Assets, caller string) []reconcile.Change {
+	action, _ := assets.Manifest.ActionFor(ci.SharedValidateUses)
+	release := filepath.Base(ci.SharedValidatePath) + "@" + action.Version
+	shared, err := assets.SharedValidate(ctx, cmp.Or(action.Sha, action.Version))
+	if err != nil {
+		return []reconcile.Change{notValidated(release, fmt.Errorf("%s went unread, so the inputs it takes are unknown: %w", release, err))}
+	}
+	lacks, err := ci.ReleaseLacks(caller, shared)
+	if err != nil {
+		return []reconcile.Change{notValidated(release, err)}
+	}
+	if len(lacks) == 0 {
+		return nil
+	}
+	return []reconcile.Change{blockerWithFix(ci.WorkflowPath,
+		fmt.Sprintf("%s passes %s, which %s does not take; expected only what the pinned release declares", ci.WorkflowPath, strings.Join(lacks, ", "), release),
+		"release "+ci.SharedWorkflowsRepo+" from forge's shared-validate render, then pin that release and move the stamp")}
+}
+
+// SharedValidateFromGitHub reads the shared workflow through gh, once per ref
+// for the life of the process, because every repo in a walk pins one release.
+func SharedValidateFromGitHub() func(ctx context.Context, ref string) (string, error) {
+	type read struct {
+		content string
+		err     error
+	}
+	var (
+		mu   sync.Mutex
+		done = map[string]read{}
+	)
+	return func(ctx context.Context, ref string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r, ok := done[ref]; ok {
+			return r.content, r.err
+		}
+		content, err := runIn(ctx, "", "gh", "api", "-H", "Accept: application/vnd.github.raw",
+			"repos/"+ci.SharedWorkflowsRepo+"/contents/"+ci.SharedValidatePath+"?ref="+ref)
+		if ctx.Err() == nil {
+			done[ref] = read{content, err}
+		}
+		return content, err
+	}
+}
+
+// registryVariableFindings names a missing ci.CacheRegistryVariable where the
+// caller restores and saves its caches through it. GitHub reads an unset
+// variable as empty, and every cache step then skips, so the repo's jobs run
+// cold with nothing failing. The registry's address is homelab's, so forge
+// reports the gap and never sets the variable.
+func registryVariableFindings(ctx context.Context, t reconcile.Target, caller string) []reconcile.Change {
+	item := ci.CacheRegistryVariable
+	caches, err := ci.CachesThroughRegistryVariable(caller)
+	if err != nil {
+		return []reconcile.Change{notValidated(item, err)}
+	}
+	if !caches {
+		return nil
+	}
+	repo, unknown, outOfScope, err := observeGitHub(ctx, t, item)
+	switch {
+	case err != nil:
+		return []reconcile.Change{notValidated(item, err)}
+	case unknown != nil || outOfScope != "":
+		return unknown
+	}
+	set, err := t.Assets.RepoVariableIsSet(ctx, repo.slug, item)
+	switch {
+	case errors.Is(err, errVariableReadsRefusedBefore):
+		return nil
+	case err != nil:
+		return []reconcile.Change{notValidated(item, err)}
+	case set:
+		return nil
+	}
+	return []reconcile.Change{{
+		Item:    item,
+		Verdict: reconcile.Missing,
+		Repair:  reconcile.ByHand,
+		Detail: fmt.Sprintf("missing repository variable: %s, so %s restores and saves no cache; expected it to name the registry that holds the CI cache archives",
+			item, ci.WorkflowPath),
+		Advice: fmt.Sprintf("gh variable set %s -R %s --body <registry host:port>", item, repo.slug),
+	}}
+}
+
+// errVariableReadsRefusedBefore is a variable read skipped because GitHub
+// already refused this process's token a read of another repo's variables. The
+// token is the same for every repo, so the refusal is reported on the first
+// repo that met it and nowhere else.
+var errVariableReadsRefusedBefore = errors.New("GitHub already refused this token a read of repository variables")
+
+// RepoVariableIsSetFromGitHub reads repository variables through gh, once per
+// repo and variable for the life of the process, because apply measures a
+// repo again before each write.
+//
+// A token without the variables permission is refused on every repo alike.
+// The first refusal comes back as the reason nothing was checked, and every
+// other repo's read is skipped with errVariableReadsRefusedBefore.
+func RepoVariableIsSetFromGitHub() func(ctx context.Context, slug, name string) (bool, error) {
+	type read struct {
+		set, refused bool
+		err          error
+	}
+	var (
+		mu        sync.Mutex
+		done      = map[string]read{}
+		refusedAt string
+	)
+	return func(ctx context.Context, slug, name string) (bool, error) {
+		key := slug + " " + name
+		mu.Lock()
+		if r, ok := done[key]; ok {
+			mu.Unlock()
+			return r.set, r.err
+		}
+		if refusedAt != "" {
+			mu.Unlock()
+			return false, errVariableReadsRefusedBefore
+		}
+		mu.Unlock()
+
+		value, err := runIn(ctx, "", "gh", "api", "repos/"+slug+"/actions/variables/"+name, "--jq", ".value")
+		var r read
+		switch {
+		case err == nil:
+			r.set = value != ""
+		case strings.Contains(err.Error(), "(HTTP 404)"):
+		case strings.Contains(err.Error(), "(HTTP 403)") && strings.Contains(err.Error(), "Resource not accessible"):
+			r.refused = true
+			r.err = unmeasurable{"GitHub refuses this token a read of repository variables, so no repo's " + name + " was checked in this run"}
+		default:
+			r.err = unmeasurable{"could not read " + slug + "'s variable " + name}
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		if r.refused {
+			if refusedAt != "" && refusedAt != key {
+				return false, errVariableReadsRefusedBefore
+			}
+			refusedAt = key
+		}
+		if ctx.Err() == nil {
+			done[key] = r
+		}
+		return r.set, r.err
+	}
 }
 
 // repinRefusal is what a lint config refuses in a hand-written workflow once
@@ -489,7 +649,7 @@ func (CI) Diff(_ reconcile.Target, observed reconcile.Observation) ([]reconcile.
 		return nil, nil
 	}
 
-	changes := state.blockers
+	changes := slices.Concat(state.blockers, state.registryVariable)
 
 	// The lint declaration goes before every workflow that names its labels.
 	// reconcile.Apply performs changes in this order, so a run interrupted

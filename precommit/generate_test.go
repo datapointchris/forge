@@ -753,6 +753,34 @@ func TestIntegration_SQLBlockFollowsTheDeclaredDialect(t *testing.T) {
 	}
 }
 
+// The strict build goes only where a mkdocs component is declared, and builds
+// the site from that component's directory.
+func TestIntegration_MkDocsBuildFollowsTheDeclaredComponent(t *testing.T) {
+	blocks := realBlocks(t)
+
+	site, err := Generate(blocks, testToolchain(t), at("python", ".", "mkdocs", "site"), nil, Observed{Versioning: Versioned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"- id: mkdocs-strict\n",
+		"entry: uv run --directory site --all-packages --all-extras --all-groups python -m mkdocs build --strict\n",
+		`files: '^site/(docs/|mkdocs\.yml$)'`,
+	} {
+		if !strings.Contains(site, want) {
+			t.Errorf("config lacks %q:\n%s", want, site)
+		}
+	}
+
+	without, err := Generate(blocks, testToolchain(t), detected("python"), nil, Observed{Versioning: Versioned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contains(getGeneratedBlocks(without), "mkdocs") {
+		t.Errorf("no declared mkdocs component should mean no mkdocs block:\n%s", without)
+	}
+}
+
 func TestIntegration_FullStack(t *testing.T) {
 	blocks := realBlocks(t)
 	config, err := Generate(blocks, testToolchain(t), detected("python", "go", "rust", "lua", "vue", "docker", "actions", "terraform"), nil, Observed{Versioning: Versioned})
@@ -841,7 +869,7 @@ var integrationStacks = []struct {
 }{
 	{"python", detected("python")},
 	{"go", detected("go")},
-	{"full", detected("python", "go", "vue", "rust", "lua", "docker", "actions", "terraform")},
+	{"full", detected("python", "go", "vue", "rust", "lua", "docker", "actions", "terraform", "mkdocs")},
 	{"multi-vue", at("vue", "client", "node", "server")},
 	{"nested-kubernetes", at("kubernetes", "deploy", "kubernetes", "deploy/runs")},
 	{"compose-projects", &config.Toolchain{

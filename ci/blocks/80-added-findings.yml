@@ -9,10 +9,10 @@
       #
       # No action runs Trivy, because aquasecurity/trivy-action below 0.35.0 was
       # compromised. Trivy and jq install from their releases, and each is checked
-      # against its declared sha256 before it runs. A self-hosted job's image
-      # ships no jq. Each download reads the runner's release mirror first where
-      # DOWNLOAD_MIRROR names one, and github.com where it names none or the
-      # mirror fails.
+      # against its declared sha256 before it runs. Each runner then runs the
+      # jq the declaration pins, whatever jq its image carries. Each download
+      # reads the runner's release mirror first where DOWNLOAD_MIRROR names one,
+      # and github.com where it names none or the mirror fails.
       - name: Install Trivy and jq
         run: |
           trivy_version="{{pin}}"

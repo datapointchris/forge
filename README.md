@@ -191,12 +191,21 @@ session id that the environment sets anew would make each package that reads it 
 hook also runs without git's exec path at the head of `PATH` and without the caller's trace
 context, which every repo meets.
 
+A `mkdocs` component builds its site with `mkdocs build --strict` at each commit that changes its
+`mkdocs.yml` or a file under its `docs/`. A broken link, anchor or nav entry then refuses the commit
+rather than failing the deploy. The build runs from the component's directory, with the mkdocs that
+the project's own dependency groups or extras install. A project that declares no mkdocs fails the
+hook. The stack gets no CI job, because the hooks job runs the hook.
+
 The same die deploys the tool configs those hooks read, from `pre-commit/configs/`. Where the
 registry declares the repo, it installs the git hooks for every stage the config names, because an
 uninstalled stage is hooks that silently never run.
 
 The `ci` die composes `.github/workflows/validate.yml` from `ci/blocks/`. It runs on pull requests
-and is callable through `workflow_call`, so a release workflow can `needs:` it. Each declared
+and is callable through `workflow_call`, so a release workflow can `needs:` it. The file is a
+caller of the shared `validate-stacks.yml`, at the release the toolchain declaration pins, and it
+passes the repo's stacks, components and hooks as inputs. A job holding a repo's own steps stays
+whole in the caller, and so does the hooks job beside it. Each declared
 component with checks of its own gets one job, holding what no hook runs, such as its full test
 suite, a vulnerability scan or a build. One more job, `hooks`, runs the standard hooks from the
 committed pre-commit config that can grade a pushed tree. So it leaves out any hook off the
@@ -222,7 +231,9 @@ What forge refuses to overwrite:
   hand-written pipeline takes by default, and generating over one would destroy work nothing could
   recover. A `validate.yml` without forge's stamp is reported and left alone.
 - **A hand-written tool config.** Every tool config forge deploys whole carries `# forge-managed` on
-  its first line. A file at a managed path without it is reported rather than overwritten.
+  its first line. A file at a managed path without it is reported rather than overwritten, unless
+  its settings already match forge's template. Forge then adopts that file and replaces its comments
+  with the template's.
 - **A custom hook.** A repo's own hooks sit under a marker, and regeneration keeps them. A hook in
   the config with no marker blocks regeneration and is reported by `check`.
 
@@ -234,8 +245,10 @@ What forge refuses to overwrite:
 
 Blocks name no version. Every rev, action version, language floor and binary pin comes from the
 declaration, and a pin the declaration cannot fill is a refusal rather than a placeholder shipped
-to a repo. The `ci` die also rewrites the declared pins in hand-written workflows, and changes
-nothing else in them.
+to a repo. The `ci` die also writes two things into hand-written workflows. It rewrites the
+declared pins. In a job that calls `validate.yml`, it adds each token permission that
+`validate.yml`'s jobs use and the job lacks. A called workflow gets no more than its caller grants.
+The rest of each file stays as the repo wrote it.
 
 The pre-commit config and the files the `ci` die writes open with `# forge-toolchain: N`, where N
 is the declaration's `stamp.version`. The stamp is how a rollout tells a repo on the current
@@ -286,8 +299,9 @@ maintained_directories:
         - {stack: shell, dir: .}
 
   # An empty components list still declares the directory, and it gets the
-  # blocks no stack gates. Omitting toolchain leaves a directory forge has never
-  # written to untouched.
+  # blocks no stack gates. Omitting toolchain keeps generated configs out of the
+  # directory. The gitignore die still removes a line that forge retired, such as
+  # .planning, from the directory's .gitignore.
   - name: notes
     path: ~/documents/notes
     toolchain:
@@ -500,11 +514,12 @@ top-level `owner`.
 - `owner` names the GitHub owner. An entry whose owner differs from the registry's is a reference
   clone.
 - `visibility` picks the runner a generated workflow names.
-- On a private repo, `toolchain.runner_labels` adds labels such as `docker` to the self-hosted pool
-  on every generated job. `runner_set` sends every generated job to a daemon-free scale set.
-  `hooks_runner_set` sends every generated job that is not a component's own to one. A
-  component's own `runner_labels` reaches that component's jobs alone, and every other
-  component's jobs then take `runner_set`.
+- On a private repo, every generated job asks the self-hosted pool for `daemon-free` seats.
+  `toolchain.runner_labels` asks for `docker` seats on every generated job instead. A
+  component's own `runner_labels` asks for them on that component's jobs alone.
+  `release_runner_sets` sends each generated job on main to `release` seats. No generated job
+  reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`. The repo's generated
+  `actionlint.yaml` declares those set names, and the `-release` sets, for its hand-written jobs.
 - `toolchain.components` is what the generators and `forge test` read. `toolchain` also takes
   `sql_dialect`, `shellcheck_disable`, `exclude`, and `compose_projects`: the compose files a
   repo's env file interpolates, merged as Compose merges them.

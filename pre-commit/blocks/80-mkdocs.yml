@@ -1,0 +1,23 @@
+  # MkDocs: strict site build
+  # Builds the site with --strict, so a broken link, anchor or nav entry
+  # refuses the commit rather than the deploy after the push. Each declared
+  # directory holds a mkdocs.yml and the docs/ it reads. The block sits last
+  # because the build takes seconds, and fail_fast stops at a faster hook's
+  # finding first.
+  #
+  # mkdocs runs as a module of the project's own Python. A bare `uv run mkdocs`
+  # falls back to a mkdocs on PATH where the project declares none: a
+  # workstation's passes the commit, and a runner has none. `python -m` fails on
+  # both alike. The uv flags are the repo-wide mypy hook's, so a repo may keep
+  # mkdocs in a docs group that a plain `uv run` leaves out, and a Python repo
+  # syncs one environment for both hooks.
+  #
+  # The build writes site/ beside mkdocs.yml, which a site's repo ignores.
+  - repo: local
+    hooks:
+      - id: mkdocs-strict
+        name: mkdocs build (strict)
+        entry: uv run --directory {{dir}} --all-packages --all-extras --all-groups python -m mkdocs build --strict
+        language: system
+        pass_filenames: false
+        files: '^{{dirprefix}}(docs/|mkdocs\.yml$)'
