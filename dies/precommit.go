@@ -371,6 +371,7 @@ func preCommitOwed(ctx context.Context, t reconcile.Target) (owedPreCommit, erro
 		Versioning:        precommit.Versioning(t.Versioned()),
 		Scripts:           scripts,
 		GoSemanticRelease: ci.InvokesGoSemanticRelease(t.Repo.Path),
+		CISection:         precommit.CISection(owed.existing),
 	}
 	owed.wanted, err = precommit.Generate(blocksFS, t.Assets.Manifest, owed.declared, owed.customSections, owed.observed)
 	if err != nil {

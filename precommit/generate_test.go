@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -361,6 +362,39 @@ func TestRoundtripPreservesCustom(t *testing.T) {
 
 	if config1 != config2 {
 		t.Error("roundtrip should produce identical output")
+	}
+}
+
+// A repo's ci: names the hooks CI skips, so a regeneration keeps it whole and
+// once, whether it sat above repos: or below the after:all section.
+func TestARepoCISectionSurvivesRegeneration(t *testing.T) {
+	blocks := makeTestBlocks()
+	section := "ci:\n  # Drives a headless editor.\n  skip:\n    - editor-specs"
+	after := "# > custom:after:all - Editor specs\n" +
+		"  - repo: local\n" +
+		"    hooks:\n" +
+		"      - id: editor-specs"
+	for name, existing := range map[string]string{
+		"above repos": "fail_fast: true\n" + section + "\nrepos:\n\n" + after + "\n",
+		"below after": "fail_fast: true\nrepos:\n\n" + after + "\n\n" + section + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			config, err := Generate(blocks, testToolchain(t), detected("python"), ExtractCustomSections(existing),
+				Observed{Versioning: Versioned, CISection: CISection(existing)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(config, section); got != 1 {
+				t.Errorf("the ci: section appears %d times, want 1:\n%s", got, config)
+			}
+			declared, err := ReadDeclared(config)
+			if err != nil {
+				t.Fatalf("the config does not parse: %v\n%s", err, config)
+			}
+			if !slices.Equal(declared.CISkip, []string{"editor-specs"}) || !contains(getHookIDs(config), "editor-specs") {
+				t.Errorf("CISkip = %v, hooks = %v", declared.CISkip, getHookIDs(config))
+			}
+		})
 	}
 }
 

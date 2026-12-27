@@ -236,12 +236,23 @@ What forge refuses to overwrite:
   its settings already match forge's template. Forge then adopts that file and replaces its comments
   with the template's.
 - **A custom hook.** A repo's own hooks sit under a marker, and regeneration keeps them. A hook in
-  the config with no marker blocks regeneration and is reported by `check`.
+  the config with no marker blocks regeneration and is reported by `check`. CI runs a custom hook
+  as it runs a standard one, unless the config's top-level `ci: skip` names it.
 
 ```yaml
 # > custom:before:file-checks - Description
 # > custom:after:vue - Description
 # > custom:after:all - Description
+```
+
+- **A `ci:` mapping.** pre-commit.ci's top-level key is the repo's, and regeneration writes it back
+  above `repos:`. Its `skip` lists each hook that needs a workstation, such as one that drives an
+  editor or a local stack, so CI leaves it out. A reason goes in a comment inside the mapping.
+
+```yaml
+ci:
+  # Drives a headless Neovim, which no runner installs.
+  skip: [nvim-specs]
 ```
 
 Blocks name no version. Every rev, action version, language floor and binary pin comes from the
@@ -352,15 +363,15 @@ that suite rather than adding workers.
 ## `lint` — the hooks CI runs, over every file, in a clone that is thrown away
 
 ```bash
-forge lint                              # every active repo's standard hooks, over every file
+forge lint                              # every active repo's CI hooks, over every file
 forge lint alpha beta                   # just these
 forge lint --failed                     # print each failing hook's output
 ```
 
 The hooks are the ones the repo's generated CI runs, read from the committed
 `.pre-commit-config.yaml`. In a Go repo `lint` also runs the short test hook, because CI covers those
-tests in its Go job. A hook in a custom section is the repo's own and is not run, since some need a
-workstation. CI runs the hooks over what a push changed, and `lint` runs them over
+tests in its Go job. A repo's own custom hooks run too, except each one the config's `ci: skip`
+names. CI runs the hooks over what a push changed, and `lint` runs them over
 every file, so `lint` can fail where CI passes.
 
 Each repo is linted in a throwaway clone of its HEAD under forge's cache, because several hooks

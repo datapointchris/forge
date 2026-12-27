@@ -19,7 +19,9 @@ import (
 	"github.com/datapointchris/forge/precommit"
 )
 
-const committedHooks = `repos:
+const committedHooks = `ci:
+  skip: [needs-a-workstation]
+repos:
   # generated:shell
   - repo: local
     hooks:
@@ -400,15 +402,17 @@ func TestAHookPreCommitCouldNotSetUpIsUnknownAndTheRestStillRun(t *testing.T) {
 	}
 }
 
-// A generated config stops at its first failure, and a custom section's hook
-// may need a workstation. One start of pre-commit still has to judge every
-// standard hook and run no other.
-func TestOneStartOfPreCommitJudgesEveryStandardHookAndRunsNoOther(t *testing.T) {
+// A generated config stops at its first failure, and a hook the config's ci:
+// skip names needs a workstation. One start of pre-commit still has to judge
+// every hook CI runs and run no other.
+func TestOneStartOfPreCommitJudgesEveryHookCIRunsAndRunsNoOther(t *testing.T) {
 	if _, err := exec.LookPath("pre-commit"); err != nil {
 		t.Skip("pre-commit is not installed")
 	}
 	customRan := filepath.Join(t.TempDir(), "custom-ran")
 	repo := repoWith(t, map[string]string{precommit.ConfigPath: `fail_fast: true
+ci:
+  skip: [needs-a-workstation]
 repos:
   # generated:shell
   - repo: local
@@ -458,7 +462,7 @@ repos:
 		t.Errorf("%d starts judged %v, want 1 judging %v", starts, outcomes, want)
 	}
 	if exists(customRan) {
-		t.Error("the custom section's hook ran")
+		t.Error("the hook ci: skip names ran")
 	}
 }
 

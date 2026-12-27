@@ -936,7 +936,11 @@ func Generate(
 		callerJobs = append(callerJobs, callerJob{floorsJob, own})
 	}
 
-	hooks := slices.DeleteFunc(HooksToRun(preCommitConfig), func(id string) bool {
+	configHooks, err := HooksToRun(preCommitConfig)
+	if err != nil {
+		return "", err
+	}
+	hooks := slices.DeleteFunc(configHooks, func(id string) bool {
 		return slices.ContainsFunc(jobCategories, func(category string) bool {
 			return slices.Contains(runInFullByStackJob[category], id)
 		})
@@ -1687,29 +1691,34 @@ var runInFullByStackJob = map[string][]string{config.StackGo: {"go-test-repo-mod
 // hook passes it and CI fails it.
 var answersFromTheBox = []string{"refcheck"}
 
-// HooksToRun lists every hook a standard block put in the config, by id, at the
-// pre-commit stage. Generate drops from it each hook runInFullByStackJob names
-// for a stack job it emits.
+// HooksToRun lists every hook in the config at the pre-commit stage, by id,
+// whether a standard block or the repo's own custom section put it there. It
+// leaves out each id under the config's `ci: skip`, as pre-commit.ci does. That
+// is where a repo names a hook that needs a workstation, such as one that drives
+// an editor or a local stack. Generate drops from the list each hook
+// runInFullByStackJob names for a stack job it emits.
 //
-// A hook in a custom section is the repo's own and stays out. Some need a
-// workstation, such as one that drives an editor or a local stack, and a repo
-// runs the rest in a custom step of its own. A hook off the pre-commit stage
-// grades something a pushed tree does not carry, such as a commit message. A
-// hook in answersFromTheBox runs only at commit.
+// A hook off the pre-commit stage grades something a pushed tree does not
+// carry, such as a commit message. A hook in answersFromTheBox runs only at
+// commit.
 //
 // By id rather than by Selector, because `pre-commit run <id>` also runs every
 // hook carrying that id under an alias, and all of them are wanted.
-func HooksToRun(preCommitConfig string) []string {
+func HooksToRun(preCommitConfig string) ([]string, error) {
+	declared, err := precommit.ReadDeclared(preCommitConfig)
+	if err != nil {
+		return nil, fmt.Errorf("reading the hooks in %s: %w", precommit.ConfigPath, err)
+	}
 	var hooks []string
-	for _, hook := range precommit.GeneratedHooks(preCommitConfig) {
-		if len(hook.Stages) > 0 && !slices.Contains(hook.Stages, "pre-commit") || slices.Contains(answersFromTheBox, hook.ID) {
+	for _, hook := range declared.Hooks {
+		if !declared.RunsAt(hook, "pre-commit") || slices.Contains(answersFromTheBox, hook.ID) || slices.Contains(declared.CISkip, hook.ID) {
 			continue
 		}
 		if !slices.Contains(hooks, hook.ID) {
 			hooks = append(hooks, hook.ID)
 		}
 	}
-	return hooks
+	return hooks, nil
 }
 
 // joinSteps is one job's steps from several blocks, a blank line apart.
