@@ -33,8 +33,9 @@ type ToolConfig struct {
 // got the hook without .editorconfig would be formatted at shfmt's tab default,
 // and one without .shellcheckrc would follow sourced files it cannot resolve.
 //
-// Every one is a format with a comment syntax, so every one carries the
-// `# forge-managed` marker on its first line. markdownlint and prettier are
+// Every one is a format with a comment syntax, so every one carries forge's
+// marker on its first line: `# forge-managed`, or `// forge-managed` in
+// .swift-format, whose decoder reads JSON5. markdownlint and prettier are
 // configured in YAML rather than JSON for that reason alone: JSON has no
 // comment, and a marker key is not a substitute — markdownlint ignores an
 // unknown key silently but prettier prints `Ignored unknown option` to stderr
@@ -55,4 +56,5 @@ var ToolConfigs = []ToolConfig{
 	},
 	{Asset: "configs/prettierignore.txt", Rel: ".prettierignore", Category: config.StackVue},
 	{Asset: "configs/sqlfluff.ini", Rel: ".sqlfluff", Category: "sql"},
+	{Asset: "configs/swift-format.json5", Rel: ".swift-format", Category: config.StackSwift},
 }

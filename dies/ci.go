@@ -126,6 +126,12 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	if runners, err = runners.WithReleaseRuns(t.Repo.Name, release); err != nil {
 		return nil, err
 	}
+	isApp := func(component config.Component) bool {
+		return fileExists(filepath.Join(root, component.Dir, ci.SwiftAppProject))
+	}
+	if runners, err = runners.WithSwift(t.Repo.Name, t.Assets.Manifest, components, isApp); err != nil {
+		return nil, err
+	}
 	runner := runners.Jobs
 	customSections := precommit.ExtractCustomSections(existing)
 	fleetPython, _ := t.Assets.Manifest.RuntimeVersion("python")
@@ -198,13 +204,13 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	// A new repo often takes forge's commit before its project file lands, and
 	// the job opening on that file would fail every push until it does.
 	for _, component := range components {
-		rel, ok := ci.ProjectFile(component)
-		if !ok || fileExists(filepath.Join(root, rel)) {
+		rels := ci.ProjectFiles(component)
+		if len(rels) == 0 || slices.ContainsFunc(rels, func(rel string) bool { return fileExists(filepath.Join(root, rel)) }) {
 			continue
 		}
 		state.blockers = append(state.blockers, blocker(ci.WorkflowPath, fmt.Sprintf(
 			"missing file: %s, which the %s job reads first; expected it in the component's directory",
-			rel, ci.JobName(component))))
+			strings.Join(rels, " or "), ci.JobName(component))))
 	}
 
 	// A custom section is the one part of the workflow nothing else can

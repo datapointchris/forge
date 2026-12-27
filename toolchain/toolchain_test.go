@@ -431,21 +431,23 @@ func TestAWorkflowForgeDidNotWriteKeepsItsRuntimes(t *testing.T) {
 // workflow forge did not write is pinned the same as one it did. A matrix and
 // the condition reading it move together, or the condition stops matching.
 func TestAWorkflowForgeDidNotWriteRunsOnTheDeclaredImage(t *testing.T) {
-	manifest := &Toolchain{Version: 1, HostedRunner: "ubuntu-99.04"}
+	manifest := &Toolchain{Version: 1, HostedRunner: "ubuntu-99.04", MacOSRunner: "xcode-99"}
 	workflow := "jobs:\n" +
 		"  build:\n" +
 		"    runs-on: ubuntu-latest\n" +
 		"  old:\n" +
 		"    runs-on: ubuntu-22.04\n" +
+		"  app:\n" +
+		"    runs-on: xcode-26\n" +
 		"  cross:\n" +
 		"    strategy:\n" +
 		"      matrix:\n" +
-		"        os: [ubuntu-latest, macos-latest, windows-latest]\n" +
+		"        os: [ubuntu-latest, xcode-26, macos-latest, windows-latest]\n" +
 		"    if: matrix.os == 'ubuntu-latest'\n"
 
 	got := manifest.ApplyWorkflowPins(workflow)
 
-	want := strings.NewReplacer("ubuntu-latest", "ubuntu-99.04", "ubuntu-22.04", "ubuntu-99.04").Replace(workflow)
+	want := strings.NewReplacer("ubuntu-latest", "ubuntu-99.04", "ubuntu-22.04", "ubuntu-99.04", "xcode-26", "xcode-99").Replace(workflow)
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -493,12 +495,15 @@ func TestLoadFileRefusesABinariesEntryForAHookPinnedTool(t *testing.T) {
 }
 
 func TestLoadFileReadsTheHostedImage(t *testing.T) {
-	manifest, err := LoadFile(writeDeclaration(t, `, "runners": {"reason": "why", "hosted": "ubuntu-26.04"}`))
+	manifest, err := LoadFile(writeDeclaration(t, `, "runners": {"reason": "why", "hosted": "ubuntu-26.04", "macos": "xcode-27"}`))
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
-	if manifest.HostedRunner != "ubuntu-26.04" {
-		t.Errorf("HostedRunner = %q, want ubuntu-26.04", manifest.HostedRunner)
+	if manifest.HostedRunner != "ubuntu-26.04" || manifest.MacOSRunner != "xcode-27" {
+		t.Errorf("HostedRunner, MacOSRunner = %q, %q, want ubuntu-26.04, xcode-27", manifest.HostedRunner, manifest.MacOSRunner)
+	}
+	if _, err := LoadFile(writeDeclaration(t, `, "runners": {"hosted": "ubuntu-26.04", "macos": "macos-latest"}`)); err == nil || !strings.Contains(err.Error(), "runners.macos") {
+		t.Errorf("LoadFile = %v, want a refusal naming runners.macos", err)
 	}
 }
 

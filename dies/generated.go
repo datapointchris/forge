@@ -34,8 +34,12 @@ var stampMark = strings.TrimSpace(toolchain.StampPrefix)
 // that no content change had touched.
 const managedMark = "# forge-managed"
 
+// managedMarkJSON5 is managedMark in a JSON5 file, whose comments open on //.
+// .swift-format is one, and swift-format refuses a # line there.
+const managedMarkJSON5 = "// forge-managed"
+
 // forgeMarks are the first lines that identify a file as forge's own.
-var forgeMarks = []string{toolchain.StampPrefix, managedMark}
+var forgeMarks = []string{toolchain.StampPrefix, managedMark, managedMarkJSON5}
 
 // StampedFile is a file a die generates with the toolchain stamp on its first
 // line, and the die that writes it.

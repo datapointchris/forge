@@ -1,0 +1,66 @@
+# Swift setup
+      # The swift on PATH, which the swift job's tests and the swift-format
+      # hook call, at the release the declaration pins. On macOS it is the
+      # Swift of the pinned Xcode, selected by path, because the image's
+      # default Xcode moves on GitHub's schedule. On Linux it is swift.org's
+      # archive of the same release for the runner's Ubuntu and architecture,
+      # checked against the sha256 the declaration records before it is
+      # unpacked. The download reads the runner's release mirror first where
+      # DOWNLOAD_MIRROR names one, and swift.org where it names none or the
+      # mirror fails. The archive is about 1.1 GB and downloads in seconds on
+      # a hosted runner, so no cache holds it. The version check holds the
+      # Xcode pin and the Swift pin to one release.
+      - name: Install the pinned Swift
+        run: |
+          swift_version="{{pin}}"
+          swift_sha256="{{pin}}"
+          swift_sha256_arm64="{{pin}}"
+          xcode_version="{{pin}}"
+          if [ "$RUNNER_OS" = macOS ]; then
+            developer_dir="/Applications/Xcode_${xcode_version}.app/Contents/Developer"
+            if [ ! -d "$developer_dir" ]; then
+              echo "::error::the image holds no Xcode ${xcode_version}"
+              ls -d /Applications/Xcode*
+              exit 1
+            fi
+            echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR="$developer_dir"
+          else
+            download_release_asset() {
+              if [ -n "${DOWNLOAD_MIRROR:-}" ] &&
+                curl -fsSL --retry 3 -o "$1" "$DOWNLOAD_MIRROR/${2#https://}"; then
+                return
+              fi
+              curl -fsSL --retry 3 -o "$1" "$2"
+            }
+
+            ubuntu="ubuntu$(. /etc/os-release && echo "$VERSION_ID")"
+            case "$RUNNER_ARCH" in
+              X64) platform="${ubuntu//./}" archive="swift-${swift_version}-RELEASE-${ubuntu}" ;;
+              ARM64)
+                platform="${ubuntu//./}-aarch64" archive="swift-${swift_version}-RELEASE-${ubuntu}-aarch64"
+                swift_sha256=$swift_sha256_arm64
+                ;;
+              *) echo "::error::no Swift release is pinned for runner architecture ${RUNNER_ARCH}"; exit 1 ;;
+            esac
+
+            download_release_asset "$RUNNER_TEMP/${archive}.tar.gz" \
+              "https://download.swift.org/swift-${swift_version}-release/${platform}/swift-${swift_version}-RELEASE/${archive}.tar.gz"
+            echo "${swift_sha256}  $RUNNER_TEMP/${archive}.tar.gz" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/swift"
+            tar -xzf "$RUNNER_TEMP/${archive}.tar.gz" -C "$RUNNER_TEMP/swift" --strip-components=1
+            rm "$RUNNER_TEMP/${archive}.tar.gz"
+            echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/swift/usr/bin:$PATH"
+          fi
+          if ! installed=$(swift --version 2>&1); then
+            echo "$installed"
+            echo "::error::the pinned Swift ${swift_version} does not start on this image"
+            exit 1
+          fi
+          echo "$installed"
+          if ! grep -qF "Swift version ${swift_version} " <<<"$installed"; then
+            echo "::error::the swift on PATH is not the pinned Swift ${swift_version}"
+            exit 1
+          fi
+          swift format --version

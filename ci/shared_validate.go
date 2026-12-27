@@ -47,7 +47,7 @@ const callerWorkflowFile = "caller-workflow-file"
 func sharedInputs(stacks, jobs, setups []string) []sharedInput {
 	return []sharedInput{
 		{name: "stacks", required: true, description: `The repo's stacks as a JSON array, each named by the block category that lints it, among ` + listed(stacks) + `. ` + listed(jobs) + ` each run a job. ` + listed(setups) + ` set themselves up in the hooks job.`},
-		{name: "components", defaultValue: "{}", description: `A JSON object keyed by stack. Each value lists that stack's components, each as {"dir": ".", "runs-on": [...], "uv-python": "3.13"}. dir is the component's directory from the repo root, "." at the root. runs-on is the component's own labels, in place of the runs-on input. uv-python is a python component's own Python, in place of the uv-python input.`},
+		{name: "components", defaultValue: "{}", description: `A JSON object keyed by stack. Each value lists that stack's components, each as {"dir": ".", "runs-on": [...], "uv-python": "3.13"}. dir is the component's directory from the repo root, "." at the root. runs-on is the component's own labels, in place of the runs-on input. uv-python is a python component's own Python, in place of the uv-python input. A component listed twice with different runs-on runs on each, as a swift package runs on macOS and Linux.`},
 		{name: "hooks", defaultValue: "[]", description: `The pre-commit hook ids the hooks job runs, as a JSON array. The hooks job is skipped where it is empty.`},
 		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
 		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
@@ -352,13 +352,23 @@ func renderForComponent(manifest *toolchain.Toolchain, block string) string {
 	return indentComment(manifest.ApplyAll(block))
 }
 
+// stacksOnSeveralRunners are the stacks whose component may be listed once
+// per runner. A swift package's tests run on macOS and on Linux, so each of
+// its jobs is named with its runner.
+var stacksOnSeveralRunners = []string{config.StackSwift}
+
 // matrixJob is a stack job run once per component in a matrix, and its cancel
-// job. Each entry is named as Generate names the component's own job.
+// job. Each entry is named as Generate names the component's own job, and in
+// stacksOnSeveralRunners with its runner after that.
 func matrixJob(id, title, stack, checkout, steps string) []string {
+	name := jobTitle(title, componentDir)
+	if slices.Contains(stacksOnSeveralRunners, stack) {
+		name += " on " + interpolated("join("+componentRunsOn+", ', ')")
+	}
 	lines := []string{
 		"",
 		fmt.Sprintf("  %s:", id),
-		fmt.Sprintf("    name: %q", jobTitle(title, componentDir)),
+		fmt.Sprintf("    name: %q", name),
 		"    if: " + jobGuard(nil, declares(stack)),
 		"    needs: " + AlreadyPassedJob,
 		"    runs-on: " + interpolated(componentRunsOn),

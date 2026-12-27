@@ -1,0 +1,15 @@
+// forge-managed
+//
+// Deployed as .swift-format, which swift-format reads from each file's
+// directory upward. Its decoder accepts JSON5, so this file carries comments
+// and forge's marker. A `#` comment fails every lint.
+//
+// Four spaces, because `swift package init` and Xcode's templates both write
+// four. swift-format's own default of two fails every file either one writes.
+// 140 columns is the width ruff, prettier, rustfmt and StyLua are given.
+// Every rule stays at swift-format's default.
+{
+  "version": 1,
+  "indentation": { "spaces": 4 },
+  "lineLength": 140
+}

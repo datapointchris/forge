@@ -555,10 +555,10 @@ func TestEveryDeployedToolConfigCarriesTheManagedMarker(t *testing.T) {
 			t.Errorf("%s: %s", tool.Asset, err)
 			continue
 		}
-		if !strings.HasPrefix(string(content), managedMark) {
+		if !strings.HasPrefix(string(content), markOf(string(content))) {
 			first, _, _ := strings.Cut(string(content), "\n")
-			t.Errorf("%s deploys to %s without %q on its first line; got %q",
-				tool.Asset, tool.Rel, managedMark, first)
+			t.Errorf("%s deploys to %s without %q or %q on its first line; got %q",
+				tool.Asset, tool.Rel, managedMark, managedMarkJSON5, first)
 		}
 	}
 }
