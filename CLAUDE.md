@@ -458,13 +458,33 @@ with its rollout. The job passes the repo's facts as inputs and grants the scope
 `validateScopes`. The paragraphs below describe the jobs the blocks render, which run in the shared
 workflow, listed under the caller's as `validate / <name>`.
 
-- **A generated job holding a custom section stays whole in the caller.** Its steps run inside that
-  job: a section starts the job's test database, installs a tool its tests call, or sets a flag they
-  read. A job of their own after `validate` would run them with none of that. So the job, its
-  floors job, and the hooks job stay in the caller, rendered from the same blocks.
-  The shared workflow gets the other components. A kept job runs beside `validate`, skips only a
-  draft's events, and lists under its own name. A repo shortens its caller by moving such a
-  section into a self-contained `after:all` job, as forge's `dies-with-validators` is.
+- **A generated job holding a `before:` section stays whole in the caller, its floors job with
+  it.** The section starts the job's test database, installs a tool its tests call, or sets a flag
+  they read, and no input of the shared workflow carries steps. The shared workflow gets the other
+  components. A kept job runs beside `validate`, skips only a draft's events, and lists under its
+  own name. A repo shortens its caller by moving such a section into a self-contained `after:all`
+  job, as forge's `dies-with-validators` is.
+- **A kept job opens with the main scope's cache restores where its runner is self-hosted**, as the
+  shared job does, before its `before:` section. `callerCacheRestoreSteps` calls reusable-workflows'
+  `cache-restore` action remotely, at the release `validate` calls, so the caller checks out no
+  `.reusable-workflows`. It reads the registry from `vars.HOMELAB_REGISTRY`, because a caller has
+  no inputs. `declaredIn` resolves a restore that the shared workflow conditions on
+  `inputs.stacks`, golangci-lint's, from the declared components. A caller job that builds Go sets
+  `GOFLAGS: -trimpath`, as the shared workflow does, so its build keys match the go-build archive.
+- **An `after:` section of a job the call runs gets a caller job of its own, `after-<job>`, behind
+  `validate`.** The section still holds its marker, so a regeneration finds it there. The job
+  checks the commit out, restores the generated job's caches, and sets up what that job set up
+  before its checks. For a component that is the stack's setup block, or the python block's steps
+  ahead of `Test`. For the hooks job it is every component's setup, then the uv and Node the hooks
+  block installs, and the restores leave out pre-commit's and golangci-lint's. The job takes the
+  marker's description as its name and the `after:all` guard, and no cancel job follows it. An
+  `after:` section of a kept job stays in that job, after the job's own steps.
+- **The hooks job goes to the call unless a `before:hooks` section holds it, or a kept component's
+  stack is one the shared hooks job cannot set up for it.** `hooksStayInCaller` decides. The shared
+  hooks job sets a stack up only where the call passes a component of that stack. It runs a step
+  pinned to `{{dir}}`, such as vue's `npm ci`, only in each passed component's directory.
+  go-vet-repo-mod calls `go` from `PATH`, so a repo whose only Go component is kept keeps its hooks
+  job.
 - **An `after:all` job waits for `validate`.** `guardCustomJobs` writes its guard against
   `validate`, and rewrites an `already-passed` need to `validate`. The guard reads the shared
   workflow's `passed` output, so the job skips a push whose tree already passed. Before the pinned
@@ -549,7 +569,8 @@ jobs start on each event, and `ci/workflow_expressions_test.go` which caller job
 
 **Each rendered job is followed by `cancel-run-after-<job>`, which cancels the run once that job
 fails.** GitHub cancels a run's other jobs only inside one matrix, so a failed job would otherwise
-leave its siblings holding runners. The cancel job needs its one job and holds `actions: write` as
+leave its siblings holding runners. An `after-<job>` job runs once `validate` ends, as an `after:all`
+job does, so neither gets one. The cancel job needs its one job and holds `actions: write` as
 its only permission. Its one step is the cancel request. Its `if:` is `failure()` and that job's
 own `failure` result, because a job's `failure()` also holds once any ancestor fails, and
 `already-passed` is every job's ancestor. The workflow's
@@ -671,7 +692,8 @@ parallel hooks end the median run no sooner. A matrix repeats the job's setup fo
 a runner pool capped at a few pods.
 
 **A custom section whose job is gone holds the workflow back.** Custom sections are keyed
-`before:<job>` or `after:<job>`, and `Generate` renders one only beside a job it emits. A section
+`before:<job>` or `after:<job>`, and `Generate` renders one only beside a job it emits, or, for an
+`after:` section, in the `after-<job>` job it emits for a job the call runs. A section
 keyed to a removed job would vanish on the next write, and it is the one part of the file nothing
 else can recreate. `ci.OrphanedSections` names each, and the die reports it `ByHand` against
 `validate.yml` until the marker moves to a job that exists, such as `before:hooks`.
@@ -850,7 +872,8 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   keep the block step's environment. Only the second, which runs the tflint hooks, keeps its
   `GITHUB_TOKEN`. That keeps the token out of the other hooks' environment and is no fence, because
   the checkout keeps the job's token in `.git/config`.
-- **Custom sections have no input**, so a repo keeps those jobs in its own caller.
+- **Custom sections have no input**, so a repo's caller keeps each job holding a `before:` section,
+  and each `after:` section's own job.
 - **Every Go build takes `GOFLAGS=-trimpath`**, as fleet's run pods build, so a pod restoring this
   workflow's Go build cache finds the same build keys. `Generate` does not set it.
 - **`already-passed` matches each job by its innermost name.** A called workflow's job is listed

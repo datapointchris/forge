@@ -158,7 +158,8 @@ func interpolated(expression string) string {
 // that repository's facts written in. Here each fact is an input: a stack's
 // job runs where the caller declares the stack, and a matrix over the stack's
 // components gives each component the job Generate writes for it. A custom
-// section has no input, so the caller keeps that job.
+// section has no input, so the caller keeps a job holding a before: section,
+// and runs an after: section in a job of its own.
 //
 // Inside a called workflow every github value is the caller's. So
 // already-passed, the cancel jobs, the draft guard and the concurrency keys

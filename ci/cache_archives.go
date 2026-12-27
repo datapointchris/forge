@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/datapointchris/forge/config"
+	"github.com/datapointchris/forge/precommit"
 	"github.com/datapointchris/forge/toolchain"
 	"gopkg.in/yaml.v3"
 )
@@ -154,17 +155,35 @@ func anyOf(conditions ...string) string {
 // toolStep splits a block at the step naming toolPlaceholder, with the
 // comment above it. before is every step ahead of it.
 func toolStep(block, name string) (before, step string, err error) {
-	lines := strings.Split(block, "\n")
-	start := slices.IndexFunc(lines, func(line string) bool {
-		return stepStartRE.MatchString(line) && strings.Contains(line, toolPlaceholder)
-	})
-	if start < 0 {
+	before, step, ok := splitAtStep(block, func(line string) bool { return strings.Contains(line, toolPlaceholder) })
+	if !ok {
 		return "", "", fmt.Errorf("the %s block has no step naming %s", name, toolPlaceholder)
+	}
+	return before, step, nil
+}
+
+// stepsBefore is every step of a block ahead of the step named name, and the
+// comment above that step stays with it.
+func stepsBefore(block, name string) (string, error) {
+	before, _, ok := splitAtStep(block, func(line string) bool { return line == "      - name: "+name })
+	if !ok {
+		return "", fmt.Errorf("no step is named %q", name)
+	}
+	return before, nil
+}
+
+// splitAtStep splits a block at the first step whose opening line opens
+// matches, with the comment above that step. ok is false where none matches.
+func splitAtStep(block string, opens func(line string) bool) (before, step string, ok bool) {
+	lines := strings.Split(block, "\n")
+	start := slices.IndexFunc(lines, func(line string) bool { return stepStartRE.MatchString(line) && opens(line) })
+	if start < 0 {
+		return "", "", false
 	}
 	for start > 0 && strings.HasPrefix(strings.TrimSpace(lines[start-1]), "#") {
 		start--
 	}
-	return strings.TrimRight(strings.Join(lines[:start], "\n"), "\n"), strings.Join(lines[start:], "\n"), nil
+	return strings.TrimRight(strings.Join(lines[:start], "\n"), "\n"), strings.Join(lines[start:], "\n"), true
 }
 
 // eachTool is step once per tool, each run where registryGiven and the tool's
@@ -246,6 +265,66 @@ func cacheRestoreSteps(blocksFS fs.FS, tools []cachedTool) (string, error) {
 		return "", fmt.Errorf("the %s block: %w", cacheRestoreBlock, err)
 	}
 	return joinSteps(checkout, restores), nil
+}
+
+// cacheRestoreAction is the cache-restore action's path in SharedWorkflowsRepo.
+const cacheRestoreAction = ".github/actions/cache-restore"
+
+// callerCacheRestoreSteps restores each tool's main-scope archive in a job of
+// a repository's validate.yml, where CacheRegistryVariable names a registry.
+// The caller has no inputs and no checkout of the cache actions. So its
+// restore calls the action from SharedWorkflowsRepo at ref, the release its
+// validate job calls, and reads the registry from the variable. A remote
+// composite action runs from its own copy of that repository, where restore.sh
+// finds the helpers it sources beside it.
+func callerCacheRestoreSteps(blocksFS fs.FS, tools []cachedTool, ref string) (string, error) {
+	if len(tools) == 0 {
+		return "", nil
+	}
+	_, restore, err := cacheActionSteps(blocksFS)
+	if err != nil {
+		return "", err
+	}
+	local := "uses: ./.reusable-workflows/" + cacheRestoreAction
+	if !strings.Contains(restore, local) {
+		return "", fmt.Errorf("the %s block's restore names no %s", cacheRestoreBlock, local)
+	}
+	restore = strings.Replace(restore, local, "uses: "+SharedWorkflowsRepo+"/"+cacheRestoreAction+"@"+ref, 1)
+	restores, err := eachTool(restore, tools, "")
+	if err != nil {
+		return "", fmt.Errorf("the %s block: %w", cacheRestoreBlock, err)
+	}
+	restores = strings.ReplaceAll(restores, "inputs."+CacheRegistryInput, "vars."+CacheRegistryVariable)
+	for _, sharedOnly := range []string{"inputs.", "job.workflow_"} {
+		if strings.Contains(restores, sharedOnly) {
+			return "", fmt.Errorf("the %s block's restore reads %s, which only the shared workflow has", cacheRestoreBlock, sharedOnly)
+		}
+	}
+	return restores, nil
+}
+
+// declaredIn resolves each tool's condition for a repository's validate.yml,
+// which knows its declared stacks rather than reading them from an input. A
+// tool restored where a stack is declared stays where categories holds that
+// stack, with no condition, and goes where it does not.
+func declaredIn(tools []cachedTool, categories []string) ([]cachedTool, error) {
+	var resolved []cachedTool
+	for _, tool := range tools {
+		if tool.condition == "" {
+			resolved = append(resolved, tool)
+			continue
+		}
+		stack := slices.IndexFunc(config.Stacks, func(stack string) bool {
+			return declares(precommit.StackToCategory(stack)) == tool.condition
+		})
+		if stack < 0 {
+			return nil, fmt.Errorf("the %s cache is restored where %s, which a repository's validate.yml cannot read", tool.name, tool.condition)
+		}
+		if slices.Contains(categories, precommit.StackToCategory(config.Stacks[stack])) {
+			resolved = append(resolved, cachedTool{name: tool.name})
+		}
+	}
+	return resolved, nil
 }
 
 // mainCacheJobs is WarmMainCachesJob, then SaveMainCachesJob. Both run on

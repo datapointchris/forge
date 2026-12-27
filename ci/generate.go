@@ -672,14 +672,26 @@ const SharedValidateUses = SharedWorkflowsRepo + "/" + SharedValidatePath
 // at the commit the declaration pins, with its release beside it, or at the
 // release alone where the declaration names no commit.
 func sharedValidateRef(manifest *toolchain.Toolchain) (string, error) {
+	ref, err := sharedWorkflowsRef(manifest)
+	if err != nil {
+		return "", err
+	}
+	return SharedValidateUses + "@" + ref, nil
+}
+
+// sharedWorkflowsRef is what a uses line names SharedWorkflowsRepo at, after
+// its @. It is the commit the declaration pins with its release beside it, or
+// the release alone. The caller's cache restores call their action at the
+// same ref, so they move with the shared workflow.
+func sharedWorkflowsRef(manifest *toolchain.Toolchain) (string, error) {
 	action, ok := manifest.ActionFor(SharedValidateUses)
 	if !ok || action.Version == "" {
 		return "", fmt.Errorf("the versions file pins no release of %s, which every generated validate.yml calls; expected an actions entry naming it", SharedValidateUses)
 	}
 	if action.Sha != "" {
-		return SharedValidateUses + "@" + action.Sha + " # " + action.Version, nil
+		return action.Sha + " # " + action.Version, nil
 	}
-	return SharedValidateUses + "@" + action.Version, nil
+	return action.Version, nil
 }
 
 // sharedComponent is one component as the shared workflow's components input
@@ -703,13 +715,21 @@ type declaredComponent struct {
 // is an input: its stacks, its components with their directories and labels,
 // the hooks to run, the Terraform binary, its Python and its runner labels.
 //
-// A generated job holding a custom section is one no input can carry, because
-// the section's steps run inside that job. So that job stays whole in this
-// file beside the call, its floors job with it, and the shared workflow is
-// passed the other components. The hooks job then stays here too, because the
-// shared hooks job sets each stack up from the components it is passed. A job
-// here runs beside the call rather than after it, so it never waits for the
-// shared jobs, and it runs again on a push whose tree already passed.
+// A generated job holding a before: section is one no input can carry, because
+// the section sets up what the job's own steps need. So that job stays whole
+// in this file beside the call, its floors job with it, and the shared
+// workflow is passed the other components. A kept job opens with the main
+// scope's cache restores where its runner is self-hosted, as the shared job
+// does. It runs beside the call rather than after it, so it never waits for
+// the shared jobs, and it runs again on a push whose tree already passed.
+//
+// The hooks job goes to the call unless a before:hooks section holds it, or a
+// kept component's stack is one the shared hooks job would not set up for it.
+// An after: section of a job the call runs becomes a job of its own here,
+// AfterJobName, behind the call. That job checks the commit out, restores the
+// generated job's caches, sets up what the generated job set up before its
+// checks, and runs the section's steps. An after: section of a kept job stays
+// in it, after the job's own steps.
 //
 // An after:all section's jobs stay here as well, each needing the call. Each
 // skips where the call's already-passed job found the tree passed, from the
@@ -732,10 +752,11 @@ func Generate(
 	if err := config.TerraformCLIError(components); err != nil {
 		return "", err
 	}
-	uses, err := sharedValidateRef(manifest)
+	ref, err := sharedWorkflowsRef(manifest)
 	if err != nil {
 		return "", err
 	}
+	uses := SharedValidateUses + "@" + ref
 	checkout, err := loadBlock(blocksFS, "checkout")
 	if err != nil {
 		return "", err
@@ -747,18 +768,29 @@ func Generate(
 		return "", err
 	}
 	kept := keptInCaller(declared, customSections)
-	keepHooks := len(kept) > 0 || hasSection(customSections, HooksJob)
+	keepHooks := hooksStayInCaller(declared, kept, customSections)
 	highest := highestFloor(pythonFloors)
 	// A self-hosted runner reaches the homelab's registry, and a hosted one
 	// does not, so only a private repo's jobs restore and save the archives.
 	caches := runners.Jobs.IsSelfHosted()
+	categories := categoriesOf(declared)
+	restoresOf := func(tools []cachedTool) (string, error) {
+		if !caches {
+			return "", nil
+		}
+		resolved, err := declaredIn(tools, categories)
+		if err != nil {
+			return "", err
+		}
+		return callerCacheRestoreSteps(blocksFS, resolved, ref)
+	}
 
 	var (
 		jobs                         int
 		jobCategories                []string
 		stacks                       = []string{}
 		hookSetups                   []string
-		callerJobs                   []callerJob
+		callerJobs, afterJobs        []callerJob
 		terraformCLI                 string
 		prComponents, mainComponents = map[string][]sharedComponent{}, map[string][]sharedComponent{}
 	)
@@ -818,23 +850,46 @@ func Generate(
 		if floor, ok := pythonFloors[c.Dir]; ok && c.category == config.StackPython && floor != highest {
 			uvPython = floor
 		}
-		if !kept[JobName(c.Component)] {
-			pass(c, runners.runnersOf(c.Component), uvPython)
-			continue
-		}
-		// A kept job is one job on one runner, so keeping a component that runs
-		// on several would drop every runner but its own without a word.
-		if len(runners.runnersOf(c.Component)) > 1 {
+		afters := slices.DeleteFunc(componentJobs(c), func(job string) bool {
+			_, ok := customSections["after:"+job]
+			return !ok
+		})
+		// A kept job, or one holding a section's steps, is one job on one runner,
+		// so a component that runs on several would lose every runner but its own
+		// without a word.
+		if (kept[JobName(c.Component)] || len(afters) > 0) && len(runners.runnersOf(c.Component)) > 1 {
 			return "", fmt.Errorf("validate.yml keeps a custom section in the %s job, whose component runs on %d runners; expected the section in a self-contained after:all job",
 				JobName(c.Component), len(runners.runnersOf(c.Component)))
 		}
+		title := jobTitle(blockTitle(c.checks), pathOf(c.Dir))
+		restores, err := restoresOf(stackCaches[c.category])
+		if err != nil {
+			return "", err
+		}
+		if !kept[JobName(c.Component)] {
+			pass(c, runners.runnersOf(c.Component), uvPython)
+			setupSteps, err := sectionSetup(c, own)
+			if err != nil {
+				return "", err
+			}
+			for _, job := range afters {
+				afterJobs = append(afterJobs, callerJob{workflowJob{
+					name: AfterJobName(job), title: sectionTitle(customSections["after:"+job], title), dir: c.Dir,
+					checkout: shared, restores: restores, block: setupSteps, uvPython: uvPython,
+					trimGoPaths: buildsGo(stackCaches[c.category]), afterJob: job,
+				}, own})
+			}
+			continue
+		}
 
 		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
-		title := jobTitle(blockTitle(c.checks), pathOf(c.Dir))
 		if slices.Contains(stacksOnSeveralRunners, c.category) {
 			title += " on " + strings.Join(own.labelNames(), ", ")
 		}
-		job := workflowJob{name: JobName(c.Component), title: title, dir: c.Dir, checkout: shared, block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython}
+		job := workflowJob{
+			name: JobName(c.Component), title: title, dir: c.Dir, checkout: shared, restores: restores,
+			block: joinSteps(setupSteps, stripDescription(c.checks)), uvPython: uvPython, trimGoPaths: buildsGo(stackCaches[c.category]),
+		}
 		callerJobs = append(callerJobs, callerJob{job, own})
 		if c.category != config.StackPython {
 			continue
@@ -851,6 +906,7 @@ func Generate(
 			title:    jobTitle(blockTitle(floors), pathOf(c.Dir)),
 			dir:      c.Dir,
 			checkout: shared,
+			restores: restores,
 			repeated: repeatedSection(customSections["before:"+job.name]),
 			block:    stripDescription(floors),
 			uvPython: uvPython,
@@ -869,7 +925,8 @@ func Generate(
 	if jobs == 0 {
 		return "", ErrNoJobs
 	}
-	if len(hooks) > 0 && keepHooks {
+	_, afterHooks := customSections["after:"+HooksJob]
+	if len(hooks) > 0 && (keepHooks || afterHooks) {
 		block, err := loadBlock(blocksFS, HooksJob)
 		if err != nil {
 			return "", err
@@ -877,13 +934,39 @@ func Generate(
 		if block == "" {
 			return "", fmt.Errorf("no %s block to run %s in", HooksJob, strings.Join(hooks, ", "))
 		}
-		hookSteps, err := applyHooks(applyForgeFiles(stripDescription(block)), hooks)
-		if err != nil {
-			return "", err
+		if keepHooks {
+			hookSteps, err := applyHooks(applyForgeFiles(stripDescription(block)), hooks)
+			if err != nil {
+				return "", err
+			}
+			restores, err := restoresOf(hooksCaches)
+			if err != nil {
+				return "", err
+			}
+			job := workflowJob{
+				name: HooksJob, title: blockTitle(block), checkout: shared, restores: restores,
+				block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...), trimGoPaths: buildsGo(hooksCaches),
+			}
+			callerJobs = append(callerJobs, callerJob{job, runners.Hooks})
+			hooks = nil
+		} else {
+			// The section was written against the hooks job's tools: each stack's
+			// setup, then the uv and Node the hooks block installs first.
+			tools, err := stepsBefore(stripDescription(block), hooksOwnStepsStart)
+			if err != nil {
+				return "", fmt.Errorf("the %s block: %w", HooksJob, err)
+			}
+			sectionCaches := hooksSectionCaches(categories)
+			restores, err := restoresOf(sectionCaches)
+			if err != nil {
+				return "", err
+			}
+			afterJobs = append(afterJobs, callerJob{workflowJob{
+				name: AfterJobName(HooksJob), title: sectionTitle(customSections["after:"+HooksJob], blockTitle(block)),
+				checkout: shared, restores: restores, block: joinSteps(append(slices.Clone(hookSetups), withoutLeadingComment(tools))...),
+				trimGoPaths: buildsGo(sectionCaches), afterJob: HooksJob,
+			}, runners.Hooks})
 		}
-		job := workflowJob{name: HooksJob, title: blockTitle(block), checkout: shared, block: joinSteps(append(slices.Clone(hookSetups), hookSteps)...)}
-		callerJobs = append(callerJobs, callerJob{job, runners.Hooks})
-		hooks = nil
 	}
 
 	// This workflow's own push run on main fills the main scope's caches only
@@ -894,7 +977,7 @@ func Generate(
 	fills := caches && fillsMainCaches(stacks, hooks)
 	skipsOwnPushRun := fills && releaseGated == Gated
 	var keptLines []string
-	for _, job := range callerJobs {
+	for _, job := range append(callerJobs, afterJobs...) {
 		job.skipsOwnPushRun = skipsOwnPushRun
 		keptLines = append(keptLines, job.render(manifest, customSections, job.runner, runners)...)
 	}
@@ -1056,29 +1139,138 @@ func declare(blocksFS fs.FS, components []config.Component) ([]declaredComponent
 }
 
 // keptInCaller names, by JobName, each component whose job or floors job holds
-// a custom section, which keeps that component's jobs in the caller.
+// a before: section, which keeps that component's jobs in the caller. The
+// section sets up what the job's own steps need, and no input of the shared
+// workflow carries steps.
 func keptInCaller(declared []declaredComponent, customSections map[string]string) map[string]bool {
 	kept := map[string]bool{}
 	for _, c := range declared {
 		if c.checks == "" {
 			continue
 		}
-		jobs := []string{JobName(c.Component)}
-		if c.category == config.StackPython {
-			jobs = append(jobs, FloorsJobName(c.Component))
-		}
-		if slices.ContainsFunc(jobs, func(job string) bool { return hasSection(customSections, job) }) {
+		if slices.ContainsFunc(componentJobs(c), func(job string) bool {
+			_, before := customSections["before:"+job]
+			return before
+		}) {
 			kept[JobName(c.Component)] = true
 		}
 	}
 	return kept
 }
 
-// hasSection reports whether a custom section sits before or after job.
-func hasSection(customSections map[string]string, job string) bool {
-	_, before := customSections["before:"+job]
-	_, after := customSections["after:"+job]
-	return before || after
+// componentJobs is each job id a component's checks run in: its own, and a
+// python component's floors job.
+func componentJobs(c declaredComponent) []string {
+	jobs := []string{JobName(c.Component)}
+	if c.category == config.StackPython {
+		jobs = append(jobs, FloorsJobName(c.Component))
+	}
+	return jobs
+}
+
+// hooksStayInCaller reports whether the hooks job stays whole in the caller. A
+// before:hooks section keeps it, as a component's keeps that component's job.
+// So does a kept component whose setup the shared hooks job would not run for
+// it. That job sets a stack up only where the call passes a component of the
+// stack, and runs a step pinned to {{dir}} only in each passed component's
+// directory.
+func hooksStayInCaller(declared []declaredComponent, kept map[string]bool, customSections map[string]string) bool {
+	if _, before := customSections["before:"+HooksJob]; before {
+		return true
+	}
+	for _, c := range declared {
+		if !kept[JobName(c.Component)] || c.setup == "" {
+			continue
+		}
+		if strings.Contains(c.setup, `working-directory: "{{dir}}"`) {
+			return true
+		}
+		if !slices.ContainsFunc(declared, func(other declaredComponent) bool {
+			return other.category == c.category && !kept[JobName(other.Component)]
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// AfterJobName is the caller's job that runs the after: section of job, a
+// generated job that the shared workflow runs. It follows the validate job.
+func AfterJobName(job string) string {
+	return "after-" + job
+}
+
+// sectionDescriptionRE matches a custom section's marker line, capturing the
+// description after its dash.
+var sectionDescriptionRE = regexp.MustCompile(`^\s*# > custom:\S+ - (.+?)\s*$`)
+
+// sectionTitle is an after: section's job name in the run's listing: the
+// description its marker carries, or, where it carries none, the steps after
+// jobTitle, the generated job's name.
+func sectionTitle(section, jobTitle string) string {
+	first, _, _ := strings.Cut(section, "\n")
+	if m := sectionDescriptionRE.FindStringSubmatch(first); m != nil {
+		return m[1]
+	}
+	return "Steps after " + jobTitle
+}
+
+// pythonTestStep names the python block's step that runs the tests. Every
+// step ahead of it installs uv and syncs the project.
+const pythonTestStep = "Test"
+
+// hooksOwnStepsStart names the hooks block's first step after the uv and Node
+// that it installs for the hooks.
+const hooksOwnStepsStart = "Restore the pre-commit cache"
+
+// sectionSetup is what a component's after: section job sets up before the
+// section's steps, which were written to follow the component's own job: the
+// stack's setup, or, for python, whose block installs its own tools, every
+// step ahead of the tests.
+func sectionSetup(c declaredComponent, own Runner) (string, error) {
+	if c.setup != "" {
+		return applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own), nil
+	}
+	if c.category != config.StackPython {
+		return "", nil
+	}
+	setup, err := stepsBefore(stripDescription(c.checks), pythonTestStep)
+	if err != nil {
+		return "", fmt.Errorf("the %s block: %w", c.category, err)
+	}
+	return setup, nil
+}
+
+// categoriesOf is each declared component's category once, in declaration
+// order.
+func categoriesOf(declared []declaredComponent) []string {
+	var categories []string
+	for _, c := range declared {
+		if !slices.Contains(categories, c.category) {
+			categories = append(categories, c.category)
+		}
+	}
+	return categories
+}
+
+// hooksSectionCaches are the caches that an after:hooks section's job
+// restores: uv, which it installs as the hooks job does, and those of each
+// declared stack, which it sets up. pre-commit's and golangci-lint's are read
+// by the hooks alone.
+func hooksSectionCaches(categories []string) []cachedTool {
+	wanted := map[string]bool{"uv": true}
+	for _, category := range categories {
+		for _, tool := range stackCaches[category] {
+			wanted[tool.name] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(hooksCaches), func(tool cachedTool) bool { return !wanted[tool.name] })
+}
+
+// buildsGo reports whether a job restoring tools builds Go, which it does where
+// it reads Go's build cache.
+func buildsGo(tools []cachedTool) bool {
+	return slices.ContainsFunc(tools, func(tool cachedTool) bool { return tool.name == "go-build" })
 }
 
 // onMainOr is an input's YAML value: pr as a single-quoted string, or, where
@@ -1186,8 +1378,9 @@ func asksForSelfHosted(node *yaml.Node) bool {
 }
 
 // OrphanedSections names each custom section keyed to a job the workflow does
-// not have, sorted. Generate renders a section beside its job, so one whose job
-// is gone would be dropped by the next regeneration, with nothing said.
+// not have, sorted. Generate renders a section beside its job, or an after:
+// section in the job AfterJobName names, so one whose job is gone would be
+// dropped by the next regeneration, with nothing said.
 func OrphanedSections(customSections map[string]string, workflow string) []string {
 	jobs := make(map[string]bool)
 	for _, line := range strings.Split(workflow, "\n") {
@@ -1197,7 +1390,8 @@ func OrphanedSections(customSections map[string]string, workflow string) []strin
 	}
 	var orphaned []string
 	for key := range customSections {
-		if _, job, _ := strings.Cut(key, ":"); job != "all" && !jobs[job] {
+		kind, job, _ := strings.Cut(key, ":")
+		if job != "all" && !jobs[job] && (kind != "after" || !jobs[AfterJobName(job)]) {
 			orphaned = append(orphaned, key)
 		}
 	}
@@ -1220,6 +1414,16 @@ type workflowJob struct {
 	// repeated is another job's before: section, run after checkout. It
 	// carries no marker, so extraction reads only the original.
 	repeated string
+	// restores are the main scope's cache restores, run right after checkout,
+	// so a before: section's tools read the restored caches too.
+	restores string
+	// trimGoPaths builds Go with -trimpath, as the shared workflow does, so the
+	// job's build keys match the main scope's go-build archive.
+	trimGoPaths bool
+	// afterJob names the generated job whose after: section this job runs,
+	// behind the validate job that runs the generated job. It is "" for a job
+	// the caller keeps whole.
+	afterJob string
 	// skipsOwnPushRun holds where the validate job skips the workflow's own
 	// push run, which only fills the main scope's caches.
 	skipsOwnPushRun bool
@@ -1232,43 +1436,71 @@ type callerJob struct {
 }
 
 // render is the job's lines as the caller keeps it, custom sections included.
-// runner is the job's own runner, and runs-on carries runners.runsOn of it. It
-// runs beside the validate job, so it skips a draft's run, and the run that
-// the validate job skips.
+// runner is the job's own runner, and runs-on carries runners.runsOn of it.
+//
+// A job the caller keeps whole runs beside the validate job, so it skips a
+// draft's run, and the run that the validate job skips. A job holding another
+// job's after: section follows the validate job, under the guard an after:all
+// job takes, so it skips wherever the validation did not pass. Nothing runs
+// beside it that a cancel job would stop, so it has none, as an after:all job
+// has none.
 func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[string]string, runner Runner, runners Runners) []string {
 	lines := []string{"", fmt.Sprintf("  %s:", j.name)}
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
-	guard := DraftGuard
-	if j.skipsOwnPushRun {
-		guard = "(" + DraftGuard + ") && !(" + ownPushRun + ")"
+	if j.afterJob != "" {
+		lines = append(lines, "    if: "+guardBehind(ValidateJob, nil, ""), "    needs: "+ValidateJob)
+	} else {
+		guard := DraftGuard
+		if j.skipsOwnPushRun {
+			guard = "(" + DraftGuard + ") && !(" + ownPushRun + ")"
+		}
+		lines = append(lines, "    if: ${{ "+guard+" }}")
 	}
-	lines = append(lines, "    if: ${{ "+guard+" }}")
 	lines = append(lines, fmt.Sprintf("    runs-on: %s", runners.runsOn(runner)))
 	if j.dir != "" && j.dir != "." {
 		lines = append(lines, "    defaults:", "      run:", fmt.Sprintf("        working-directory: %s", j.dir))
 	}
+	var env []string
 	if j.uvPython != "" {
-		lines = append(lines, "    env:", fmt.Sprintf("      UV_PYTHON: %q", j.uvPython))
+		env = append(env, fmt.Sprintf("      UV_PYTHON: %q", j.uvPython))
+	}
+	if j.trimGoPaths {
+		env = append(env, "      GOFLAGS: -trimpath")
+	}
+	if len(env) > 0 {
+		lines = append(append(lines, "    env:"), env...)
 	}
 	lines = append(lines, "    steps:")
 
-	// Checkout comes first, then before:<job>. "Before" means before the job's
-	// own steps, not before the repo exists: a repo can decrypt its test
-	// secrets out of secrets/ in one of these, which cannot work against a
-	// workspace that has not been checked out. Nothing has wanted to run ahead
-	// of checkout.
+	// Checkout comes first, then the restores, then before:<job>. "Before"
+	// means before the job's own steps, not before the repo exists: a repo can
+	// decrypt its test secrets out of secrets/ in one of these, which cannot
+	// work against a workspace that has not been checked out. Nothing has
+	// wanted to run ahead of checkout.
 	lines = append(lines, "", fillDir(indentComment(manifest.ApplyAll(j.checkout)), pathOf(j.dir)))
+	if j.restores != "" {
+		lines = append(lines, "", j.restores)
+	}
 	if j.repeated != "" {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(j.repeated))
 	}
 	if section, ok := customSections["before:"+j.name]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	lines = append(lines, "", fmt.Sprintf("      # generated:%s", j.name), fillDir(indentComment(manifest.ApplyAll(j.block)), pathOf(j.dir)))
-	if section, ok := customSections["after:"+j.name]; ok {
+	if j.block != "" {
+		lines = append(lines, "", fmt.Sprintf("      # generated:%s", j.name), fillDir(indentComment(manifest.ApplyAll(j.block)), pathOf(j.dir)))
+	}
+	sectionOf := j.name
+	if j.afterJob != "" {
+		sectionOf = j.afterJob
+	}
+	if section, ok := customSections["after:"+sectionOf]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
+	}
+	if j.afterJob != "" {
+		return lines
 	}
 	return append(lines, cancelJobLines(j.name, string(runners.runsOn(runners.Hooks)))...)
 }

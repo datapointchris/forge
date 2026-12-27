@@ -204,8 +204,9 @@ uninstalled stage is hooks that silently never run.
 The `ci` die composes `.github/workflows/validate.yml` from `ci/blocks/`. It runs on pull requests
 and is callable through `workflow_call`, so a release workflow can `needs:` it. The file is a
 caller of the shared `validate-stacks.yml`, at the release the toolchain declaration pins, and it
-passes the repo's stacks, components and hooks as inputs. A job holding a repo's own steps stays
-whole in the caller, and so does the hooks job beside it. Each declared
+passes the repo's stacks, components and hooks as inputs. A job whose own steps need a repo's setup
+first stays whole in the caller. Steps a repo runs after a job's checks get a caller job of their
+own, which waits for the call. Each declared
 component with checks of its own gets one job, holding what no hook runs, such as its full test
 suite, a vulnerability scan or a build. One more job, `hooks`, runs the standard hooks from the
 committed pre-commit config that can grade a pushed tree. So it leaves out any hook off the

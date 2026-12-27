@@ -776,12 +776,17 @@ func TestACustomSectionTakesTheDeclaredPins(t *testing.T) {
 }
 
 // Every stack a component can declare renders a caller beside a Go component
-// that holds a custom step. The validate job calls the declared release and is
-// passed each stack whose job the caller does not keep. The Go job stays whole
-// in the caller, and the after:all job waits for validate. Regenerating from
-// the sections the caller holds writes it again unchanged. With every input in
-// use and no section, the caller passes only inputs and stacks the shared
-// workflow at this commit takes, so a release cut from it runs the caller.
+// that holds a before: step, with an after: step on the stack's own job. The
+// validate job calls the declared release and is passed every stack, because
+// only the Go job stays whole in the caller. The after: step runs in a job of
+// its own that waits for validate, as the after:all job does. The hooks job
+// goes to the call wherever another Go component lets the shared hooks job set
+// Go up. On a self-hosted runner the kept Go job opens with the main scope's
+// restores, through the repository variable and at the release validate calls.
+// Regenerating from the sections the caller holds writes it again unchanged.
+// With every input in use and no section, the caller passes only inputs and
+// stacks the shared workflow at this commit takes, so a release cut from it
+// runs the caller.
 func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 	manifest := testManifest(t)
 	ref, err := sharedValidateRef(manifest)
@@ -789,6 +794,7 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	uses, _, _ := strings.Cut(ref, " #")
+	restore := "uses: " + SharedWorkflowsRepo + "/" + cacheRestoreAction + strings.TrimPrefix(ref, SharedValidateUses)
 	_, withJobs, _, err := stackBlocks(os.DirFS("blocks"))
 	if err != nil {
 		t.Fatal(err)
@@ -807,9 +813,11 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			if stack == config.StackTerraform {
 				components[0].TerraformCLI = config.OpenTofu
 			}
+			stackJob := JobName(components[0])
 			custom := map[string]string{
-				"before:go": "      # > custom:before:go - a database\n      - run: echo database",
-				"after:all": "# > custom:after:all - end to end\n  e2e:\n    needs: already-passed\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo e2e",
+				"before:go":         "      # > custom:before:go - a database\n      - run: echo database",
+				"after:" + stackJob: "      # > custom:after:" + stackJob + " - generated code is current\n      - run: echo drift",
+				"after:all":         "# > custom:after:all - end to end\n  e2e:\n    needs: already-passed\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo e2e",
 			}
 			hooks := owedConfig(t, components)
 			workflow, err := Generate(os.DirFS("blocks"), manifest, components, hooks, custom, Gated, nil, Everywhere(hostedRunner(t)))
@@ -818,6 +826,7 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			}
 			var parsed struct {
 				Jobs map[string]struct {
+					Name  string    `yaml:"name"`
 					Uses  string    `yaml:"uses"`
 					Needs needsList `yaml:"needs"`
 				} `yaml:"jobs"`
@@ -828,23 +837,47 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			if got := parsed.Jobs[ValidateJob].Uses; got != uses {
 				t.Errorf("validate calls %q, want %q", got, uses)
 			}
-			for _, job := range []string{"go", HooksJob, "e2e"} {
-				if _, ok := parsed.Jobs[job]; !ok {
-					t.Errorf("the caller keeps no %s job:\n%s", job, workflow)
+			category := precommit.StackToCategory(stack)
+			hasJob := slices.Contains(withJobs, category)
+			hooksLeave := category == config.StackGo
+			for job, want := range map[string]bool{"go": true, "e2e": true, stackJob: false, AfterJobName(stackJob): hasJob, HooksJob: !hooksLeave} {
+				if _, ok := parsed.Jobs[job]; ok != want {
+					t.Errorf("the caller holds a %s job: %v, want %v\n%s", job, ok, want, workflow)
 				}
 			}
-			if needs := parsed.Jobs["e2e"].Needs; !slices.Equal(needs, []string{ValidateJob}) {
-				t.Errorf("the after:all job needs %v, want only %s", needs, ValidateJob)
+			for _, job := range []string{"e2e", AfterJobName(stackJob)} {
+				if got, ok := parsed.Jobs[job]; ok && !slices.Equal(got.Needs, []string{ValidateJob}) {
+					t.Errorf("the %s job needs %v, want only %s", job, got.Needs, ValidateJob)
+				}
 			}
-			category := precommit.StackToCategory(stack)
-			passed := strings.Contains(inputOf(workflow, "stacks"), `"`+category+`"`)
-			_, kept := parsed.Jobs[JobName(config.Component{Stack: stack, Dir: "app"})]
-			if wantPassed := slices.Contains(withJobs, category) && !kept; passed != wantPassed {
-				t.Errorf("stacks input %s passes %s: %v, want %v", inputOf(workflow, "stacks"), category, passed, wantPassed)
+			if hasJob {
+				if got := parsed.Jobs[AfterJobName(stackJob)].Name; got != "generated code is current" {
+					t.Errorf("the after: section's job is named %q, want its marker's description", got)
+				}
+				if steps := jobSteps(workflow, AfterJobName(stackJob)); !strings.Contains(steps, "      # > custom:after:"+stackJob+" - generated code is current\n      - run: echo drift") {
+					t.Errorf("the %s job does not run the section:\n%s", AfterJobName(stackJob), steps)
+				}
+			}
+			if passed := strings.Contains(inputOf(workflow, "stacks"), `"`+category+`"`); hasJob && !passed {
+				t.Errorf("stacks input %s does not pass %s", inputOf(workflow, "stacks"), category)
+			}
+			if passed := inputOf(workflow, "hooks") != ""; passed != hooksLeave {
+				t.Errorf("hooks input %q is passed: %v, want %v", inputOf(workflow, "hooks"), passed, hooksLeave)
 			}
 			again, err := Generate(os.DirFS("blocks"), manifest, components, hooks, precommit.ExtractCustomSections(workflow), Gated, nil, Everywhere(hostedRunner(t)))
 			if err != nil || again != workflow {
 				t.Errorf("regenerating from the sections the caller holds changed it: %v\n%s", err, again)
+			}
+
+			private, err := Generate(os.DirFS("blocks"), manifest, components, hooks, custom, Gated, nil, withDocker)
+			if err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			kept := jobSteps(private, "go")
+			restores, before := strings.Index(kept, restore), strings.Index(kept, "# > custom:before:go")
+			if restores < 0 || before < restores || !strings.Contains(kept, "if: ${{ vars."+CacheRegistryVariable+" != '' }}") ||
+				!strings.Contains(kept, "registry: ${{ vars."+CacheRegistryVariable+" }}") || !strings.Contains(kept, "GOFLAGS: -trimpath") {
+				t.Errorf("the kept go job does not open with the main scope's restores through vars.%s at %q:\n%s", CacheRegistryVariable, restore, kept)
 			}
 
 			thin, err := Generate(os.DirFS("blocks"), manifest, components, hooks, nil, Gated, map[string]string{"app": "3.12"}, withDocker)
