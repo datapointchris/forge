@@ -59,6 +59,35 @@ func TestGitignoreAddsNothingToARepoCargoNewAlreadyIgnored(t *testing.T) {
 	}
 }
 
+// A swift package's .gitignore that `swift package init` wrote needs nothing,
+// and an app beside it, whose directory holds project.yml, needs its generated
+// Xcode project ignored.
+func TestGitignoreSwiftAppGetsItsXcodeProjectAndAPackageInitsFileStands(t *testing.T) {
+	ctx := t.Context()
+	declared := stacks("swift")
+	declared.Components = append(declared.Components, config.Component{Stack: "swift", Dir: "ios"})
+	packageInit := ".DS_Store\n/.build\n/Packages\nxcuserdata/\nDerivedData/\n" +
+		".swiftpm/configuration/registries.json\n.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata\n.netrc\n"
+	target := fixture(t, declared, map[string]string{".gitignore": packageInit, "ios/project.yml": "name: App\n"})
+
+	measured := reconcile.Assess(ctx, target, Gitignore{})
+
+	if len(measured.Changes) != 1 || measured.Changes[0].Item != "/ios/*.xcodeproj" {
+		t.Fatalf("changes = %v, want only /ios/*.xcodeproj", measured.Changes)
+	}
+}
+
+func TestGitignoreSwiftPackageGetsItsBuildDirectory(t *testing.T) {
+	target := fixture(t, stacks("swift"), map[string]string{".gitignore": "bin/\n"})
+
+	applyAll(t, target, Gitignore{})
+
+	present := lines(t, target.Path(".gitignore"))
+	if !has(present, "/.build") || has(present, "/*.xcodeproj") {
+		t.Errorf("a swift package's .gitignore = %v, want /.build and no Xcode project", present)
+	}
+}
+
 func TestGitignoreGoRepoGetsNoRustOrPythonEntries(t *testing.T) {
 	target := fixture(t, stacks("go"), map[string]string{".gitignore": "bin/\n"})
 

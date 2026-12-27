@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/reconcile"
 )
@@ -102,9 +103,56 @@ func rustIgnores(components []config.Component) []string {
 	return entries
 }
 
+// swiftPackageIgnores are the lines `swift package init` writes, spelled as it
+// spells them so a repo it started gets nothing added. Each rooted line moves
+// under a package's directory. SwiftPM writes no .gitignore inside .build/.
+var swiftPackageIgnores = []string{
+	".DS_Store",
+	"/.build",
+	"/Packages",
+	"xcuserdata/",
+	"DerivedData/",
+	".swiftpm/configuration/registries.json",
+	".swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata",
+	".netrc",
+}
+
+// swiftIgnores gives an app the Xcode project that XcodeGen writes beside its
+// project.yml, and a package the lines of swiftPackageIgnores.
+func swiftIgnores(components []config.Component, isApp func(config.Component) bool) []string {
+	var entries []string
+	add := func(line string) {
+		if !slices.Contains(entries, line) {
+			entries = append(entries, line)
+		}
+	}
+	for _, component := range components {
+		if component.Stack != config.StackSwift {
+			continue
+		}
+		prefix := ""
+		if dir := strings.Trim(component.Dir, "/"); dir != "" && dir != "." {
+			prefix = "/" + dir
+		}
+		if isApp(component) {
+			add(prefix + "/*.xcodeproj")
+			continue
+		}
+		for _, line := range swiftPackageIgnores {
+			if strings.HasPrefix(line, "/") {
+				line = prefix + line
+			}
+			add(line)
+		}
+	}
+	return entries
+}
+
 type gitignoreState struct {
 	lineFile
 	generated bool
+	// swiftApps holds each swift component's directory that holds ci.SwiftAppProject.
+	swiftApps map[string]bool
 }
 
 func (s gitignoreState) Summary() string {
@@ -120,9 +168,19 @@ func (Gitignore) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 		return nil, err
 	}
 
+	swiftApps := map[string]bool{}
+	if t.Repo.Toolchain != nil {
+		for _, component := range t.Repo.Toolchain.Components {
+			if component.Stack == config.StackSwift && fileExists(t.Path(component.Dir, ci.SwiftAppProject)) {
+				swiftApps[component.Dir] = true
+			}
+		}
+	}
+
 	return gitignoreState{
 		lineFile:  file,
 		generated: slices.ContainsFunc(file.lines, func(line string) bool { return strings.Contains(line, generatedMarker) }),
+		swiftApps: swiftApps,
 	}, nil
 }
 
@@ -138,6 +196,9 @@ func (Gitignore) Diff(t reconcile.Target, observed reconcile.Observation) ([]rec
 	}
 	if t.Repo.Toolchain != nil {
 		entries = append(entries, rustIgnores(t.Repo.Toolchain.Components)...)
+		entries = append(entries, swiftIgnores(t.Repo.Toolchain.Components, func(component config.Component) bool {
+			return state.swiftApps[component.Dir]
+		})...)
 	}
 
 	var changes []reconcile.Change
