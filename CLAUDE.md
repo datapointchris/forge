@@ -751,13 +751,15 @@ that runner. The ci die tells an app from a package by the `project.yml` in its 
 file already says which one the directory is, and a registry field would be a second copy that can
 disagree with it. The shared workflow is passed a package twice, once with the macOS `runs-on` and
 once without, so its Linux build is tested too. Each swift job's name ends with its runner, because
-the two entries share a directory. A repo declared private is refused, because GitHub bills its
-macOS minutes, and so is a declaration with no `runners.macos`. The swift setup selects
-`/Applications/Xcode_<xcode pin>.app` on macOS and unpacks swift.org's archive on Linux. swift.org
-is the archive's host, so a mirror that serves github.com alone falls back to it. It then
-fails where `swift --version` is not the `swift` pin, so the Xcode pin and the Swift pin name one
-release. The archive downloads in seconds on a hosted runner, so no cache holds it. XcodeGen's zip
-holds a universal binary, so its one `sha256` serves both architectures. A package's
+the two entries share a directory. A custom section in such a package's job is refused. A job kept
+in the caller is one job on one runner, so keeping it would drop the Linux run without a word. The
+section belongs in a self-contained `after:all` job instead. A repo declared private is refused,
+because GitHub bills its macOS minutes, and so is a declaration with no `runners.macos`. The swift
+setup selects `/Applications/Xcode_<xcode pin>.app` on macOS and unpacks swift.org's archive on
+Linux. swift.org is the archive's host, so a mirror that serves github.com alone falls back to it.
+It then fails where `swift --version` is not the `swift` pin, so the Xcode pin and the Swift pin
+name one release. The archive downloads in seconds on a hosted runner, so no cache holds it.
+XcodeGen's zip holds a universal binary, so its one `sha256` serves both architectures. A package's
 SwiftPM clones are cached on its `Package.resolved`, which `hostedCacheKeyFiles` names.
 
 **The swift-format hook runs the swift on `PATH`, and refuses one that is not the `swift` pin.**

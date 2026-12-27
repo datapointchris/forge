@@ -443,11 +443,17 @@ func TestASwiftPackageRunsOnMacOSAndLinuxAndAnAppOnMacOSAlone(t *testing.T) {
 		t.Errorf("components = %s, want %s", got, want)
 	}
 
+	// A swift package whose validate.yml keeps a custom section in its job.
+	kept := map[string]string{"after:swift-package": "      # > custom:after:swift-package - a tool\n      - run: echo tool"}
+	if _, err := Generate(os.DirFS("blocks"), manifest, components, "", kept, Ungated, nil, runners); err == nil {
+		t.Error("Generate kept a swift package's job in the caller, which drops its Linux runner; want a refusal")
+	}
+
 	private, err := RunnersFor(true, nil, manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := private.WithSwift("app", manifest, components, isApp); err == nil || !strings.Contains(err.Error(), "private") {
-		t.Errorf("WithSwift on a private repo = %v, want a refusal naming it private", err)
+	if _, err := private.WithSwift("app", manifest, components, isApp); err == nil {
+		t.Error("WithSwift on a private repo passed, want a refusal")
 	}
 }

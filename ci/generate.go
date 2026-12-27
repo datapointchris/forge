@@ -822,6 +822,12 @@ func Generate(
 			pass(c, runners.runnersOf(c.Component), uvPython)
 			continue
 		}
+		// A kept job is one job on one runner, so keeping a component that runs
+		// on several would drop every runner but its own without a word.
+		if len(runners.runnersOf(c.Component)) > 1 {
+			return "", fmt.Errorf("validate.yml keeps a custom section in the %s job, whose component runs on %d runners; expected the section in a self-contained after:all job",
+				JobName(c.Component), len(runners.runnersOf(c.Component)))
+		}
 
 		setupSteps := applyGoCache(stripDescription(c.setup), c.Dir, []string{c.Dir}, own)
 		title := jobTitle(blockTitle(c.checks), pathOf(c.Dir))
