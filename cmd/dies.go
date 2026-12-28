@@ -178,7 +178,7 @@ func runDiesList(cmd *cobra.Command, _ []string) error {
 	for _, die := range dies.Builtin() {
 		printDieRow(out, die)
 		if s, ok := summaries[die.Name()]; ok {
-			row(out, "  %-20s %s\n", "", dim.Sprintf("runs: %d │ last: %s", s.RunCount, s.LastRun.Format("2006-01-02 15:04")))
+			row(out, "  %-20s %s\n", "", dim.Sprintf("runs: %d │ last: %s", s.RunCount, clockTime(s.LastRun)))
 		}
 	}
 	row(out, "\n")
@@ -210,7 +210,7 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 
 	summaries, unread := dieSummaries(cmd)
 	if s, ok := summaries[die.Name()]; ok {
-		row(out, "  %s        %d (last %s)\n", yellow.Sprint("Runs:"), s.RunCount, s.LastRun.Format("2006-01-02 15:04"))
+		row(out, "  %s        %d (last %s)\n", yellow.Sprint("Runs:"), s.RunCount, clockTime(s.LastRun))
 	}
 	row(out, "\n")
 	noteUnreadHistory(cmd, unread)
@@ -374,17 +374,29 @@ func runDiesStats(cmd *cobra.Command, args []string) error {
 // windowPhrase is the clause a heading takes after the die it names: which
 // stretch the runs came from, in this box's zone, and nothing for every run.
 func windowPhrase(w timewindow.Window) string {
-	at := func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 	switch {
 	case w.Since.IsZero() && w.Until.IsZero():
 		return ""
 	case w.Until.IsZero():
-		return " since " + at(w.Since)
+		return " since " + clockTime(w.Since)
 	case w.Since.IsZero():
-		return " before " + at(w.Until)
+		return " before " + clockTime(w.Until)
 	}
-	return " between " + at(w.Since) + " and " + at(w.Until)
+	return " between " + clockTime(w.Since) + " and " + clockTime(w.Until)
 }
+
+// clockTime is how every dies view prints a time: in this box's zone, with
+// the zone's abbreviation. The run log stores UTC, so a time printed without
+// converting and labeling it reads as a local time hours off.
+func clockTime(t time.Time) string {
+	return t.Local().Format(clockLayout)
+}
+
+const clockLayout = "2006-01-02 15:04 MST"
+
+// clockWidth is the column a clockTime takes in a table. A zone's abbreviation
+// runs from three letters, as EST, to a five-character offset, as +0530.
+const clockWidth = len("2006-01-02 15:04 +0530")
 
 // emitDiesStatsJSON keeps one schema per view: the per-die argument returns the
 // runs themselves, the default returns the aggregate the table shows.
@@ -412,14 +424,15 @@ func printDieStatsSummary(w io.Writer, window string, aggregated []dies.DieStats
 	if window != "" {
 		row(w, "\nRuns%s\n", window)
 	}
-	row(w, "\n%s\n", bold.Sprintf("%-50s %5s %-16s %9s %5s %5s", "Die", "Runs", "Last run", "Converged", "Drift", "Issue"))
-	row(w, "%s\n", dim.Sprint(strings.Repeat("─", 96)))
+	header := fmt.Sprintf("%-50s %5s %-*s %9s %5s %5s", "Die", "Runs", clockWidth, "Last run", "Converged", "Drift", "Issue")
+	row(w, "\n%s\n", bold.Sprint(header))
+	row(w, "%s\n", dim.Sprint(strings.Repeat("─", len(header))))
 
 	for _, s := range aggregated {
-		row(w, "%s %s %s %s %s %s\n",
+		row(w, "%s %s %-*s %s %s %s\n",
 			cyan.Sprintf("%-50s", s.Die),
 			bold.Sprintf("%5d", s.Runs),
-			s.LastRun.Format("2006-01-02 15:04"),
+			clockWidth, clockTime(s.LastRun),
 			green.Sprintf("%9d", s.OK),
 			yellow.Sprintf("%5d", s.Skip),
 			red.Sprintf("%5d", s.Fail))
@@ -437,12 +450,13 @@ func printDieRunHistory(w io.Writer, name, window string, records []dies.RunReco
 	red := color.New(color.FgHiRed)
 
 	row(w, "\n%s\n", cyan.Sprint(name+window))
-	row(w, "%s\n", bold.Sprintf("%-16s %9s %5s %5s", "Run", "Converged", "Drift", "Issue"))
-	row(w, "%s\n", dim.Sprint(strings.Repeat("─", 38)))
+	header := fmt.Sprintf("%-*s %9s %5s %5s", clockWidth, "Run", "Converged", "Drift", "Issue")
+	row(w, "%s\n", bold.Sprint(header))
+	row(w, "%s\n", dim.Sprint(strings.Repeat("─", len(header))))
 
 	for _, r := range records {
-		row(w, "%s %s %s %s\n",
-			r.Timestamp.Format("2006-01-02 15:04"),
+		row(w, "%-*s %s %s %s\n",
+			clockWidth, clockTime(r.Timestamp),
 			green.Sprintf("%9d", r.OK),
 			yellow.Sprintf("%5d", r.Skip),
 			red.Sprintf("%5d", r.Fail))
