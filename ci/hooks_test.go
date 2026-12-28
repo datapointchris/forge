@@ -28,7 +28,7 @@ func owedConfig(t *testing.T, components []config.Component, scripts ...string) 
 // the precommit die owes them committed, and every job kept whole in it.
 func generateFor(t *testing.T, components []config.Component) string {
 	t.Helper()
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestTheCallerPassesTheRepoOwnHooksLessItsCISkip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("precommit.Generate: %v", err)
 	}
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, cfg, nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, cfg, nil, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestAStackWithNoCIBlockStillGetsItsHooksRun(t *testing.T) {
 // has no pre-commit config for it to run.
 func TestARepoWithNoPreCommitConfigGetsNoHooksJob(t *testing.T) {
 	components := comps("go", ".")
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestOnlyASectionBesideAMissingJobIsOrphaned(t *testing.T) {
 		"after:go":     "      - run: echo done\n",
 		"after:all":    "  done:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo done\n",
 	}
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), sections, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), sections, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestOnlyASectionBesideAMissingJobIsOrphaned(t *testing.T) {
 
 // A node component lints with the vue block's hooks, and builds and tests in the vue job.
 func TestANodeComponentGetsTheVueJob(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("node", "server"), "", keepWhole(comps("node", "server"), nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("node", "server"), "", keepWhole(comps("node", "server"), nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

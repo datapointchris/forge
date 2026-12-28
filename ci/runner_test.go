@@ -34,8 +34,7 @@ func runsOnLines(workflow string) []string {
 
 func TestAPrivateRepoTakesTheSelfHostedPoolOnEveryJob(t *testing.T) {
 	components := comps("go", "api", "go", "cli", "vue", "web")
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t),
-		components, "", keepWhole(components, nil), Ungated, nil, Everywhere(SelfHosted))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, nil, Everywhere(SelfHosted), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -59,8 +58,7 @@ func TestAPrivateRepoTakesTheSelfHostedPoolOnEveryJob(t *testing.T) {
 // runs-on lines alone, because a block that named it in a step would reach the
 // runner just as well.
 func TestAPublicRepoNeverNamesTheSelfHostedPool(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t),
-		comps("go", "api", "go", "cli", "vue", "web"), "", nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "api", "go", "cli", "vue", "web"), "", nil, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -122,8 +120,7 @@ func TestAPublicRepoRunsOnTheImageTheDeclarationPins(t *testing.T) {
 		t.Fatalf("RunnerFor: %v", err)
 	}
 	components := comps("go", "api", "vue", "web")
-	workflow, err := Generate(os.DirFS("blocks"), manifest,
-		components, "", keepWhole(components, nil), Ungated, nil, Everywhere(runner))
+	workflow, err := Generate(os.DirFS("blocks"), manifest, components, "", keepWhole(components, nil), Ungated, nil, Everywhere(runner), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -155,7 +152,7 @@ func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 	manifest := testManifest(t)
 	manifest.SelfHostedLabels = []string{"self-hosted", "release", "daemon-free"}
 	for _, runner := range []Runner{Hosted(manifest), SelfHosted} {
-		workflow, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(runner))
+		workflow, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(runner), DockerChecks{})
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
@@ -259,12 +256,14 @@ func TestNoProductionCallerOutsideThisPackageNamesTheSelfHostedRunner(t *testing
 			return true
 		})
 
+		// runners is Generate's eighth parameter.
+		const runnersArg = 7
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
-			if !ok || !isSelector(call.Fun, "ci", "Generate") || len(call.Args) == 0 {
+			if !ok || !isSelector(call.Fun, "ci", "Generate") || len(call.Args) <= runnersArg {
 				return true
 			}
-			runner := call.Args[len(call.Args)-1]
+			runner := call.Args[runnersArg]
 			switch arg := runner.(type) {
 			case *ast.CallExpr:
 				if isSelector(arg.Fun, "ci", "RunnersFor") {
@@ -345,14 +344,16 @@ func inputOf(workflow, name string) string {
 
 // Each job asks one trust and one pod from the label vocabulary. A job that
 // starts no container asks daemon-free, so it never takes a Docker seat, and a
-// repo keeping release sets asks release in place of private-ci on main.
+// repo keeping release sets asks release in place of private-ci on main. The
+// stack smoke and the image builds start containers, so they ask Docker seats.
 func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	manifest := testManifest(t)
 	components := comps("go", ".", "go", "api")
 	components[1].RunnerLabels = []string{DockerLabel}
+	smoke := DockerChecks{StackSmoke: &config.StackSmoke{ComposeFile: "compose.yaml"}}
 	generate := func(runners Runners) string {
 		t.Helper()
-		workflow, err := Generate(os.DirFS("blocks"), manifest, components, owedConfig(t, components), nil, Gated, nil, runners)
+		workflow, err := Generate(os.DirFS("blocks"), manifest, components, owedConfig(t, components), nil, Gated, nil, runners, smoke)
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
@@ -379,6 +380,9 @@ func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	if got, want := inputOf(workflow, "components"), `'{"go":[{"dir":"."},{"dir":"api","runs-on":["self-hosted","private-ci","docker"]}]}'`; got != want {
 		t.Errorf("components = %s, want %s", got, want)
 	}
+	if got, want := inputOf(workflow, DockerRunsOnInput), `'["self-hosted","private-ci","docker"]'`; got != want {
+		t.Errorf("%s = %s, want %s", DockerRunsOnInput, got, want)
+	}
 
 	release, err := runners.WithReleaseRuns("app", true)
 	if err != nil {
@@ -391,6 +395,9 @@ func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	if got := inputOf(workflow, "components"); !strings.Contains(got, `"runs-on":["self-hosted","release","docker"]`) {
 		t.Errorf("components on main ask no release seat for the docker component: %s", got)
 	}
+	if got, want := inputOf(workflow, DockerRunsOnInput), `${{ github.ref == 'refs/heads/main' && '["self-hosted","release","docker"]' || '["self-hosted","private-ci","docker"]' }}`; got != want {
+		t.Errorf("%s = %s, want %s", DockerRunsOnInput, got, want)
+	}
 
 	docker, err := RunnersFor(true, []string{DockerLabel}, manifest)
 	if err != nil {
@@ -402,6 +409,9 @@ func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 	}
 	if got, want := inputOf(workflow, "hooks-runs-on"), `'["self-hosted","private-ci","daemon-free"]'`; got != want {
 		t.Errorf("hooks-runs-on = %s, want %s", got, want)
+	}
+	if got := inputOf(workflow, DockerRunsOnInput); got != "" {
+		t.Errorf("%s = %s, want none beside a runs-on that already asks Docker seats", DockerRunsOnInput, got)
 	}
 
 	config := ActionlintConfig(manifest, runners.Jobs)
@@ -426,7 +436,7 @@ func TestASwiftPackageRunsOnMacOSAndLinuxAndAnAppOnMacOSAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WithSwift: %v", err)
 	}
-	workflow, err := Generate(os.DirFS("blocks"), manifest, components, "", nil, Ungated, nil, runners)
+	workflow, err := Generate(os.DirFS("blocks"), manifest, components, "", nil, Ungated, nil, runners, DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -445,7 +455,7 @@ func TestASwiftPackageRunsOnMacOSAndLinuxAndAnAppOnMacOSAlone(t *testing.T) {
 
 	// A swift package whose validate.yml keeps a custom section in its job.
 	kept := map[string]string{"after:swift-package": "      # > custom:after:swift-package - a tool\n      - run: echo tool"}
-	if _, err := Generate(os.DirFS("blocks"), manifest, components, "", kept, Ungated, nil, runners); err == nil {
+	if _, err := Generate(os.DirFS("blocks"), manifest, components, "", kept, Ungated, nil, runners, DockerChecks{}); err == nil {
 		t.Error("Generate kept a swift package's job in the caller, which drops its Linux runner; want a refusal")
 	}
 

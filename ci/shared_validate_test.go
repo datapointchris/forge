@@ -86,6 +86,13 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 		started []string
 	}{
 		"a pull request declaring go and docker": {ready, goAndDocker, nil, []string{"go", HooksJob, AddedFindingsJob}},
+		"a pull request naming a stack smoke and an image": {
+			ready,
+			with(goAndDocker, StackSmokeInput, `{"compose-file": "compose.yaml"}`, ImageBuildsInput, `[{"image": "ghcr.io/owner/app"}]`),
+			nil,
+			[]string{"go", HooksJob, AddedFindingsJob, StackSmokeJob, ImageBuildJob},
+		},
+		"a pull request leaving the image builds at their default": {ready, with(goAndDocker, ImageBuildsInput, "[]"), nil, []string{"go", HooksJob, AddedFindingsJob}},
 		"a pull request declaring python with no hooks": {
 			ready,
 			map[string]any{"stacks": `["python"]`, "hooks": "[]"},
@@ -97,7 +104,13 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 		"a release naming a cache registry, whose tree its pull request's run passed": {release, cached, func(t *testing.T) string {
 			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
 		}, []string{AlreadyPassedJob}},
-		"validate.yml's own push run asking for the main scope's caches alone":    {ownPush, cachesOnly, nil, []string{SaveMainCachesJob, WarmMainCachesJob}},
+		"validate.yml's own push run asking for the main scope's caches alone": {ownPush, cachesOnly, nil, []string{SaveMainCachesJob, WarmMainCachesJob}},
+		"a push asking for the main scope's caches alone, with a stack smoke and an image": {
+			ownPush,
+			with(cachesOnly, StackSmokeInput, `{"compose-file": "compose.yaml"}`, ImageBuildsInput, `[{"image": "ghcr.io/owner/app"}]`),
+			nil,
+			[]string{SaveMainCachesJob, WarmMainCachesJob},
+		},
 		"a pull request asking for the main scope's caches alone":                 {ready, cachesOnly, nil, nil},
 		"a push asking for the main scope's caches alone, with no registry named": {ownPush, with(cachesOnly, CacheRegistryInput, ""), nil, nil},
 		"a release whose tree its pull request's run passed": {release, goAndDocker, func(t *testing.T) string {
@@ -200,7 +213,7 @@ func TestEachComponentGetsTheJobsGenerateNamesForIt(t *testing.T) {
 func generatedJobNames(t *testing.T, stack string) []string {
 	t.Helper()
 	components := comps(stack, ".", stack, "api")
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Gated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Gated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

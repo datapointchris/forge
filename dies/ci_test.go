@@ -112,7 +112,7 @@ func TestTheDiesOwnLintAcceptsALabelOnlyFromTheGeneratedConfig(t *testing.T) {
 	} {
 		kept := map[string]string{"before:go": "      # > custom:before:go - kept whole"}
 		workflow, err := ci.Generate(assets.CI, assets.Manifest,
-			[]config.Component{{Stack: "go", Dir: "."}}, "", kept, ci.Ungated, nil, ci.Everywhere(runner))
+			[]config.Component{{Stack: "go", Dir: "."}}, "", kept, ci.Ungated, nil, ci.Everywhere(runner), ci.DockerChecks{})
 		if err != nil {
 			t.Fatalf("Generate: %s", err)
 		}

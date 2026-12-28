@@ -23,11 +23,17 @@ var cancelJobScopes = []tokenScope{{"actions", "write"}}
 // use. AlreadyPassedJob reads with each, and writes with none.
 var gitHubTokenScopes = slices.Concat(cancelJobScopes, workflowScopes)
 
+// imageBuildScopes is what the shared workflow's image build asks for beside
+// workflowScopes. The build reads the layer cache the release's push wrote,
+// and ghcr.io serves a private package's cache only to packages: read.
+var imageBuildScopes = []tokenScope{{"packages", "read"}}
+
 // validateScopes is each scope the generated workflow's jobs ask for, the
-// shared workflow's save of the main scope's caches among them. GitHub checks
-// every called job's permissions at startup, a job its conditions skip
-// included. So GrantValidateCallers grants each to every caller.
-var validateScopes = slices.Concat(gitHubTokenScopes, mainCacheSaveScopes)
+// shared workflow's save of the main scope's caches and its image build among
+// them. GitHub checks every called job's permissions at startup, a job its
+// conditions skip included. So GrantValidateCallers grants each to every
+// caller.
+var validateScopes = slices.Concat(gitHubTokenScopes, mainCacheSaveScopes, imageBuildScopes)
 
 // permissionLines are scopes as the lines of a permissions block, each
 // indented by indent. readOnly grants every scope read alone.

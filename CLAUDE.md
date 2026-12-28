@@ -582,7 +582,8 @@ with `needs: validate` reads one passed job beside skipped ones as success. chri
 run 51538021974 showed that on 2026-12-24, so no `release.yml` changes. `gitHubTokenScopes` lists
 the token scopes the workflow's jobs use, as the union of `workflowScopes` and `cancelJobScopes`.
 The read-only block on `already-passed` renders from it. `validateScopes` adds `id-token: write`,
-which only the shared workflow's `save-main-caches` asks for, beside `actions: write`. GitHub checks every called job's
+which only the shared workflow's `save-main-caches` asks for, beside `actions: write`. It adds
+`packages: read` too, which only the `image-build` job asks for. GitHub checks every called job's
 permissions at startup, a skipped job's too, so `GrantValidateCallers` and the thin caller grant
 all of `validateScopes`. Neither holds `pull-requests: read`. A called job cannot ask for more than
 its caller grants, so where the pull request read is refused, the second parent is the only
@@ -636,8 +637,42 @@ such as shell or lua, gets no job.
 
 **One job per declared component with checks of its own**, named `<stack>` at the root or
 `<stack>-<dir>` below it, run in parallel so a failure names its module. A declared stack with no CI
-block is skipped rather than emitting an empty job. That is why docker has no block: a Dockerfile is
-built by the deploy, not by validation.
+block is skipped rather than emitting an empty job. So a docker component runs no job, as forge's
+decision `docker-gets-no-ci-block` records: its checks are hooks, hadolint and the compose parse.
+
+**A repo's dev stack and its images get jobs keyed on the registry, never on a component.**
+`toolchain.stack_smoke` names the stack's `compose_file` from the repo root, and optionally its
+`env_files`, a `command` and a `playwright` directory. The `stack-smoke` job, from
+`70-stack-smoke.yml`, installs the pinned Compose and runs `docker compose up --build --wait`. The
+env files reach Compose as `COMPOSE_ENV_FILES`, for a compose file that reads a variable with no
+default. The job then runs the command under bash, and the Playwright suite in
+`mcr.microsoft.com/playwright` at the release that the directory's `package-lock.json` locks. A
+directory with no lock of its own is read from the workspace root's, and the install runs there with
+`--strict-allow-scripts`, as the vue setup's does. The suite shares the runner's network. The job
+prints the stack's logs on any end but a cancel. A self-hosted runner's image holds no npm and no
+browser libraries, so the suite runs in Playwright's image on every runner. Each step has a limit of
+its own inside the job's. A step past its limit fails and the logs still print, where a job past
+its limit is cancelled and prints none.
+
+**An image build names the release job that builds the image, so the release stays the one place
+that says how it is built.** Each `toolchain.image_builds` entry names a `workflow` under
+`.github/workflows`, `release.yml` by default, and a `job` there. `ci.ReleaseImageBuilds` reads
+that job's call of `image-build.yml` for its `image`, `context`, `file`, `target`, `platforms` and
+`cache-ref`. The entry's own `build_args` stand in for the release's, which often read a version
+that an earlier job computes. The `image-build` job is a matrix over the images that calls
+`image-build.yml` with `push: false`. So a broken Dockerfile fails the pull request rather than the
+release, whose build runs after it has tagged. Each call reads the cache that the release's push
+wrote, which a private package serves only to a token with `packages: read`. The ci die holds
+`validate.yml` back with a `ByHand` finding for an entry it cannot build. That covers a missing job,
+a job that calls another workflow, and one that sets `context-artifact`, `openbao-build-secrets` or
+`github-token-secret`. It also covers a copied value whose expression reads a context other than
+`github` or `vars`, which are the two filled where `validate.yml` calls the shared workflow. Such
+an image keeps a build of its own.
+
+**Both jobs need a Docker daemon.** A private repo whose own `runner_labels` hold no `docker`
+passes their seats as `docker-runs-on`: `[self-hosted, private-ci, docker]`, or `release` on main
+where it declares `release_runner_sets`. `DockerChecks` carries both fields into `Generate`, which
+refuses a stack smoke with no compose file.
 
 **A component's job waits for its project file.** Each stack's job first reads one file in the
 component's directory: `pyproject.toml`, `go.mod`, `Cargo.toml` or `package.json`. A swift job reads
@@ -891,9 +926,17 @@ the stamp is reported `ByHand`. What differs from `Generate`:
 - **Each fact is an input.** `stacks` lists the repo's stacks, each by the block category that lints
   it, as `precommit.StackToCategory` names it. `components` is an object keyed by that category, each
   component as `{"dir", "runs-on", "uv-python"}`, with `"."` at the root. `hooks` is `HooksToRun`
-  less what a stack job runs. `terraform-cli`, `uv-python`, `runs-on`, `hooks-runs-on` and
-  `cache-registry` carry the rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
+  less what a stack job runs. `stack-smoke` is the registry's stack smoke as one object, and
+  `image-builds` its images as an array, each with kebab-case keys as `components` takes.
+  `terraform-cli`, `uv-python`, `runs-on`, `hooks-runs-on`, `docker-runs-on` and `cache-registry`
+  carry the rest. Every list arrives as JSON, because a `workflow_call` input holds only a string, a number or
   a boolean. `main-caches-only` is the one boolean.
+- **The `image-build` job calls `image-build.yml@v1`, as `ci.ImageBuildWorkflow` names it.** That
+  is the release every release job calls, and `ReleaseImageBuilds` refuses a job that calls any
+  other. So a pull request's build runs the workflow that the release will run. The declaration pins
+  `validate-stacks.yml` alone, so `ApplyWorkflowPins` leaves the line as written. *Rejected:*
+  `$/.github/workflows/image-build.yml`, which runs the copy at the caller's pinned release of
+  `validate-stacks.yml`. That copy lags `v1` until the caller's next regeneration.
 - **`caller-workflow-file` names the caller's own file, `validate.yml` by default.** `already-passed`
   counts a passed run of that workflow, and the concurrency group matches that workflow's own pull
   request runs. A caller whose pull request runs are not these jobs, such as reusable-workflows'
@@ -905,6 +948,8 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   shared file with no list to edit.
 - **A stack's job is a matrix over that stack's components**, guarded by `stacks`, so each component
   keeps the job and the name `Generate` gives it. docker sets the hooks job up and runs no job.
+  The `stack-smoke` job reuses docker's setup, whose Compose install runs wherever `COMPOSE_FILE`
+  is set.
   `fillDir`, `fillGoCache` and `jobTitle` take a literal in `Generate` and an expression here, so
   each placeholder and the job name have one owner.
 - **The hooks job sets up every component.** A setup step whose `working-directory` is `{{dir}}`

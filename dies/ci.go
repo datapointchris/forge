@@ -109,12 +109,16 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	var (
-		runnerLabels []string
-		release      bool
+		runnerLabels  []string
+		release       bool
+		docker        ci.DockerChecks
+		imageProblems []string
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
 		release = t.Repo.Toolchain.ReleaseRunnerSets
+		docker.StackSmoke = t.Repo.Toolchain.StackSmoke
+		docker.ImageBuilds, imageProblems = ci.ReleaseImageBuilds(root, t.Repo.Toolchain.ImageBuilds)
 	}
 	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, t.Assets.Manifest)
 	if err != nil {
@@ -136,7 +140,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	customSections := precommit.ExtractCustomSections(existing)
 	fleetPython, _ := t.Assets.Manifest.RuntimeVersion("python")
 	wanted, err := ci.Generate(blocksFS, t.Assets.Manifest, components, preCommitConfig,
-		customSections, ci.ReleaseGatesOnValidate(root), ci.PythonFloors(root, components, fleetPython), runners)
+		customSections, ci.ReleaseGatesOnValidate(root), ci.PythonFloors(root, components, fleetPython), runners, docker)
 	if errors.Is(err, ci.ErrNoJobs) {
 		return ciState{reason: "no component has a CI block and the committed pre-commit config names no hook to run"}, nil
 	}
@@ -157,6 +161,13 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	state.repinned = repinnedWorkflows(root, t.Assets.Manifest)
+
+	// An image the registry names and validation cannot build would pass the
+	// pull request without its build, so the workflow waits until the entry
+	// or the release job is fixed.
+	for _, problem := range imageProblems {
+		state.blockers = append(state.blockers, blocker(ci.WorkflowPath, problem))
+	}
 
 	for _, file := range state.files {
 		if !handWritten(root, file.rel) {

@@ -33,7 +33,7 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 			"  deploy:\n    needs: k3s\n    runs-on: " + runner + "\n    steps:\n      - run: deploy\n" +
 			"  report:\n    if: always()\n    needs: [deploy]\n    runs-on: " + runner + "\n    steps:\n      - run: report",
 	}
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", ".", "vue", "web"), "", custom, Gated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", ".", "vue", "web"), "", custom, Gated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) 
 			if gating == Gated {
 				starts["a release's call"] = c.validation
 			}
-			workflow, err := Generate(os.DirFS("blocks"), testManifest(t), c.components, c.preCommit, c.custom, gating, nil, runners)
+			workflow, err := Generate(os.DirFS("blocks"), testManifest(t), c.components, c.preCommit, c.custom, gating, nil, runners, DockerChecks{})
 			if err != nil {
 				t.Fatalf("%s: Generate: %v", shape, err)
 			}

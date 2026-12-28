@@ -148,6 +148,52 @@ type Toolchain struct {
 	// reader of the copy at the base. Declared, because no layout says which
 	// JSON file is a published contract.
 	OpenAPISpecs []OpenAPISpec `json:"openapi_specs,omitempty" yaml:"openapi_specs,omitempty"`
+	// StackSmoke is the dev stack that validation brings up whole and drives,
+	// because a component's job tests no route through the stack's proxy or a
+	// page in a browser. Declared, because a repo may keep several compose
+	// files and only one of them is the dev stack.
+	StackSmoke *StackSmoke `json:"stack_smoke,omitempty" yaml:"stack_smoke,omitempty"`
+	// ImageBuilds name images the repo's release builds, each by the release
+	// job that builds it. Validation builds each without a push, so a broken
+	// Dockerfile fails the pull request rather than the release, whose build
+	// runs after it has tagged.
+	ImageBuilds []ImageBuild `json:"image_builds,omitempty" yaml:"image_builds,omitempty"`
+}
+
+// StackSmoke is one compose stack brought up with `docker compose up --build
+// --wait`, then driven by Command, by the Playwright suite in Playwright, or by
+// both, in that order.
+type StackSmoke struct {
+	// ComposeFile is the dev stack's compose file, from the repo root.
+	ComposeFile string `json:"compose_file" yaml:"compose_file"`
+	// Command runs under bash from the repo root once every service is up and
+	// healthy, such as a curl of the stack's published port.
+	Command string `json:"command,omitempty" yaml:"command,omitempty"`
+	// Playwright is the directory, from the repo root, holding the Playwright
+	// project. The package-lock.json there, or the workspace root's, pins
+	// @playwright/test, and the suite runs in Playwright's own image at that
+	// release.
+	Playwright string `json:"playwright,omitempty" yaml:"playwright,omitempty"`
+	// EnvFiles are the env files docker compose reads, from the repo root, in
+	// order. A later file's value wins. A compose file that reads a variable
+	// with no default needs one, such as a test secret kept in the repo.
+	EnvFiles []string `json:"env_files,omitempty" yaml:"env_files,omitempty"`
+}
+
+// ImageBuild names one image the release builds, by the release job that
+// builds it. Validation reads that job's image-build.yml call for the image,
+// its context, Dockerfile, target, platforms and cache. So the release stays
+// the one place that says how the image is built.
+type ImageBuild struct {
+	// Workflow is the release workflow's file name under .github/workflows.
+	// Empty is release.yml.
+	Workflow string `json:"workflow,omitempty" yaml:"workflow,omitempty"`
+	// Job is the job in Workflow that calls image-build.yml for this image.
+	Job string `json:"job" yaml:"job"`
+	// BuildArgs are validation's own build arguments, each as NAME=value. A
+	// release's arguments often read a version that an earlier job computes,
+	// and a pull request's run has no such job.
+	BuildArgs []string `json:"build_args,omitempty" yaml:"build_args,omitempty"`
 }
 
 // OpenAPISpec is one published OpenAPI document.

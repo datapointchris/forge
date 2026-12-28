@@ -17,7 +17,7 @@ import (
 // they ask, and only a cancel job, which runs one request, writes. The one
 // OIDC token a job mints is the save of the main scope's caches, on main.
 func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
-	caller, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	caller, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", nil, Gated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestEveryCallerGrantsEachScopeTheGeneratedWorkflowNames(t *testing.T) {
 		}
 		maps.Copy(asked, generated.Permissions)
 		for name, job := range generated.Jobs {
-			if job.Uses != "" {
+			if strings.HasPrefix(job.Uses, SharedValidateUses+"@") {
 				validate = job.Permissions
 				continue
 			}
