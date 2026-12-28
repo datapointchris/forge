@@ -79,40 +79,45 @@ func RecordRun(statsPath string, record RunRecord) error {
 	return nil
 }
 
-func LoadStats(statsPath string) ([]RunRecord, error) {
-	var records []RunRecord
-	err := eachRun(statsPath, func(line []byte) {
+// LoadStats reads every run in the log, and counts the lines it skipped
+// because they would not parse. A caller reports that count, because totals
+// built without those runs are short.
+func LoadStats(statsPath string) (records []RunRecord, skipped int, err error) {
+	skipped, err = eachRun(statsPath, func(line []byte) bool {
 		var rec RunRecord
-		if json.Unmarshal(line, &rec) == nil {
-			records = append(records, rec)
+		if json.Unmarshal(line, &rec) != nil {
+			return false
 		}
+		records = append(records, rec)
+		return true
 	})
-	return records, err
+	return records, skipped, err
 }
 
 // eachRun hands each line of the run log to read, in the order they were
 // written. A log that does not exist has no lines. A run cut short can leave
-// half a line, so read skips a line that will not parse.
-func eachRun(statsPath string, read func(line []byte)) error {
+// half a line, so read reports whether a line parsed, and eachRun returns the
+// count of lines that did not. One such line never stops the read.
+func eachRun(statsPath string, read func(line []byte) bool) (skipped int, err error) {
 	f, err := os.Open(statsPath)
 	if os.IsNotExist(err) {
-		return nil
+		return 0, nil
 	}
 	if err != nil {
-		return fmt.Errorf("opening stats file: %w", err)
+		return 0, fmt.Errorf("opening stats file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		if line := scanner.Bytes(); len(line) > 0 {
-			read(line)
+		if line := scanner.Bytes(); len(line) > 0 && !read(line) {
+			skipped++
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("reading stats: %w", err)
+		return skipped, fmt.Errorf("reading stats: %w", err)
 	}
-	return nil
+	return skipped, nil
 }
 
 func StatsForDie(records []RunRecord, name string) []RunRecord {
@@ -197,16 +202,17 @@ type DieSummary struct {
 //
 // It decodes two fields of each line and keeps no record. A line also holds a
 // result per repo, and the log gains a line per die on every run, so decoding
-// all of it costs more than the count is worth.
-func LoadSummaries(statsPath string) (map[string]DieSummary, error) {
+// all of it costs more than the count is worth. It also returns how many
+// lines would not parse, as LoadStats does.
+func LoadSummaries(statsPath string) (map[string]DieSummary, int, error) {
 	summaries := make(map[string]DieSummary)
-	err := eachRun(statsPath, func(line []byte) {
+	skipped, err := eachRun(statsPath, func(line []byte) bool {
 		var run struct {
 			Die       string    `json:"die"`
 			Timestamp time.Time `json:"timestamp"`
 		}
 		if json.Unmarshal(line, &run) != nil {
-			return
+			return false
 		}
 		s := summaries[run.Die]
 		s.RunCount++
@@ -214,9 +220,10 @@ func LoadSummaries(statsPath string) (map[string]DieSummary, error) {
 			s.LastRun = run.Timestamp
 		}
 		summaries[run.Die] = s
+		return true
 	})
 	if err != nil {
-		return nil, err
+		return nil, skipped, err
 	}
-	return summaries, nil
+	return summaries, skipped, nil
 }

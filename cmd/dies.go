@@ -134,8 +134,8 @@ type dieJSON struct {
 
 // diesAsJSON pairs each die with its run history. An unreadable history is an
 // error here, because a count of zero would say the die has never run.
-func diesAsJSON(selected []reconcile.Die) ([]dieJSON, error) {
-	summaries, err := dieSummaries()
+func diesAsJSON(cmd *cobra.Command, selected []reconcile.Die) ([]dieJSON, error) {
+	summaries, err := dieSummaries(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func diesAsJSON(selected []reconcile.Die) ([]dieJSON, error) {
 }
 
 func emitDiesJSON(cmd *cobra.Command, selected []reconcile.Die) error {
-	entries, err := diesAsJSON(selected)
+	entries, err := diesAsJSON(cmd, selected)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func runDiesList(cmd *cobra.Command, _ []string) error {
 		return emitDiesJSON(cmd, dies.Builtin())
 	}
 
-	summaries, unread := dieSummaries()
+	summaries, unread := dieSummaries(cmd)
 	dim := color.New(color.Faint)
 
 	out := cmd.OutOrStdout()
@@ -192,7 +192,7 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 		return goclikit.UsageError(err)
 	}
 	if diesShowJSON {
-		entries, err := diesAsJSON([]reconcile.Die{die})
+		entries, err := diesAsJSON(cmd, []reconcile.Die{die})
 		if err != nil {
 			return err
 		}
@@ -208,7 +208,7 @@ func runDiesShow(cmd *cobra.Command, args []string) error {
 	row(out, "  %s %s\n", yellow.Sprint("Description:"), wrapCell(die.Description(), len("  Description: ")))
 	row(out, "  %s        %s\n", yellow.Sprint("Tags:"), strings.Join(die.Tags(), ", "))
 
-	summaries, unread := dieSummaries()
+	summaries, unread := dieSummaries(cmd)
 	if s, ok := summaries[die.Name()]; ok {
 		row(out, "  %s        %d (last %s)\n", yellow.Sprint("Runs:"), s.RunCount, s.LastRun.Format("2006-01-02 15:04"))
 	}
@@ -250,13 +250,26 @@ func row(w io.Writer, format string, a ...any) {
 
 // dieSummaries is each die's run count and last run. A die missing from it has
 // never run, so a history that cannot be read is an error rather than an empty
-// map.
-func dieSummaries() (map[string]dies.DieSummary, error) {
+// map. Lines of the log that would not parse are named on stderr, because the
+// counts leave them out.
+func dieSummaries(cmd *cobra.Command) (map[string]dies.DieSummary, error) {
 	statsPath, err := dies.StatsPath()
 	if err != nil {
 		return nil, fmt.Errorf("resolve stats path: %w", err)
 	}
-	return dies.LoadSummaries(statsPath)
+	summaries, skipped, err := dies.LoadSummaries(statsPath)
+	noteSkippedRuns(cmd, statsPath, skipped)
+	return summaries, err
+}
+
+// noteSkippedRuns says how many lines of the run log were left out of every
+// count because they would not parse, such as half a line from a run cut
+// short.
+func noteSkippedRuns(cmd *cobra.Command, statsPath string, skipped int) {
+	if skipped > 0 {
+		row(cmd.ErrOrStderr(), "these counts leave out %s of %s that would not parse\n",
+			reconcile.Plural(skipped, "line", "lines"), statsPath)
+	}
 }
 
 // noteUnreadHistory says that the run counts are missing because the history
@@ -302,10 +315,11 @@ func runDiesStats(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolve stats path: %w", err)
 	}
 
-	records, err := dies.LoadStats(statsPath)
+	records, skipped, err := dies.LoadStats(statsPath)
 	if err != nil {
 		return err
 	}
+	noteSkippedRuns(cmd, statsPath, skipped)
 	// The log outlives a die that was renamed or removed, so its runs stay
 	// reachable by the name they ran under. A typo is in neither, and is refused
 	// rather than answered with an empty history that reads as a die never run.

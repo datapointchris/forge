@@ -27,7 +27,7 @@ func TestRecordAndLoadStats(t *testing.T) {
 		t.Fatalf("RecordRun: %v", err)
 	}
 
-	records, err := LoadStats(statsPath)
+	records, _, err := LoadStats(statsPath)
 	if err != nil {
 		t.Fatalf("LoadStats: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestLoadStatsMultipleRecords(t *testing.T) {
 		}
 	}
 
-	records, err := LoadStats(statsPath)
+	records, _, err := LoadStats(statsPath)
 	if err != nil {
 		t.Fatalf("LoadStats: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestLoadStatsMultipleRecords(t *testing.T) {
 }
 
 func TestLoadStatsMissingFile(t *testing.T) {
-	records, err := LoadStats("/nonexistent/stats.jsonl")
+	records, _, err := LoadStats("/nonexistent/stats.jsonl")
 	if err != nil {
 		t.Fatalf("expected nil error, got: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestLoadStatsMissingFile(t *testing.T) {
 	}
 }
 
-func TestLoadStatsSkipsMalformed(t *testing.T) {
+func TestLoadStatsSkipsAndCountsAMalformedLine(t *testing.T) {
 	dir := t.TempDir()
 	statsPath := filepath.Join(dir, "stats.jsonl")
 
@@ -94,12 +94,12 @@ this is not json
 		t.Fatal(err)
 	}
 
-	records, err := LoadStats(statsPath)
+	records, skipped, err := LoadStats(statsPath)
 	if err != nil {
 		t.Fatalf("LoadStats: %v", err)
 	}
-	if len(records) != 2 {
-		t.Errorf("got %d records, want 2 (should skip malformed line)", len(records))
+	if len(records) != 2 || skipped != 1 {
+		t.Errorf("got %d records and %d skipped, want 2 read and the malformed line counted", len(records), skipped)
 	}
 }
 
