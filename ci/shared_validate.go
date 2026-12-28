@@ -230,7 +230,7 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 	)
 
 	keys := interpolated(hosted("fromJSON(inputs.runs-on)") + " && '" + hostedCacheKeyFiles + "' || ''")
-	passed, err := alreadyPassedLines(blocksFS, manifest, interpolated(noContainerRunsOn), interpolated("inputs."+callerWorkflowFile), keys)
+	passed, err := alreadyPassedLines(blocksFS, manifest, interpolated(noContainerRunsOn), interpolated("inputs."+callerWorkflowFile), keys, alreadyPassedRuns)
 	if err != nil {
 		return "", err
 	}

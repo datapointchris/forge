@@ -19,11 +19,11 @@ import (
 
 // The caller's validate job always starts, and the shared workflow skips its
 // own jobs for a draft or a passed tree. A job the caller keeps whole runs
-// beside validate and skips only a draft's events. An after:all job waits for
-// validate, starts only where validate passed, and skips a push whose tree the
-// shared workflow's already-passed job found passed. The step's own script
-// answers each push, against the recorded API. Each custom job is held to the
-// guard whatever its own condition and needs.
+// beside validate and skips only a draft's events. An after:all job runs
+// beside validate too, whatever the validation concludes, and skips a push
+// whose tree the caller's own already-passed job found passed. The step's own
+// script answers each push, against the recorded API. Each custom job is held
+// to the guard whatever its own condition and needs.
 func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 	runner := string(hostedRunner(t))
 	custom := map[string]string{
@@ -52,7 +52,8 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 		t.Errorf("pull_request runs on %v, which never starts a run when a draft is marked ready", parsed.On.PullRequest.Types)
 	}
 	every := []string{ValidateJob, "vue-web", "k3s", "deploy", "report"}
-	if want := append(slices.Clone(every), CancelJobPrefix+"vue-web"); !slices.Equal(slices.Sorted(maps.Keys(parsed.Jobs)), sortedCopy(want)) {
+	pushed := append(slices.Clone(every), AlreadyPassedJob)
+	if want := append(slices.Clone(pushed), CancelJobPrefix+"vue-web"); !slices.Equal(slices.Sorted(maps.Keys(parsed.Jobs)), sortedCopy(want)) {
 		t.Fatalf("jobs %v, want %v", slices.Sorted(maps.Keys(parsed.Jobs)), sortedCopy(want))
 	}
 
@@ -76,11 +77,11 @@ func TestEveryJobSkipsADraftAndAPushWhoseTreeAlreadyPassed(t *testing.T) {
 		"a draft's event":                                 {pullRequestEvent("validate.yml", true, "opened")["github"].(map[string]any), nil, "", []string{ValidateJob}},
 		"a pull request marked ready":                     {ready, nil, "", every},
 		"a pull request whose kept job fails":             {ready, nil, "vue-web", append(slices.Clone(every), CancelJobPrefix+"vue-web")},
-		"a pull request whose shared jobs fail":           {ready, nil, ValidateJob, []string{ValidateJob, "vue-web", "report"}},
-		"a push whose tree its pull request's run passed": {release, answer(func(map[string]any) {}), "", []string{ValidateJob, "vue-web"}},
+		"a pull request whose shared jobs fail":           {ready, nil, ValidateJob, every},
+		"a push whose tree its pull request's run passed": {release, answer(func(map[string]any) {}), "", []string{ValidateJob, "vue-web", AlreadyPassedJob}},
 		"a push whose tree differs from the one its pull request's run tested": {release, answer(func(api map[string]any) {
 			api["git/commits/"+recordedTested] = map[string]any{"sha": recordedTested, "tree": map[string]any{"sha": "0123456789abcdef0123456789abcdef01234567"}}
-		}), "", every},
+		}), "", pushed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			passed := func() string {
@@ -128,11 +129,14 @@ func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) 
 		"a call passing the go stack": {
 			components: goAndVue,
 			fills:      true,
-			custom:     map[string]string{"before:vue-web": "      # > custom:before:vue-web - browsers\n      - run: echo browsers"},
-			validation: []string{ValidateJob, "vue-web"},
+			custom: map[string]string{
+				"before:vue-web": "      # > custom:before:vue-web - browsers\n      - run: echo browsers",
+				"after:all":      "# > custom:after:all - end to end\n  e2e:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo e2e",
+			},
+			validation: []string{ValidateJob, "vue-web", "e2e"},
 			starts: map[ReleaseGating]map[string][]string{
 				Gated:   {"its own push run": {MainCachesJob}},
-				Ungated: {"its own push run": {ValidateJob, "vue-web", MainCachesJob}},
+				Ungated: {"its own push run": {ValidateJob, "vue-web", "e2e", AlreadyPassedJob, MainCachesJob}},
 			},
 		},
 		"a call whose every job stays in the caller": {
@@ -166,6 +170,9 @@ func TestOnlyTheWorkflowsOwnPushRunOnMainFillsTheMainScopesCaches(t *testing.T) 
 			}
 			if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
 				t.Fatalf("%s: the workflow does not parse: %v", shape, err)
+			}
+			if _, has := parsed.Jobs[AlreadyPassedJob]; has && gating == Gated {
+				starts["a release's call"] = append(slices.Clone(c.validation), AlreadyPassedJob)
 			}
 			_, ownPushRuns := starts["its own push run"]
 			if wantPush := map[bool][]string{true: {"main"}}[ownPushRuns]; !slices.Equal(parsed.On.Push.Branches, wantPush) {

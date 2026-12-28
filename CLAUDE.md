@@ -498,26 +498,33 @@ workflow, listed under the caller's as `validate / <name>`.
   `GOFLAGS` to `goBuildFlags`, the shared workflow's value, so its build keys match the go-build
   archive. The `main-caches` call fills what a kept job restores, as the paragraph on
   `warm-main-caches` below says.
-- **An `after:` section of a job the call runs gets a caller job of its own, `after-<job>`, behind
-  `validate`.** The section still holds its marker, so a regeneration finds it there. The job
+- **When the call runs a job that holds an `after:` section, the caller gives the section a job of
+  its own, `after-<job>`, beside `validate`.** The section still holds its marker, so a
+  regeneration finds it there. The job
   checks the commit out, restores the generated job's caches, and sets up what that job set up
   before its checks. For a component that is the stack's setup block. For python, whose blocks
   install their own tools, it is the steps of the job's own block ahead of `Test`, so a floors
   job's section meets the floors. For the hooks job it is every component's setup, then every step
   of the hooks block ahead of the one naming `{{hook}}`, with the hooks job's restores. That keeps
   the fetch of the base commit, which a section diffing the change reads, and bats, jq, yq and rg.
-  The job takes the marker's description as its name and the `after:all` guard, and no cancel job
-  follows it. An `after:` section of a kept job stays in that job, after the job's own steps.
+  The job takes the marker's description as its name, the `after:all` guard, and a cancel job. An
+  `after:` section of a kept job stays in that job, after the job's own steps.
 - **The hooks job goes to the call unless a `before:hooks` section holds it, or a kept component's
   stack is one the shared hooks job cannot set up for it.** `hooksStayInCaller` decides. The shared
   hooks job sets a stack up only where the call passes a component of that stack. It runs a step
   pinned to `{{dir}}`, such as vue's `npm ci`, only in each passed component's directory.
   go-vet-repo-mod calls `go` from `PATH`, so a repo whose only Go component is kept keeps its hooks
   job.
-- **An `after:all` job waits for `validate`.** `guardCustomJobs` writes its guard against
-  `validate`, and rewrites an `already-passed` need to `validate`. The guard reads the shared
-  workflow's `passed` output, so the job skips a push whose tree already passed. Before the pinned
-  release names that output, it reads empty and every such job runs.
+- **An `after:all` job and an `after-<job>` job start beside `validate`, behind the caller's own
+  `already-passed` job.** A called workflow's outputs exist only once every job in it ends. So when
+  a guard reads the shared workflow's `passed` output, its job waits for the whole validation. On
+  2026-12-27 that put fleet's k3s-in-Docker, ClickHouse and API-spec jobs behind its go and hooks
+  jobs. fleet's Release median reached 36 minutes that day. The caller renders `already-passed`
+  from the same block wherever it holds such a job. `guardCustomJobs` writes the guard against it,
+  and rewrites a `validate` need to it. Where `validate` skips the workflow's own push run,
+  `besideValidateTerms` adds that skip to the guard and `callerAlreadyPassedRuns` to the job's own
+  `if:`. When a shared job fails, its cancel job cancels `GITHUB_RUN_ID`. That is the caller's run,
+  so these jobs stop with it.
 - **The caller writes `run-name` and no `concurrency`.** The shared workflow keys its own group to
   the caller's pull request, and a caller sharing its callee's group is canceled as a deadlock.
 - **A change to a block or a tool pin reaches a repo's CI in five steps.** forge merges it.
@@ -586,9 +593,9 @@ Every other job needs `already-passed`, and `jobGuard` writes its `if:`. GitHub 
 where `already-passed` skips. So the guard opens on not-canceled and checks each other need's
 success itself. A custom job whose own condition names a status function keeps that function
 instead. `always()` would start a job in a canceled run, so it is not used. `guardCustomJobs`
-gives each job in a caller's `after:all` section the guard behind `validate`, with the job's
-one-line `if:` as its last term, and adds `validate` to its `needs:`. Behind `validate`, the guard
-also requires `validate` itself to succeed. It writes `guardMarker` on the line above, as the
+gives each job in a caller's `after:all` section the guard behind the caller's `already-passed`,
+with the job's one-line `if:` as its last term, and adds `already-passed` to its `needs:`. It
+writes `guardMarker` on the line above, as the
 record of that write. A regeneration reads the job's own condition back from the last term under
 the marker, so a changed guard replaces the old one whatever the old one said. The one guard
 forge wrote with no marker sits in `unmarkedGuards`, frozen as it was written.
@@ -598,8 +605,8 @@ jobs start on each event, and `ci/workflow_expressions_test.go` which caller job
 
 **Each rendered job is followed by `cancel-run-after-<job>`, which cancels the run once that job
 fails.** GitHub cancels a run's other jobs only inside one matrix, so a failed job would otherwise
-leave its siblings holding runners. An `after-<job>` job runs once `validate` ends, as an `after:all`
-job does, so neither gets one. The cancel job needs its one job and holds `actions: write` as
+leave its siblings holding runners. An `after:all` job is the repo's own text, so forge gives it
+none. The cancel job needs its one job and holds `actions: write` as
 its only permission. Its one step is the cancel request. Its `if:` is `failure()` and that job's
 own `failure` result, because a job's `failure()` also holds once any ancestor fails, and
 `already-passed` is every job's ancestor. The workflow's

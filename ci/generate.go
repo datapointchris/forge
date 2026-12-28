@@ -758,14 +758,15 @@ type declaredComponent struct {
 // The hooks job goes to the call unless a before:hooks section holds it, or a
 // kept component's stack is one the shared hooks job would not set up for it.
 // An after: section of a job the call runs becomes a job of its own here,
-// AfterJobName, behind the call. That job checks the commit out, restores the
+// AfterJobName, beside the call. That job checks the commit out, restores the
 // generated job's caches, sets up what the generated job set up before its
 // checks, and runs the section's steps. An after: section of a kept job stays
 // in it, after the job's own steps.
 //
-// An after:all section's jobs stay here as well, each needing the call. Each
-// skips where the call's already-passed job found the tree passed, from the
-// first release of the shared workflow that names that output.
+// An after:all section's jobs stay here as well. Each of them and each
+// AfterJobName job needs the caller's own already-passed job, and skips where
+// it found the tree passed. So they start beside the call rather than once
+// every job in it ends.
 //
 // preCommitConfig is the repo's committed pre-commit config, or "" where forge
 // maintains none, and the hooks job runs its hooks. pythonFloors is
@@ -1120,13 +1121,30 @@ func Generate(
 		lines = append(lines, facts(warmed, hooks)...)
 		lines = append(lines, "      "+MainCachesOnlyInput+": true")
 	}
+
+	// A call's outputs exist only once every job in it ends. So a job that
+	// reads the shared already-passed job's verdict waits for the whole
+	// validation. The caller's own copy of that job gives the same verdict
+	// early, and each after: job starts beside the validation behind it.
+	allSection, hasAfterAll := customSections["after:all"]
+	if hasAfterAll || len(afterJobs) > 0 {
+		keys := "''"
+		if !runners.Jobs.IsSelfHosted() || !runners.Hooks.IsSelfHosted() {
+			keys = "'" + hostedCacheKeyFiles + "'"
+		}
+		passed, err := alreadyPassedLines(blocksFS, manifest, string(runners.runsOn(runners.Hooks)), filepath.Base(WorkflowPath), keys, callerAlreadyPassedRuns(skipsOwnPushRun))
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, passed...)
+	}
 	lines = append(lines, keptLines...)
 
 	// A custom section is the repo's own apart from its pins, which a version
 	// bump would otherwise leave behind in every one naming a declared action,
 	// and its jobs' guard, without which a draft or a passed tree runs them.
-	if section, ok := customSections["after:all"]; ok {
-		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(section), ValidateJob))
+	if hasAfterAll {
+		lines = append(lines, "", guardCustomJobs(manifest.ApplyWorkflowPins(allSection), besideValidateTerms(skipsOwnPushRun)...))
 	}
 
 	lines = append(lines, "")
@@ -1456,17 +1474,18 @@ type callerJob struct {
 //
 // A job the caller keeps whole runs beside the validate job, so it skips a
 // draft's run, and the run that the validate job skips. A job holding another
-// job's after: section follows the validate job, under the guard an after:all
-// job takes, so it skips wherever the validation did not pass. Nothing runs
-// beside it that a cancel job would stop, so it has none, as an after:all job
-// has none.
+// job's after: section runs beside the validate job too, under the guard an
+// after:all job takes, so it skips a draft, a push whose tree already passed,
+// and the run that the validate job skips. The section reads no output of the
+// validation. Every job but an after:all one has a cancel job, so a failure
+// stops the jobs beside it.
 func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[string]string, runner Runner, runners Runners) []string {
 	lines := []string{"", fmt.Sprintf("  %s:", j.name)}
 	if j.title != "" {
 		lines = append(lines, fmt.Sprintf("    name: %q", j.title))
 	}
 	if j.afterJob != "" {
-		lines = append(lines, "    if: "+guardBehind(ValidateJob, nil, ""), "    needs: "+ValidateJob)
+		lines = append(lines, "    if: "+guardBehind(AlreadyPassedJob, nil, "", besideValidateTerms(j.skipsOwnPushRun)...), "    needs: "+AlreadyPassedJob)
 	} else {
 		guard := DraftGuard
 		if j.skipsOwnPushRun {
@@ -1515,10 +1534,29 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 	if section, ok := customSections["after:"+sectionOf]; ok {
 		lines = append(lines, "", manifest.ApplyWorkflowPins(section))
 	}
-	if j.afterJob != "" {
-		return lines
-	}
 	return append(lines, cancelJobLines(j.name, string(runners.runsOn(runners.Hooks)))...)
+}
+
+// besideValidateTerms are forge's terms in the guard of a job that runs beside
+// the validate job behind the caller's AlreadyPassedJob. Where the validate job
+// skips the workflow's own push run, which only fills the main scope's caches,
+// such a job skips it too.
+func besideValidateTerms(skipsOwnPushRun bool) []string {
+	if !skipsOwnPushRun {
+		return nil
+	}
+	return []string{"!(" + ownPushRun + ")"}
+}
+
+// callerAlreadyPassedRuns is the `if:` of the caller's AlreadyPassedJob. It
+// runs on a push, and skips the workflow's own push run where the validate job
+// skips it.
+func callerAlreadyPassedRuns(skipsOwnPushRun bool) string {
+	runs := "github.event_name == 'push'"
+	if skipsOwnPushRun {
+		runs += " && !(" + ownPushRun + ")"
+	}
+	return runs
 }
 
 // alreadyPassedLines is AlreadyPassedJob's lines. It starts no container, so it
@@ -1534,7 +1572,10 @@ func (j workflowJob) render(manifest *toolchain.Toolchain, customSections map[st
 // job runs on a hosted image, it is hostedCacheKeyFiles in single quotes.
 // Where none does, it is an empty single-quoted string. Otherwise it is an
 // expression choosing between them.
-func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, workflowFile, cacheKeyFiles string) ([]string, error) {
+//
+// runs is the job's `if:`. It holds on a push, because a pull request's run
+// tests its own tree.
+func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, workflowFile, cacheKeyFiles, runs string) ([]string, error) {
 	block, err := loadBlock(blocksFS, AlreadyPassedJob)
 	if err != nil {
 		return nil, err
@@ -1554,7 +1595,7 @@ func alreadyPassedLines(blocksFS fs.FS, manifest *toolchain.Toolchain, runsOn, w
 		"",
 		fmt.Sprintf("  %s:", AlreadyPassedJob),
 		fmt.Sprintf("    name: %q", title),
-		"    if: " + alreadyPassedRuns,
+		"    if: " + runs,
 		"    runs-on: " + runsOn,
 		"    timeout-minutes: 5",
 		"    permissions:",
