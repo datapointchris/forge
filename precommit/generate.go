@@ -32,6 +32,7 @@ var (
 	hookIDRE    = regexp.MustCompile(`^\s+-\s*id:\s*(\S+)`)
 	hookNameRE  = regexp.MustCompile(`^(\s+name:\s*)(.+)$`)
 	repoLineRE  = regexp.MustCompile(`^\s*-\s*repo:\s*(\S+)`)
+	topKeyRE    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*:`)
 )
 
 // JobHeader matches a workflow job key: two spaces, a name, a colon, nothing
@@ -372,9 +373,11 @@ func suffixHookNames(content, suffix string) string {
 // ExtractCustomSections parses an existing config for custom marker sections.
 // Returns a map keyed by "before:BLOCK" or "after:BLOCK".
 //
-// A section runs from its marker to the next marker, the next job key, or the
-// end of the text. JobHeader says why the job key is there and wholeScope says
-// which section it does not apply to.
+// A section runs from its marker to the next marker, the next job key, a
+// top-level key, or the end of the text. JobHeader says why the job key is
+// there and wholeScope says which section it does not apply to. A top-level key
+// below the last section belongs to the config rather than the section.
+// RepoTopLevelKeys carries it, with every other key Generate does not write.
 func ExtractCustomSections(configText string) map[string]string {
 	sections := make(map[string]string)
 	var currentKey string
@@ -396,7 +399,7 @@ func ExtractCustomSections(configText string) map[string]string {
 			closeSection()
 			currentKey = isCustom[1] + ":" + isCustom[2]
 			currentLines = []string{line}
-		case generatedRE.MatchString(line):
+		case generatedRE.MatchString(line), topKeyRE.MatchString(line):
 			closeSection()
 		case currentKey != wholeScope && JobHeader.MatchString(line):
 			closeSection()
@@ -538,6 +541,9 @@ type Observed struct {
 	Scripts []string
 	// GoSemanticRelease is whether a workflow invokes go-semantic-release.
 	GoSemanticRelease bool
+	// RepoTopLevelKeys is the config's own top-level keys, from
+	// RepoTopLevelKeys, written back as they stand.
+	RepoTopLevelKeys string
 }
 
 // Generate composes a .pre-commit-config.yaml from blocks and custom sections.
@@ -598,6 +604,9 @@ func Generate(
 	lines = append(lines, "default_stages: [pre-commit]")
 	if declared.Exclude != "" {
 		lines = append(lines, fmt.Sprintf("exclude: %s", declared.Exclude))
+	}
+	if observed.RepoTopLevelKeys != "" {
+		lines = append(lines, observed.RepoTopLevelKeys)
 	}
 	lines = append(lines, "repos:")
 

@@ -444,6 +444,17 @@ A custom section naming a repo the versions file declares takes the declared rev
 A custom hook sharing a standard hook's id replaces that hook whole, so the declared rev and args never
 reach it. `check` reports each one as `ByHand` under its own item, and the config still regenerates.
 
+**Every top-level key that `Generate` does not write is the repo's, and the generator writes each
+back above `repos:`.** forge writes `fail_fast`, `default_stages`, `exclude` and `repos`. The key a
+repo writes is pre-commit.ci's `ci:`. Its `skip` names the hooks CI leaves out, so the list sits
+beside the hooks it names rather than in the registry. forge never writes the list.
+`RepoTopLevelKeys` places each key with the YAML parser and takes it to the line before the next
+key. So a comment or a closing bracket at column zero stays inside the mapping, and a reason for a
+skip goes in a comment there. A custom section ends at a top-level key, so a key below `after:all`
+is not read into that section and written twice. Where the committed config does not parse, the
+die reports it `ByHand` and writes nothing over it, because it cannot tell which keys are the
+repo's. pre-commit 4.7.0's `validate-config` accepts `ci:` without a warning.
+
 ## CI Standardization System
 
 `ci/blocks/` fragments compose into jobs, and every repo's `.github/workflows/validate.yml` runs
@@ -679,9 +690,14 @@ blocked or not yet applied. A list taken from the owed config would name hooks t
 `apply` measures the ci die again on a repo where the precommit die wrote, so one apply lands a new
 block's hook and the step that runs it. When a repo declares no components and forge maintains its
 pre-commit config, its workflow holds this job and `added-findings`. The hooks job runs hooks by id, so a custom
-alias sharing an id runs with it. It drops a hook off the `pre-commit` stage, and every hook in a
-custom section: several need a workstation, such as a running dev stack or a local editor install.
-It also drops refcheck, which runs only at commit. refcheck tests a `~` path against the box. A desk
+alias sharing an id runs with it. It runs a repo's own custom hooks too, as pre-commit.ci does, so
+no repo copies a hook's check into a custom CI step. `precommit.ReadDeclared` reads the config
+whole as YAML, because a custom section is laid out by hand. The job drops a hook off the
+`pre-commit` stage, and each id under the config's top-level `ci: skip`, pre-commit.ci's own key.
+That is where a repo names a hook needing a workstation, such as a running dev stack or a local
+editor install, or a tool no declared stack sets up. It is also where a repo names a custom hook
+running a suite that one of its stack jobs runs in full, such as a `pytest` hook beside the python
+job, because `runInFullByStackJob` names standard hooks only. It also drops refcheck, which runs only at commit. refcheck tests a `~` path against the box. A desk
 installs other repos under `~` and a runner does not, so CI fails a line that the commit hook
 passed. The hook runs on every commit, so CI's copy adds no check of its own. `Generate` then drops
 each hook that `runInFullByStackJob` names for a stack job it emits. The go job's `go test ./...`

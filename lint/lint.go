@@ -33,8 +33,6 @@ import (
 	"syscall"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/gitenv"
@@ -155,9 +153,12 @@ func lintRepo(parent context.Context, repo config.Repo, run HookRunner) Result {
 	if !found {
 		return Result{Outcome: NoHooks, Note: "no " + precommit.ConfigPath + " at HEAD"}
 	}
-	hooks := ci.HooksToRun(committed)
+	hooks, err := ci.HooksToRun(committed)
+	if err != nil {
+		return Result{Outcome: Unknown, Note: err.Error()}
+	}
 	if len(hooks) == 0 {
-		return Result{Outcome: NoHooks, Note: "the config holds no hook a standard block wrote"}
+		return Result{Outcome: NoHooks, Note: "the config holds no hook that CI runs"}
 	}
 
 	ctx, cancel := context.WithTimeout(parent, Timeout)
@@ -389,22 +390,17 @@ func preCommit(ctx context.Context, dir string, hooks []string) (int, string) {
 	return code, string(output)
 }
 
-// otherHooks is each hook id the config declares that hooks does not name. It
-// is parsed as YAML because a repo writes its custom sections by hand, in any
-// layout. A config that does not parse names none, and pre-commit refuses it.
+// otherHooks is each hook id the config declares that hooks does not name. A
+// config that does not parse names none, and pre-commit refuses it.
 func otherHooks(committed []byte, hooks []string) []string {
-	var declared struct {
-		Repos []struct{ Hooks []struct{ ID string } }
-	}
-	if err := yaml.Unmarshal(committed, &declared); err != nil {
+	declared, err := precommit.ReadDeclared(string(committed))
+	if err != nil {
 		return nil
 	}
 	var others []string
-	for _, repo := range declared.Repos {
-		for _, hook := range repo.Hooks {
-			if !slices.Contains(hooks, hook.ID) {
-				others = append(others, hook.ID)
-			}
+	for _, hook := range declared.Hooks {
+		if !slices.Contains(hooks, hook.ID) {
+			others = append(others, hook.ID)
 		}
 	}
 	return others

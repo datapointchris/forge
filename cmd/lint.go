@@ -19,15 +19,17 @@ import (
 
 var lintCmd = &cobra.Command{
 	Use:   "lint [repo...]",
-	Short: "Run each repo's standard pre-commit hooks over every file",
-	Long: `Run the standard hooks in each repo's committed .pre-commit-config.yaml,
-over every file the repo tracks.
+	Short: "Run the pre-commit hooks each repo's CI runs, over every file",
+	Long: `Run the hooks in each repo's committed .pre-commit-config.yaml that its CI
+runs, over every file the repo tracks. That is every hook at the pre-commit
+stage, the repo's own custom hooks included.
 
 Three kinds of hook are not run:
   - refcheck, whose verdict depends on what is on this machine.
   - A hook at another stage, such as one that reads the commit message.
-  - A hook in a custom section. Some need a workstation, such as one driving
-    an editor or a local stack.
+  - A hook the config's top-level ci: skip names. That is where a repo names a
+    hook needing a workstation, such as one driving an editor or a local stack.
+    It also names a hook running a suite that a stack job in CI runs in full.
 
 The repo's generated CI chooses its hooks by the same rule, with one more left
 out. In a repo with a Go component, its Go job runs the tests that
@@ -42,7 +44,7 @@ so an uncommitted change is not what gets linted. With --checkout, the HEAD
 is that worktree's.
 
 Four outcomes, not two. ` + "`no_hooks`" + ` is a repo with no committed config, or none
-of forge's hooks in it. ` + "`unknown`" + ` is a hook whose tool is not on this machine,
+of its hooks that CI runs. ` + "`unknown`" + ` is a hook whose tool is not on this machine,
 a hook environment pre-commit could not set up, or a repo that ran out of time.
 Nothing is installed to fix that: it is a fact about this machine rather than
 about the code.

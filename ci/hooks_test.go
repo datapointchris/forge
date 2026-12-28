@@ -52,39 +52,99 @@ func jobSteps(workflow, job string) string {
 // Every hook a standard block carries at the pre-commit stage, whatever its
 // stack, is one HooksToRun lists, except a hook whose verdict depends on the box.
 func TestTheHooksJobRunsEveryHookAStandardBlockCarries(t *testing.T) {
+	var components []config.Component
+	for _, stack := range config.Stacks {
+		components = append(components, config.Component{Stack: stack, Dir: "."})
+	}
+	declared := &config.Toolchain{
+		Components:      components,
+		SQLDialect:      "postgres",
+		ComposeProjects: []config.ComposeProject{{Files: []string{"compose.yml"}, EnvFile: "compose.env"}},
+	}
+	cfg, err := precommit.Generate(os.DirFS("../pre-commit/blocks"), testManifest(t), declared, nil,
+		precommit.Observed{Versioning: precommit.Versioned, Scripts: []string{"bin/tool"}, GoSemanticRelease: true})
+	if err != nil {
+		t.Fatalf("precommit.Generate: %v", err)
+	}
+	got, err := HooksToRun(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := map[string]bool{}
+	for _, hook := range precommit.GeneratedHooks(cfg) {
+		blocks[hook.Block] = true
+		atCommit := len(hook.Stages) == 0 || slices.Contains(hook.Stages, "pre-commit")
+		want := atCommit && !slices.Contains(answersFromTheBox, hook.ID)
+		if want != slices.Contains(got, hook.ID) {
+			t.Errorf("%s from %s: run = %v, want %v", hook.ID, hook.Block, !want, want)
+		}
+	}
 	entries, err := os.ReadDir("../pre-commit/blocks")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		data, err := os.ReadFile("../pre-commit/blocks/" + entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		config := "# generated:" + precommit.BlockName(entry.Name()) + "\n" + string(data)
-		got := HooksToRun(config)
-		for _, hook := range precommit.GeneratedHooks(config) {
-			atCommit := len(hook.Stages) == 0 || slices.Contains(hook.Stages, "pre-commit")
-			want := atCommit && !slices.Contains(answersFromTheBox, hook.ID)
-			if want != slices.Contains(got, hook.ID) {
-				t.Errorf("%s from %s: run = %v, want %v", hook.ID, entry.Name(), !want, want)
-			}
+		if name := precommit.BlockName(entry.Name()); !blocks[name] {
+			t.Errorf("the config renders nothing from %s, so its hooks go unchecked", name)
 		}
 	}
 }
 
-func TestACustomHookStaysOutOfTheHooksJob(t *testing.T) {
-	config := owedConfig(t, comps("python", ".")) +
-		"\n# > custom:after:all - Needs a workstation\n  - repo: local\n    hooks:\n      - id: e2e\n        entry: ./run-e2e\n        language: system\n"
-	if got := HooksToRun(config); slices.Contains(got, "e2e") {
-		t.Errorf("a custom hook runs in CI: %v", got)
+// ownHooks is a repo's own custom section: one hook CI runs, one its ci: skip
+// names because it needs a workstation, and one at another stage.
+const ownHooks = "# > custom:after:all - the repo's own checks\n" +
+	"  - repo: local\n" +
+	"    hooks:\n" +
+	"      - id: generated-code-current\n" +
+	"        name: generated code is current\n" +
+	"        entry: ./check-generated\n" +
+	"        language: system\n" +
+	"        pass_filenames: false\n" +
+	"      - id: editor-specs\n" +
+	"        name: editor specs\n" +
+	"        entry: nvim --headless -l specs.lua\n" +
+	"        language: system\n" +
+	"        pass_filenames: false\n" +
+	"      - id: stats-after-commit\n" +
+	"        name: stats after commit\n" +
+	"        entry: ./collect-stats\n" +
+	"        language: system\n" +
+	"        stages: [post-commit]"
+
+// The thin caller passes the shared hooks job a repo's own hook beside the
+// standard ones, and leaves out an id its ci: skip names, as pre-commit.ci does.
+func TestTheCallerPassesTheRepoOwnHooksLessItsCISkip(t *testing.T) {
+	components := comps("python", ".")
+	cfg, err := precommit.Generate(os.DirFS("../pre-commit/blocks"), testManifest(t),
+		&config.Toolchain{Components: components}, map[string]string{"after:all": ownHooks},
+		precommit.Observed{Versioning: precommit.Versioned, RepoTopLevelKeys: "ci:\n  # Drives a headless editor.\n  skip: [editor-specs]"})
+	if err != nil {
+		t.Fatalf("precommit.Generate: %v", err)
+	}
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, cfg, nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	hooks := inputOf(workflow, "hooks")
+	for _, want := range []string{`"generated-code-current"`, `"ruff-format"`} {
+		if !strings.Contains(hooks, want) {
+			t.Errorf("hooks input %s lacks %s", hooks, want)
+		}
+	}
+	for _, unwanted := range []string{`"editor-specs"`, `"stats-after-commit"`} {
+		if strings.Contains(hooks, unwanted) {
+			t.Errorf("hooks input %s holds %s", hooks, unwanted)
+		}
 	}
 }
 
 // ruff-format's id also selects the scripts hook, which carries it under an
 // alias, so running both selectors would run that hook twice.
 func TestAnAliasedHookRunsUnderItsID(t *testing.T) {
-	got := HooksToRun(owedConfig(t, comps("python", "."), "bin/tool"))
+	got, err := HooksToRun(owedConfig(t, comps("python", "."), "bin/tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Contains(got, "ruff-format") || slices.Contains(got, "ruff-format-scripts") {
 		t.Errorf("hooks = %v, want ruff-format and not ruff-format-scripts", got)
 	}
