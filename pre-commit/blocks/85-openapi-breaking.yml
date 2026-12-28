@@ -1,0 +1,24 @@
+  # OpenAPI breaking changes
+  #
+  # Each OpenAPI document the registry's openapi_specs declares, compared with
+  # its copy at the base. A reader generated from the base's copy keeps calling
+  # it until that reader updates, so a change that breaks the reader fails here
+  # rather than in the reader. The script picks the base, and its usage says how.
+  #
+  # The script is forge's, written into the repo beside this config, because a
+  # local hook runs on any clone and a path outside the repo is on none. files
+  # names it too, so a change to the script grades the documents again.
+  #
+  # oasdiff installs into the hook's own environment at the release the
+  # declaration pins, so a desk and CI run the same one.
+  - repo: local
+    hooks:
+      - id: openapi-breaking
+        name: oasdiff breaking on each declared OpenAPI document
+        entry: {{openapi_breaking_script}}
+        language: golang
+        additional_dependencies:
+          - github.com/oasdiff/oasdiff@{{pin}}
+        args: {{openapi_specs}}
+        files: '{{openapi_spec_files}}'
+        pass_filenames: false

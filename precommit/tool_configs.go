@@ -58,3 +58,27 @@ var ToolConfigs = []ToolConfig{
 	{Asset: "configs/sqlfluff.ini", Rel: ".sqlfluff", Category: "sql"},
 	{Asset: "configs/swift-format.json5", Rel: ".swift-format", Category: config.StackSwift},
 }
+
+// HookScript is one script a block's local hook runs, deployed whole and
+// executable beside the generated config.
+type HookScript struct {
+	// Asset is the path within the embedded pre-commit tree.
+	Asset string
+	// Rel is where it lands in the repo, the path the hook's entry names.
+	Rel string
+	// Category gates it, as it gates the block whose hook runs it.
+	Category string
+}
+
+// HookScripts are deployed where their category is declared. A script holds
+// what an inline entry would make unreadable, and a local hook runs on any
+// clone, so the script is committed to the repo rather than read from a path
+// outside it.
+//
+// None is among the files that widen CI's hooks job to every file, because its
+// hook's files names it, and that hook is the only one whose result it moves.
+// pre-commit runs an entry only where it is executable, and the file-checks
+// block refuses a file with a shebang that is not, so each is written 0755.
+var HookScripts = []HookScript{
+	{Asset: "scripts/openapi-breaking", Rel: OpenAPIBreakingScript, Category: openAPICategory},
+}

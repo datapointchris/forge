@@ -60,6 +60,7 @@ func TestTheHooksJobRunsEveryHookAStandardBlockCarries(t *testing.T) {
 		Components:      components,
 		SQLDialect:      "postgres",
 		ComposeProjects: []config.ComposeProject{{Files: []string{"compose.yml"}, EnvFile: "compose.env"}},
+		OpenAPISpecs:    []config.OpenAPISpec{{Path: "openapi.json"}},
 	}
 	cfg, err := precommit.Generate(os.DirFS("../pre-commit/blocks"), testManifest(t), declared, nil,
 		precommit.Observed{Versioning: precommit.Versioned, Scripts: []string{"bin/tool"}, GoSemanticRelease: true})

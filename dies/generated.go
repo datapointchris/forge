@@ -74,6 +74,8 @@ type generatedFile struct {
 	// supersededBy is the path whose config replaces this one, for a spelling
 	// that comes out because the same settings land there.
 	supersededBy string
+	// executable writes the file 0755, for a script a hook runs by path.
+	executable bool
 }
 
 func (f generatedFile) matches() bool { return f.exists && f.have == f.want }
@@ -152,7 +154,14 @@ func writeGenerated(root string, file generatedFile) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(file.want), 0o644)
+	if !file.executable {
+		return os.WriteFile(path, []byte(file.want), 0o644)
+	}
+	// WriteFile keeps the mode of a file that exists, so the chmod follows it.
+	if err := os.WriteFile(path, []byte(file.want), 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o755)
 }
 
 // removeGenerated deletes a file the standard has withdrawn.

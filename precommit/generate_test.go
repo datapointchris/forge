@@ -923,6 +923,10 @@ var integrationStacks = []struct {
 		Components:      []config.Component{{Stack: "docker", Dir: "."}},
 		ComposeProjects: []config.ComposeProject{{Files: []string{"docker-compose.yml", "docker-compose.dev.yml"}, EnvFile: "tests/testing.env"}},
 	}},
+	{"openapi-specs", &config.Toolchain{
+		Components:   []config.Component{{Stack: "go", Dir: "."}},
+		OpenAPISpecs: []config.OpenAPISpec{{Path: "openapi.json", ReleaseTags: "client/v*"}, {Path: "daemon/openapi.json"}},
+	}},
 	{"empty", detected()},
 }
 

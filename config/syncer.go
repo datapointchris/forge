@@ -158,6 +158,22 @@ type Toolchain struct {
 	// is gitignored. That parse cannot see a malformed ${VARIABLE} or a
 	// required one the env file leaves unset, and a declared project can.
 	ComposeProjects []ComposeProject `json:"compose_projects,omitempty" yaml:"compose_projects,omitempty"`
+	// OpenAPISpecs are the OpenAPI documents a reader outside the repo
+	// imports. The openapi-breaking hook fails a change to one that breaks a
+	// reader of the copy at the base. Declared, because no layout says which
+	// JSON file is a published contract.
+	OpenAPISpecs []OpenAPISpec `json:"openapi_specs,omitempty" yaml:"openapi_specs,omitempty"`
+}
+
+// OpenAPISpec is one published OpenAPI document.
+type OpenAPISpec struct {
+	// Path is the document, relative to the repo's root.
+	Path string `json:"path" yaml:"path"`
+	// ReleaseTags is a glob naming the tags that release the document to its
+	// readers, such as "client/v*". Where a run names no base commit, as a
+	// hand-started release does, the newest of them stands in. Empty means such
+	// a run compares nothing.
+	ReleaseTags string `json:"release_tags,omitempty" yaml:"release_tags,omitempty"`
 }
 
 // ComposeProject is one `docker compose --env-file <EnvFile> -f <file>...`,

@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/datapointchris/forge/config"
 	"github.com/datapointchris/forge/precommit"
 	"github.com/datapointchris/forge/reconcile"
 	"github.com/datapointchris/forge/toolchain"
@@ -67,6 +68,38 @@ func TestPreCommitApplyThenPlanIsClean(t *testing.T) {
 	items := plannedItems(reconcile.Assess(ctx, target, PreCommit{}))
 	// The fixture's hook stubs stand for installed git hooks, so none is pending.
 	if len(items) != 0 {
+		t.Errorf("a second look would still change %v", items)
+	}
+}
+
+// pre-commit runs a local hook's entry only where it is executable, and the
+// next look has to read forge's own script back as its own rather than as a
+// hand-written copy.
+func TestPreCommitWritesTheOpenAPIScriptExecutableAndReadsItBackAsCurrent(t *testing.T) {
+	ctx := t.Context()
+	declared := stacks("go")
+	declared.OpenAPISpecs = []config.OpenAPISpec{{Path: "openapi.json", ReleaseTags: "client/v*"}}
+	target := fixture(t, declared, nil)
+
+	applyAll(t, target, PreCommit{})
+
+	info, err := os.Stat(target.Path(precommit.OpenAPIBreakingScript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("%s is written %v; expected 0755", precommit.OpenAPIBreakingScript, info.Mode().Perm())
+	}
+	written, err := os.ReadFile(target.Path(precommit.ConfigPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"entry: " + precommit.OpenAPIBreakingScript, `args: ["--spec", "openapi.json", "--release-tags", "client/v*"]`} {
+		if !strings.Contains(string(written), want) {
+			t.Errorf("the config lacks %q:\n%s", want, written)
+		}
+	}
+	if items := plannedItems(reconcile.Assess(ctx, target, PreCommit{})); len(items) != 0 {
 		t.Errorf("a second look would still change %v", items)
 	}
 }

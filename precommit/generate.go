@@ -61,7 +61,8 @@ const wholeScope = "after:all"
 //
 // These categories are gated by something other than a component, and Generate
 // seeds each one itself: sql by a declared dialect, compose-projects by a
-// declared compose project, git by the target being versioned, python-scripts
+// declared compose project, openapi by a declared OpenAPI document, git by the
+// target being versioned, python-scripts
 // by the scan finding a file identify cannot tag in a repo declaring Python,
 // and go-release by a Go component whose releases go-semantic-release cuts.
 //
@@ -94,6 +95,7 @@ var categoryMap = map[string]string{
 	"terraform-lint-and-docs": config.StackTerraform,
 	"kubernetes":              config.StackKubernetes,
 	"mkdocs":                  config.StackMkDocs,
+	"openapi-breaking":        openAPICategory,
 }
 
 // genericBlocks apply to every target regardless of stack. Membership is
@@ -224,6 +226,8 @@ func dirsByCategory(components []config.Component) map[string][]string {
 // is declared. The SQL block is gated by the dialect rather than by a
 // component: a repo's .sql files are not a build surface with a directory of
 // their own, and no probe can tell postgres from sqlite by looking at them.
+// The openapi block is gated by a declared document for the same reason, and
+// takes the root because each document's path is relative to it.
 //
 // Generate seeds the rest, from compose_projects once it has checked them and
 // from what it observes in the target.
@@ -232,12 +236,16 @@ func declaredDirs(declared *config.Toolchain) map[string][]string {
 	if declared.SQLDialect != "" {
 		dirs["sql"] = []string{"."}
 	}
+	if len(declared.OpenAPISpecs) > 0 {
+		dirs[openAPICategory] = []string{"."}
+	}
 	return dirs
 }
 
-// DeclaredCategories is the block categories that the components and the SQL
-// dialect of a declaration pull in, sorted. The precommit die deploys a tool
-// config only where its category is among them.
+// DeclaredCategories is the block categories that the components, the SQL
+// dialect and the OpenAPI documents of a declaration pull in, sorted. The
+// precommit die deploys a tool config or a hook script only where its category
+// is among them.
 func DeclaredCategories(declared *config.Toolchain) []string {
 	return slices.Sorted(maps.Keys(declaredDirs(declared)))
 }
@@ -573,6 +581,10 @@ func Generate(
 	if composeArgs != "" {
 		dirs[composeCategory] = []string{"."}
 	}
+	openAPIArgs, openAPIFiles, err := openAPISpecs(declared)
+	if err != nil {
+		return "", err
+	}
 	// The commit-stage blocks are gated by git being present, for the reason in
 	// categoryMap. Seeded exactly as sql is: neither has a build directory of
 	// its own, so both take the root.
@@ -616,6 +628,9 @@ func Generate(
 			"{{scripts}}", scriptsPattern,
 			"{{compose_projects}}", composeArgs,
 			"{{compose_project_files}}", composeFiles,
+			"{{openapi_breaking_script}}", OpenAPIBreakingScript,
+			"{{openapi_specs}}", openAPIArgs,
+			"{{openapi_spec_files}}", openAPIFiles,
 		).Replace(renderForDirs(b, dirs[categoryMap[b.Name]], clis))
 		content := manifest.ApplyPreCommitPins(StripHooksFromBlock(rendered, customIDs))
 		content = dropEmptyRepoEntries(content)
@@ -709,6 +724,43 @@ func composeProjects(declared *config.Toolchain) (args, files string, err error)
 		projects = append(projects, strconv.Quote(strings.Join(flags, " ")))
 	}
 	return "[" + strings.Join(projects, ", ") + "]", "^(" + strings.Join(paths, "|") + ")$", nil
+}
+
+// openAPICategory gates the openapi-breaking block. A declared OpenAPI document
+// seeds it, as a dialect seeds sql.
+const openAPICategory = "openapi"
+
+// OpenAPIBreakingScript is where the precommit die writes the script the
+// openapi-breaking hook runs, relative to the repo's root.
+const OpenAPIBreakingScript = "tools/openapi-breaking"
+
+// openAPISpecs renders the declared OpenAPI documents as the openapi-breaking
+// hook's args, a --spec for each with its --release-tags after it, and as the
+// files pattern matching each document and the script that compares them.
+//
+// Two entries naming one path would compare it twice, perhaps against two tag
+// families, so a repeat is refused rather than collapsed.
+func openAPISpecs(declared *config.Toolchain) (args, files string, err error) {
+	if len(declared.OpenAPISpecs) == 0 {
+		return "", "", nil
+	}
+	var words, paths []string
+	for i, spec := range declared.OpenAPISpecs {
+		if spec.Path == "" {
+			return "", "", fmt.Errorf("openapi_specs entry %d names no path", i+1)
+		}
+		quoted := regexp.QuoteMeta(spec.Path)
+		if slices.Contains(paths, quoted) {
+			return "", "", fmt.Errorf("openapi_specs names %s twice", spec.Path)
+		}
+		paths = append(paths, quoted)
+		words = append(words, strconv.Quote("--spec"), strconv.Quote(spec.Path))
+		if spec.ReleaseTags != "" {
+			words = append(words, strconv.Quote("--release-tags"), strconv.Quote(spec.ReleaseTags))
+		}
+	}
+	paths = append(paths, regexp.QuoteMeta(OpenAPIBreakingScript))
+	return "[" + strings.Join(words, ", ") + "]", "^(" + strings.Join(paths, "|") + ")$", nil
 }
 
 // GetExistingHookIDs extracts all hook IDs from an existing config.
