@@ -40,6 +40,36 @@ type sharedInput struct {
 // callerWorkflowFile is the input naming the caller's own workflow file.
 const callerWorkflowFile = "caller-workflow-file"
 
+// The inputs that carry a repo's DockerChecks, and the labels their jobs run
+// on.
+const (
+	StackSmokeInput   = "stack-smoke"
+	ImageBuildsInput  = "image-builds"
+	DockerRunsOnInput = "docker-runs-on"
+)
+
+// StackSmokeJob names the job that brings the caller's dev stack up and
+// drives it, and the block it is built from.
+const StackSmokeJob = "stack-smoke"
+
+// ImageBuildJob names the job that builds each image the caller's release
+// builds, without a push.
+const ImageBuildJob = "image-build"
+
+// imageBuildWorkflow is the workflow ImageBuildJob calls. A $/ reference names
+// the repository and commit of the workflow that holds it, where ./ would name
+// the caller's. So a caller pinning a release of this workflow runs the image
+// build of that same release.
+const imageBuildWorkflow = "$/.github/workflows/image-build.yml"
+
+// Conditions and runners the DockerChecks jobs share. A caller that leaves
+// image-builds at its default, or empties it, names no image.
+const (
+	stackSmokeGiven  = "inputs." + StackSmokeInput + " != ''"
+	imageBuildsGiven = "inputs." + ImageBuildsInput + " != '' && inputs." + ImageBuildsInput + " != '[]'"
+	dockerRunsOn     = "inputs." + DockerRunsOnInput + " || inputs.runs-on"
+)
+
 // sharedInputs are the shared workflow's inputs, in the order a caller writes
 // them. Each carries a fact that Generate takes from the registry or the repo.
 // stacks lists every stack the blocks know, jobs those that run a job of
@@ -49,10 +79,13 @@ func sharedInputs(stacks, jobs, setups []string) []sharedInput {
 		{name: "stacks", required: true, description: `The repo's stacks as a JSON array, each named by the block category that lints it, among ` + listed(stacks) + `. ` + listed(jobs) + ` each run a job. ` + listed(setups) + ` set themselves up in the hooks job.`},
 		{name: "components", defaultValue: "{}", description: `A JSON object keyed by stack. Each value lists that stack's components, each as {"dir": ".", "runs-on": [...], "uv-python": "3.13"}. dir is the component's directory from the repo root, "." at the root. runs-on is the component's own labels, in place of the runs-on input. uv-python is a python component's own Python, in place of the uv-python input. A component listed twice with different runs-on runs on each, as a swift package runs on macOS and Linux.`},
 		{name: "hooks", defaultValue: "[]", description: `The pre-commit hook ids the hooks job runs, as a JSON array. The hooks job is skipped where it is empty.`},
+		{name: StackSmokeInput, defaultValue: "", description: `The dev stack the ` + StackSmokeJob + ` job drives, as a JSON object: {"compose-file": "docker-compose.dev.yml", "command": "curl -fsS http://localhost:8080/", "playwright": "web"}. compose-file is the stack's compose file from the repo root, which docker compose up --build --wait starts. command runs under bash from the repo root once every service is healthy. playwright is the directory holding a Playwright project, whose suite runs in Playwright's image at the release its package-lock.json locks. Each of command and playwright runs where it is given, in that order. Empty runs no stack smoke.`},
+		{name: ImageBuildsInput, defaultValue: "[]", description: `The images the caller's release builds, as a JSON array, each built without a push by image-build.yml at this workflow's own commit: {"image": "ghcr.io/<owner>/<name>", "context": ".", "file": "Dockerfile", "target": "production", "build-args": "NAME=value"}. image is the registry path the release pushes to, whose layer cache the build reads. context, file, target and build-args are image-build.yml's inputs, with one NAME=value a line. The ` + ImageBuildJob + ` job is skipped where it is empty.`},
 		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
 		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
 		{name: "runs-on", required: true, description: `The labels every job runs on as a JSON array, unless a component or hooks-runs-on names its own.`},
 		{name: "hooks-runs-on", defaultValue: "", description: `The labels as a JSON array for the jobs that start no container: already-passed, hooks, added-findings, ` + WarmMainCachesJob + `, ` + SaveMainCachesJob + ` and each cancel job. Empty takes runs-on.`},
+		{name: DockerRunsOnInput, defaultValue: "", description: `The labels as a JSON array for the jobs that need a Docker daemon: ` + StackSmokeJob + ` and ` + ImageBuildJob + `. Empty takes runs-on.`},
 		{name: CacheRegistryInput, defaultValue: "", description: `The registry holding the repo's CI cache archives, as host:port over plain HTTP, or with https:// for TLS. Each job whose tools keep a cache restores the main scope's archive of it, and a call setting ` + MainCachesOnlyInput + ` writes those archives on main. Empty restores and saves nothing, as on a hosted runner.`},
 		{name: MainCachesOnlyInput, boolean: true, description: `true runs ` + WarmMainCachesJob + ` and ` + SaveMainCachesJob + `, which fill the main scope's cache archives on main and push them to ` + CacheRegistryInput + `, and no other job. false runs every validation job and neither of those, so a release behind the validation never waits for the caches.`},
 		{name: callerWorkflowFile, defaultValue: filepath.Base(WorkflowPath), description: `The caller's own file name under ` + filepath.Dir(WorkflowPath) + `. A push skips every job only where a pull request's run of that workflow passed the same tree, and only that workflow's own pull request runs cancel each other. A caller whose pull request runs are not these jobs, such as a fixture, names its own file, so no other workflow's run vouches for it.`},
@@ -183,8 +216,8 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 		"# validate.yml was rendered from, and a hand edit is lost on the next render.",
 		"# A repository's validate.yml can call it, passing its stacks, components,",
 		"# hooks and runner labels. Each job names the permissions it uses, and the",
-		"# calling job grants their union: contents: read, actions: write and",
-		"# id-token: write.",
+		"# calling job grants their union: contents: read, actions: write,",
+		"# id-token: write and packages: read.",
 		"on:",
 		"  workflow_call:",
 		"    inputs:",
@@ -249,6 +282,13 @@ func GenerateSharedValidate(blocksFS fs.FS, manifest *toolchain.Toolchain) (stri
 		return "", err
 	}
 	lines = append(lines, hooks...)
+
+	smoke, err := sharedStackSmokeJob(blocksFS, manifest, checkout)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, smoke...)
+	lines = append(lines, sharedImageBuildJob()...)
 
 	gate, err := loadBlock(blocksFS, AddedFindingsJob)
 	if err != nil {
@@ -401,16 +441,24 @@ func matrixJob(id, title, stack, checkout, steps string) []string {
 // noContainerJob is a job that starts no container, at the root, and its
 // cancel job. It runs where own holds, or always where own is "".
 func noContainerJob(id, title, own, checkout, steps string) []string {
+	return rootJob(id, title, own, noContainerRunsOn, nil, checkout, steps)
+}
+
+// rootJob is a job at the root on the runner the expression runsOn names, and
+// its cancel job. It runs where own holds, or always where own is "". settings
+// are the job's own lines between its permissions and its steps.
+func rootJob(id, title, own, runsOn string, settings []string, checkout, steps string) []string {
 	lines := []string{
 		"",
 		fmt.Sprintf("  %s:", id),
 		fmt.Sprintf("    name: %q", title),
 		"    if: " + jobGuard(nil, own),
 		"    needs: " + AlreadyPassedJob,
-		"    runs-on: " + interpolated(noContainerRunsOn),
+		"    runs-on: " + interpolated(runsOn),
 		"    permissions:",
 	}
 	lines = append(lines, permissionLines(workflowScopes, "      ", false)...)
+	lines = append(lines, settings...)
 	lines = append(lines,
 		"    steps:",
 		"",
@@ -420,6 +468,78 @@ func noContainerJob(id, title, own, checkout, steps string) []string {
 		steps,
 	)
 	return append(lines, cancelJobLines(id, interpolated(noContainerRunsOn))...)
+}
+
+// sharedStackSmokeJob brings the caller's dev stack up and drives it, on a
+// runner with a Docker daemon: the docker stack's setup, which installs the
+// pinned Docker Compose, then the stack smoke block. The stack-smoke input
+// reaches the block's steps through the job's environment.
+func sharedStackSmokeJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout string) ([]string, error) {
+	block, err := loadBlock(blocksFS, StackSmokeJob)
+	if err != nil {
+		return nil, err
+	}
+	if block == "" {
+		return nil, fmt.Errorf("no %s block for the stack smoke", StackSmokeJob)
+	}
+	setupName := setupBlockFor(config.StackDocker, "")
+	setup, err := loadBlock(blocksFS, setupName)
+	if err != nil {
+		return nil, err
+	}
+	if setup == "" {
+		return nil, fmt.Errorf("no %s block to install Docker Compose for the stack smoke", setupName)
+	}
+	smoke := "fromJSON(inputs." + StackSmokeInput + " || '{}')"
+	settings := []string{
+		"    # A stalled build or a service that never turns healthy fails here",
+		"    # rather than at Actions' six-hour default.",
+		"    timeout-minutes: 30",
+		"    env:",
+		"      COMPOSE_FILE: " + interpolated(smoke+".compose-file"),
+		"      SMOKE_COMMAND: " + interpolated(smoke+".command"),
+		"      PLAYWRIGHT_DIR: " + interpolated(smoke+".playwright"),
+	}
+	// The setup's comment is about the compose hooks. The block's own says what
+	// the job installs and why.
+	steps := indentComment(manifest.ApplyAll(joinSteps(withoutLeadingComment(stripDescription(setup)), stripDescription(block))))
+	return rootJob(StackSmokeJob, blockTitle(block), stackSmokeGiven, "fromJSON("+dockerRunsOn+")", settings, checkout, steps), nil
+}
+
+// sharedImageBuildJob builds each image the caller names, in a matrix of
+// image-build.yml calls with push off, and its cancel job. A call takes no
+// runs-on or steps of its own, so the job is written here rather than from a
+// block.
+func sharedImageBuildJob() []string {
+	image := func(field string) string { return interpolated("matrix.image." + field) }
+	lines := []string{
+		"",
+		"  # Each image the caller's release builds, built without a push by the",
+		"  # image-build.yml of this workflow's own commit. The build reads the",
+		"  # layer cache the release's push wrote, and writes none.",
+		"  " + ImageBuildJob + ":",
+		fmt.Sprintf("    name: %q", "Image "+image("image")+", built without a push"),
+		"    if: " + jobGuard(nil, imageBuildsGiven),
+		"    needs: " + AlreadyPassedJob,
+		"    permissions:",
+	}
+	lines = append(lines, permissionLines(slices.Concat(workflowScopes, imageBuildScopes), "      ", false)...)
+	lines = append(lines,
+		"    strategy:",
+		"      matrix:",
+		"        image: "+interpolated("fromJSON(inputs."+ImageBuildsInput+")"),
+		"    uses: "+imageBuildWorkflow,
+		"    with:",
+		"      image: "+image("image"),
+		"      tags: type=raw,value=validate",
+		"      runs-on: "+interpolated(dockerRunsOn),
+		"      push: false",
+		"      context: "+interpolated("matrix.image.context || '.'"),
+		"      file: "+image("file"),
+		"      target: "+image("target"),
+		"      build-args: "+image("build-args"),
+	)
+	return append(lines, cancelJobLines(ImageBuildJob, interpolated(noContainerRunsOn))...)
 }
 
 // sharedHooksJob is the hooks job: the setup of each declared stack among

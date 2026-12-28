@@ -3,6 +3,7 @@ package dies
 import (
 	"bufio"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,7 +21,9 @@ import (
 func TestStampedFilesAreExactlyTheFilesTheDiesStamp(t *testing.T) {
 	var written []StampedFile
 	for _, die := range Builtin() {
-		target := privateFixture(t, stacks("go", "shell"), map[string]string{"go.mod": "module fixture\n\ngo 1.26\n"})
+		files := maps.Clone(calledBySharedValidate)
+		files["go.mod"] = "module fixture\n\ngo 1.26\n"
+		target := privateFixture(t, stacks("go", "shell"), files)
 		target.Repo.Owner, target.Repo.Name, _ = strings.Cut(ci.SharedWorkflowsRepo, "/")
 		initRepo(t, target, "main")
 		applyAll(t, target, die)

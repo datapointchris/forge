@@ -148,6 +148,45 @@ type Toolchain struct {
 	// reader of the copy at the base. Declared, because no layout says which
 	// JSON file is a published contract.
 	OpenAPISpecs []OpenAPISpec `json:"openapi_specs,omitempty" yaml:"openapi_specs,omitempty"`
+	// StackSmoke is the dev stack that validation brings up whole and drives,
+	// because a component's job tests no route through the stack's proxy or a
+	// page in a browser. Declared, because a repo may keep several compose
+	// files and only one of them is the dev stack.
+	StackSmoke *StackSmoke `json:"stack_smoke,omitempty" yaml:"stack_smoke,omitempty"`
+	// ImageBuilds are the images the repo's release builds. Validation builds
+	// each without a push, so a broken Dockerfile fails the pull request rather
+	// than the release, whose build runs after it has tagged.
+	ImageBuilds []ImageBuild `json:"image_builds,omitempty" yaml:"image_builds,omitempty"`
+}
+
+// StackSmoke is one compose stack brought up with `docker compose up --build
+// --wait`, then driven by Command, by the Playwright suite in Playwright, or by
+// both, in that order.
+type StackSmoke struct {
+	// ComposeFile is the dev stack's compose file, from the repo root.
+	ComposeFile string `json:"compose_file" yaml:"compose_file"`
+	// Command runs under bash from the repo root once every service is up and
+	// healthy, such as a curl of the stack's published port.
+	Command string `json:"command,omitempty" yaml:"command,omitempty"`
+	// Playwright is the directory, from the repo root, holding the Playwright
+	// project and the package-lock.json that pins @playwright/test. The suite
+	// runs in Playwright's own image at that release.
+	Playwright string `json:"playwright,omitempty" yaml:"playwright,omitempty"`
+}
+
+// ImageBuild is one image the release builds, as validation builds it.
+type ImageBuild struct {
+	// Image is the registry path the release pushes to, with no tag. The
+	// build reads the layer cache that the release's push wrote beside it.
+	Image string `json:"image" yaml:"image"`
+	// Context is the build context, from the repo root. Empty is the root.
+	Context string `json:"context,omitempty" yaml:"context,omitempty"`
+	// File is the Dockerfile, from the repo root. Empty takes the context's.
+	File string `json:"file,omitempty" yaml:"file,omitempty"`
+	// Target is the stage the release builds. Empty builds the last stage.
+	Target string `json:"target,omitempty" yaml:"target,omitempty"`
+	// BuildArgs are the build arguments, each as NAME=value.
+	BuildArgs []string `json:"build_args,omitempty" yaml:"build_args,omitempty"`
 }
 
 // OpenAPISpec is one published OpenAPI document.

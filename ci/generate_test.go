@@ -64,8 +64,7 @@ func keepWhole(components []config.Component, custom map[string]string) map[stri
 // hide which failed and make them share a setup step.
 func TestGenerateEmitsAJobPerComponent(t *testing.T) {
 	components := comps("go", "api", "go", "cli", "vue", "web")
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t),
-		components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -111,7 +110,7 @@ func TestGenerateEmitsAJobPerComponent(t *testing.T) {
 // pipeline gates on it. Seven repos had no repo-wide lint at all; generating
 // them a workflow with no reachable trigger would have looked like a fix.
 func TestGenerateRunsOnPushToMain(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", ""), "", nil, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", ""), "", nil, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -126,7 +125,7 @@ func TestGenerateRunsOnPushToMain(t *testing.T) {
 // Where a release gates on this workflow it already runs on a push to main, so
 // emitting push here runs every job twice for one commit.
 func TestGenerateOmitsPushWhenTheReleaseGatesOnIt(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", ""), "", nil, Gated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", ""), "", nil, Gated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -287,7 +286,7 @@ func TestInvokesGoSemanticRelease(t *testing.T) {
 // A root component is the common case and should not carry a redundant
 // working-directory or a directory suffix in its job name.
 func TestGenerateOmitsWorkingDirectoryAtRoot(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -334,7 +333,7 @@ func TestAJobRestoresTheGoCacheOnceAndOnlyOnARunnerThatStartsEmpty(t *testing.T)
 			HooksJob: {{false, "api/go.sum"}, {false, "cli/go.sum"}},
 		}},
 	} {
-		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), keepWhole(components, nil), Ungated, nil, Everywhere(testCase.runner))
+		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, owedConfig(t, components), keepWhole(components, nil), Ungated, nil, Everywhere(testCase.runner), DockerChecks{})
 		if err != nil {
 			t.Fatalf("Generate(%s): %v", testCase.runner, err)
 		}
@@ -357,7 +356,7 @@ func TestAJobRestoresTheGoCacheOnceAndOnlyOnARunnerThatStartsEmpty(t *testing.T)
 }
 
 func TestGenerateFailsWhenNoComponentHasABlock(t *testing.T) {
-	if _, err := Generate(os.DirFS("blocks"), testManifest(t), comps("docker", "."), "", nil, Ungated, nil, Everywhere(hostedRunner(t))); err == nil {
+	if _, err := Generate(os.DirFS("blocks"), testManifest(t), comps("docker", "."), "", nil, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{}); err == nil {
 		t.Fatal("expected an error rather than a workflow with zero jobs")
 	}
 }
@@ -379,7 +378,7 @@ func TestGenerateTakesActionVersionsFromManifest(t *testing.T) {
 	}
 
 	components := comps("go", ".")
-	workflow, err := Generate(os.DirFS("blocks"), manifest, components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), manifest, components, "", keepWhole(components, nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -395,7 +394,7 @@ func TestGenerateTakesActionVersionsFromManifest(t *testing.T) {
 	}
 
 	manifest.Actions = slices.DeleteFunc(manifest.Actions, func(action toolchain.Action) bool { return action.Uses == SharedValidateUses })
-	if _, err := Generate(os.DirFS("blocks"), manifest, components, "", nil, Ungated, nil, Everywhere(hostedRunner(t))); err == nil || !strings.Contains(err.Error(), SharedValidateUses) {
+	if _, err := Generate(os.DirFS("blocks"), manifest, components, "", nil, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{}); err == nil || !strings.Contains(err.Error(), SharedValidateUses) {
 		t.Errorf("Generate with no release of the shared workflow declared = %v, want a refusal naming it", err)
 	}
 }
@@ -406,7 +405,7 @@ func TestGenerateTakesActionVersionsFromManifest(t *testing.T) {
 func TestGeneratePinsEachPythonJobToItsFloor(t *testing.T) {
 	floors := map[string]string{"library": "3.11", "cli": "3.13"}
 	components := comps("python", "library", "python", "cli")
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", nil, Ungated, floors, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", nil, Ungated, floors, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -417,7 +416,7 @@ func TestGeneratePinsEachPythonJobToItsFloor(t *testing.T) {
 		t.Errorf("uv-python input = %s, want the highest floor", got)
 	}
 
-	kept, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, floors, Everywhere(hostedRunner(t)))
+	kept, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", keepWhole(components, nil), Ungated, floors, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -444,7 +443,7 @@ func TestEachPythonComponentIsTestedAtItsDependencyFloors(t *testing.T) {
 		"before:python-cli": "      # > custom:before:python-cli - Java 17\n" +
 			"      - run: echo java",
 	})
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", custom, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), components, "", custom, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -471,7 +470,7 @@ func TestEachPythonComponentIsTestedAtItsDependencyFloors(t *testing.T) {
 }
 
 func TestGenerateUsesAThirdPartyActionByItsCommit(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", "."), "", keepWhole(comps("python", "."), nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", "."), "", keepWhole(comps("python", "."), nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -536,7 +535,7 @@ func TestGenerateRefusesAPinTheManifestCannotFill(t *testing.T) {
 	manifest := testManifest(t)
 	manifest.Tools = nil
 
-	_, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	_, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", keepWhole(comps("go", "."), nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err == nil || !strings.Contains(err.Error(), "govulncheck") {
 		t.Fatalf("Generate = %v, want a refusal naming govulncheck", err)
 	}
@@ -551,7 +550,7 @@ func TestCustomBeforeSectionFollowsCheckout(t *testing.T) {
 			"      - run: sops decrypt secrets/test.enc.env > .env",
 	}
 
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", "."), "", custom, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", "."), "", custom, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -582,8 +581,7 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 			"      - run: echo extra",
 	}
 
-	first, err := Generate(os.DirFS("blocks"), testManifest(t),
-		comps("python", ".", "go", "api"), "", keepWhole(comps("python", ".", "go", "api"), custom), Ungated, nil, Everywhere(hostedRunner(t)))
+	first, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", ".", "go", "api"), "", keepWhole(comps("python", ".", "go", "api"), custom), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -593,8 +591,7 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 		t.Errorf("after:python swallowed the next job:\n%s", extracted["after:python"])
 	}
 
-	second, err := Generate(os.DirFS("blocks"), testManifest(t),
-		comps("python", ".", "go", "api"), "", extracted, Ungated, nil, Everywhere(hostedRunner(t)))
+	second, err := Generate(os.DirFS("blocks"), testManifest(t), comps("python", ".", "go", "api"), "", extracted, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("regenerate: %v", err)
 	}
@@ -643,7 +640,7 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 	respelled := strings.ReplaceAll(guarded, "("+DraftGuard+")", "(github.event_name != 'pull_request' || github.event.pull_request.draft == false)")
 
 	generate := func(sections map[string]string) string {
-		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", sections, Ungated, nil, Everywhere(hostedRunner(t)))
+		workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", sections, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
@@ -746,7 +743,7 @@ func TestEveryCloneIntoAPathThatOutlivesTheJobLandsInADirectoryMadeForIt(t *test
 // The ci die refuses a vue repo missing NodeVersionFile. A block reading any
 // other file would pass that check and fail at setup-node.
 func TestTheVueJobTakesNodeFromTheFileTheDieRequires(t *testing.T) {
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("vue", "web"), "", keepWhole(comps("vue", "web"), nil), Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("vue", "web"), "", keepWhole(comps("vue", "web"), nil), Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -766,7 +763,7 @@ func TestACustomSectionTakesTheDeclaredPins(t *testing.T) {
 			"      - uses: actions/checkout@v1",
 	}
 
-	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", custom, Ungated, nil, Everywhere(hostedRunner(t)))
+	workflow, err := Generate(os.DirFS("blocks"), testManifest(t), comps("go", "."), "", custom, Ungated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -822,7 +819,7 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 				"after:all":         "# > custom:after:all - end to end\n  e2e:\n    needs: already-passed\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo e2e",
 			}
 			hooks := owedConfig(t, components)
-			workflow, err := Generate(os.DirFS("blocks"), manifest, components, hooks, custom, Gated, nil, Everywhere(hostedRunner(t)))
+			workflow, err := Generate(os.DirFS("blocks"), manifest, components, hooks, custom, Gated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 			if err != nil {
 				t.Fatalf("Generate: %v", err)
 			}
@@ -878,12 +875,12 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			if passed := inputOf(workflow, "hooks") != ""; passed != hooksLeave {
 				t.Errorf("hooks input %q is passed: %v, want %v", inputOf(workflow, "hooks"), passed, hooksLeave)
 			}
-			again, err := Generate(os.DirFS("blocks"), manifest, components, hooks, precommit.ExtractCustomSections(workflow), Gated, nil, Everywhere(hostedRunner(t)))
+			again, err := Generate(os.DirFS("blocks"), manifest, components, hooks, precommit.ExtractCustomSections(workflow), Gated, nil, Everywhere(hostedRunner(t)), DockerChecks{})
 			if err != nil || again != workflow {
 				t.Errorf("regenerating from the sections the caller holds changed it: %v\n%s", err, again)
 			}
 
-			private, err := Generate(os.DirFS("blocks"), manifest, components, hooks, custom, Gated, nil, withDocker)
+			private, err := Generate(os.DirFS("blocks"), manifest, components, hooks, custom, Gated, nil, withDocker, DockerChecks{})
 			if err != nil {
 				t.Fatalf("Generate: %v", err)
 			}
@@ -910,7 +907,7 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 				t.Errorf("the %s call is not passed the kept go component and the hooks: %v\n%s", MainCachesJob, with, private)
 			}
 
-			thin, err := Generate(os.DirFS("blocks"), manifest, components, hooks, nil, Gated, map[string]string{"app": "3.12"}, withDocker)
+			thin, err := Generate(os.DirFS("blocks"), manifest, components, hooks, nil, Gated, map[string]string{"app": "3.12"}, withDocker, DockerChecks{})
 			if err != nil {
 				t.Fatalf("Generate: %v", err)
 			}
@@ -918,5 +915,106 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 				t.Errorf("the shared workflow does not take %v (%v) from the caller:\n%s", lacks, err, thin)
 			}
 		})
+	}
+}
+
+// A repo's stack smoke and the images its release builds reach the validate
+// call, and the shared jobs read each fact as the registry declared it, on a
+// private repo's Docker seats. The call for the main scope's caches carries
+// neither. A stack smoke naming no compose file is refused.
+func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
+	manifest := testManifest(t)
+	runners, err := RunnersFor(true, nil, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := `curl -fsS 'http://localhost:8080/' && echo "the stack answers"`
+	docker := DockerChecks{
+		StackSmoke: &config.StackSmoke{ComposeFile: "docker-compose.dev.yml", Command: command, Playwright: "web"},
+		ImageBuilds: []config.ImageBuild{
+			{Image: "ghcr.io/owner/app", BuildArgs: []string{"APP_VERSION=0.0.0", "MODE=ci"}},
+			{Image: "ghcr.io/owner/app-web", Context: "web", File: "web/Dockerfile", Target: "production"},
+		},
+	}
+	caller, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", nil, Ungated, nil, runners, docker)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var calls struct {
+		Jobs map[string]struct {
+			With map[string]any `yaml:"with"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(caller), &calls); err != nil {
+		t.Fatalf("the caller does not parse: %v\n%s", err, caller)
+	}
+	for _, input := range []string{StackSmokeInput, ImageBuildsInput, DockerRunsOnInput} {
+		if _, ok := calls.Jobs[MainCachesJob].With[input]; ok {
+			t.Errorf("the %s call is passed %s", MainCachesJob, input)
+		}
+	}
+	shared := sharedWorkflow(t)
+	if lacks, err := ReleaseLacks(caller, shared); err != nil || len(lacks) > 0 {
+		t.Errorf("the shared workflow does not take %v (%v) from the caller:\n%s", lacks, err, caller)
+	}
+
+	var jobs struct {
+		Jobs map[string]struct {
+			RunsOn   string            `yaml:"runs-on"`
+			Env      map[string]string `yaml:"env"`
+			With     map[string]string `yaml:"with"`
+			Strategy struct {
+				Matrix struct {
+					Image string `yaml:"image"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(shared), &jobs); err != nil {
+		t.Fatalf("the shared workflow does not parse: %v", err)
+	}
+	ctx := map[string]any{"inputs": calls.Jobs[ValidateJob].With}
+	dockerSeats := []any{"self-hosted", RunnerLabel, DockerLabel}
+	smoke := jobs.Jobs[StackSmokeJob]
+	if got := evaluate(t, bareExpression(smoke.RunsOn), ctx); !slices.Equal(got.([]any), dockerSeats) {
+		t.Errorf("the stack smoke runs on %v, want %v", got, dockerSeats)
+	}
+	for name, want := range map[string]string{"COMPOSE_FILE": "docker-compose.dev.yml", "SMOKE_COMMAND": command, "PLAYWRIGHT_DIR": "web"} {
+		if got := interpolate(t, smoke.Env[name], ctx); got != want {
+			t.Errorf("the stack smoke's %s is %q, want %q", name, got, want)
+		}
+	}
+
+	build := jobs.Jobs[ImageBuildJob]
+	entries, _ := evaluate(t, bareExpression(build.Strategy.Matrix.Image), ctx).([]any)
+	want := []map[string]string{
+		{"image": "ghcr.io/owner/app", "context": ".", "file": "", "target": "", "build-args": "APP_VERSION=0.0.0\nMODE=ci"},
+		{"image": "ghcr.io/owner/app-web", "context": "web", "file": "web/Dockerfile", "target": "production", "build-args": ""},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("the image build's matrix holds %d entries, want %d", len(entries), len(want))
+	}
+	for i, entry := range entries {
+		matrix := map[string]any{"inputs": ctx["inputs"], "matrix": map[string]any{"image": entry}}
+		if got := interpolate(t, build.With["runs-on"], matrix); got != `["self-hosted","private-ci","docker"]` {
+			t.Errorf("image %d builds on %s, want the Docker seats", i, got)
+		}
+		for input, value := range want[i] {
+			if got := interpolate(t, build.With[input], matrix); got != value {
+				t.Errorf("image %d passes image-build.yml %s %q, want %q", i, input, got, value)
+			}
+		}
+	}
+
+	hosted, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", nil, Ungated, nil, Everywhere(hostedRunner(t)), docker)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if got := inputOf(hosted, DockerRunsOnInput); got != "" {
+		t.Errorf("a public repo passes %s %s, where the hosted image runs Docker", DockerRunsOnInput, got)
+	}
+	if _, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", nil, Ungated, nil, runners,
+		DockerChecks{StackSmoke: &config.StackSmoke{Command: command}}); err == nil {
+		t.Error("Generate took a stack smoke naming no compose file")
 	}
 }

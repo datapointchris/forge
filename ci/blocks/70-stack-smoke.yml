@@ -1,0 +1,39 @@
+# The dev stack, built, started and driven
+      # forge's decision docker-gets-no-ci-block still holds. A docker
+      # component's checks are hooks, hadolint and the compose parse, so the
+      # docker stack runs no job. This block is no language stack's either. Its
+      # job is keyed on the compose file the registry names as the repo's
+      # stack smoke, and it drives the whole stack, which no component's job
+      # reaches: the proxy's routes, a login, a page in a browser.
+      #
+      # The job's environment names the compose file as COMPOSE_FILE, which
+      # each docker compose command reads, the smoke command as SMOKE_COMMAND,
+      # and the Playwright project as PLAYWRIGHT_DIR. The step above installs
+      # the Docker Compose the declaration pins, because a self-hosted runner's
+      # image ships the Docker CLI without the plugin. Each job's Docker daemon
+      # is its own, a runner pod's sidecar or a hosted VM's, so the stack stops
+      # with the job.
+      - name: Build and start the stack
+        run: docker compose up --build --wait
+
+      - name: Run the smoke command
+        if: env.SMOKE_COMMAND != ''
+        run: bash -eo pipefail -c "$SMOKE_COMMAND"
+
+      # Playwright's own image holds the browser, its libraries and Node, none
+      # of which a self-hosted runner carries. Its tag is the release of the
+      # installed package, so it is read from the lockfile. The container
+      # shares the runner's network, so the stack's published ports answer on
+      # localhost there. CI passes through, as Playwright's config reads it.
+      - name: Run the Playwright suite in Playwright's image
+        if: env.PLAYWRIGHT_DIR != ''
+        run: |
+          version=$(jq -er '.packages["node_modules/@playwright/test"].version' "$PLAYWRIGHT_DIR/package-lock.json")
+          docker run --rm --network host --ipc host --env CI \
+            --volume "$GITHUB_WORKSPACE/$PLAYWRIGHT_DIR:/work" --workdir /work \
+            "mcr.microsoft.com/playwright:v$version-noble" \
+            sh -c 'npm ci --no-audit --no-fund && npx playwright test'
+
+      - name: Print the stack's logs
+        if: ${{ !cancelled() }}
+        run: docker compose logs --no-color --timestamps

@@ -206,7 +206,7 @@ and is callable through `workflow_call`, so a release workflow can `needs:` it. 
 caller of the shared `validate-stacks.yml`, at the release the toolchain declaration pins, and it
 passes the repo's stacks, components and hooks as inputs. A job whose own steps need a repo's setup
 first stays whole in the caller. Steps a repo runs after a job's checks get a caller job of their
-own, which waits for the call. Each declared
+own, which starts beside the call. Each declared
 component with checks of its own gets one job, holding what no hook runs, such as its full test
 suite, a vulnerability scan or a build. One more job, `hooks`, runs the hooks from the committed
 pre-commit config that can grade a pushed tree, the repo's own custom hooks among them. So it
@@ -217,6 +217,12 @@ names. CI runs the hooks themselves rather than copies of their checks, because 
 copy pinning a different release passes what the hook fails. Each stack's job first reads a
 project file, such as `pyproject.toml` or `go.mod`. Where the component's directory lacks it, the
 die holds the workflow back. A missing `.nvmrc` holds it back the same way. A job that cannot start would fail every push.
+
+A repo whose registry entry names a `stack_smoke` gets a `stack-smoke` job, which builds and starts
+its dev stack, drives it and prints its logs. Each image in `image_builds` gets an `image-build`
+job, which builds it with `image-build.yml` and pushes nothing. Both jobs ask for Docker seats on a
+private repo. The caller grants `packages: read` for the build's cache, beside `contents: read`,
+`actions: write` and `id-token: write`.
 
 Each Python component gets a second job, `<python job>-floors`. A lower bound in `pyproject.toml`
 claims the code works at that release, and the locked job never installs it. So this job moves the
@@ -545,6 +551,12 @@ top-level `owner`.
   `openapi-breaking` hook fails a change that breaks a reader of the document's copy at the base.
   An entry's `compare_pushes_with_release` compares a push with the newest of those tags, rather
   than the commit the push moved from.
+- `toolchain.stack_smoke` gives a repo's dev stack a `stack-smoke` job. Its `compose_file` is the
+  stack's compose file from the repo root, which the job starts with `docker compose up --build
+  --wait`. Its optional `command` then runs under bash, and its optional `playwright` directory's
+  suite runs in Playwright's image. The job prints the stack's logs at the end.
+- `toolchain.image_builds` lists each image the release builds, as its `image` path and optional
+  `context`, `file`, `target` and `build_args`. Validation builds each one without a push.
 - `binary` names the command a repo installs, where `forge cli` cannot read it out of the repo.
 - `description` is what `fleet info --detailed` prints under the repo's name.
 

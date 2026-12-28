@@ -183,8 +183,12 @@ func poolWith(labels []string) (Runner, error) {
 	if !slices.Contains(labels, DockerLabel) {
 		return SelfHosted, nil
 	}
-	return Runner("[self-hosted, " + RunnerLabel + ", " + DockerLabel + "]"), nil
+	return dockerPool, nil
 }
+
+// dockerPool is the self-hosted pool's Docker seats, for a job that starts a
+// container.
+const dockerPool Runner = "[self-hosted, " + RunnerLabel + ", " + DockerLabel + "]"
 
 // Runners says where each kind of generated job runs. The hooks job starts no
 // container even where a component's job does, so it takes a daemon-free
@@ -706,6 +710,69 @@ func (call *callComponents) add(c declaredComponent, owns []Runner, uvPython str
 	}
 }
 
+// DockerChecks are what a repo's validation runs on a Docker daemon beside its
+// components: its dev stack's smoke and each image its release builds. The
+// registry declares both, and the shared workflow runs them.
+type DockerChecks struct {
+	StackSmoke  *config.StackSmoke
+	ImageBuilds []config.ImageBuild
+}
+
+// sharedStackSmoke is a stack smoke as the shared workflow's stack-smoke input
+// reads it.
+type sharedStackSmoke struct {
+	ComposeFile string `json:"compose-file"`
+	Command     string `json:"command,omitempty"`
+	Playwright  string `json:"playwright,omitempty"`
+}
+
+// sharedImageBuild is one image as the shared workflow's image-builds input
+// lists it, with its build arguments one a line, as image-build.yml reads them.
+type sharedImageBuild struct {
+	Image     string `json:"image"`
+	Context   string `json:"context"`
+	File      string `json:"file,omitempty"`
+	Target    string `json:"target,omitempty"`
+	BuildArgs string `json:"build-args,omitempty"`
+}
+
+// inputs are d as the validate call's with: lines. A stack smoke naming no
+// compose file, and an image naming no registry path, are refused, because
+// neither says what its job would start or which cache it would read.
+func (d DockerChecks) inputs() ([]string, error) {
+	var lines []string
+	if smoke := d.StackSmoke; smoke != nil {
+		if smoke.ComposeFile == "" {
+			return nil, fmt.Errorf("stack_smoke names no compose_file; expected the dev stack's compose file, from the repo root")
+		}
+		lines = append(lines, "      "+StackSmokeInput+": "+yamlSingleQuoted(jsonOf(sharedStackSmoke{smoke.ComposeFile, smoke.Command, smoke.Playwright})))
+	}
+	if len(d.ImageBuilds) == 0 {
+		return lines, nil
+	}
+	images := make([]sharedImageBuild, 0, len(d.ImageBuilds))
+	for i, build := range d.ImageBuilds {
+		if build.Image == "" {
+			return nil, fmt.Errorf("image_builds entry %d names no image; expected the registry path its release pushes to, with no tag", i+1)
+		}
+		images = append(images, sharedImageBuild{
+			Image: build.Image, Context: workspacePath(build.Context), File: build.File,
+			Target: build.Target, BuildArgs: strings.Join(build.BuildArgs, "\n"),
+		})
+	}
+	return append(lines, "      "+ImageBuildsInput+": "+yamlSingleQuoted(jsonOf(images))), nil
+}
+
+// dockerRunner is the runner a repo's DockerChecks take: the pool's Docker
+// seats on a private repo, where jobs otherwise ask for daemon-free ones, and
+// a hosted image, whose VM runs Docker, otherwise.
+func (r Runners) dockerRunner() Runner {
+	if !r.Jobs.IsSelfHosted() {
+		return r.Jobs
+	}
+	return dockerPool
+}
+
 // declaredComponent is a component with the blocks its category renders.
 type declaredComponent struct {
 	config.Component
@@ -742,7 +809,9 @@ type declaredComponent struct {
 // preCommitConfig is the repo's committed pre-commit config, or "" where forge
 // maintains none, and the hooks job runs its hooks. pythonFloors is
 // PythonFloors for the repo. uv runs on the highest of them, and a python job
-// whose own floor is lower runs on that one.
+// whose own floor is lower runs on that one. docker is the repo's stack smoke
+// and the images its release builds, which the validate call passes on, with
+// the Docker seats they take on a private repo.
 func Generate(
 	blocksFS fs.FS,
 	manifest *toolchain.Toolchain,
@@ -752,8 +821,13 @@ func Generate(
 	releaseGated ReleaseGating,
 	pythonFloors map[string]string,
 	runners Runners,
+	docker DockerChecks,
 ) (string, error) {
 	if err := config.TerraformCLIError(components); err != nil {
+		return "", err
+	}
+	dockerInputs, err := docker.inputs()
+	if err != nil {
 		return "", err
 	}
 	ref, err := sharedWorkflowsRef(manifest)
@@ -920,6 +994,9 @@ func Generate(
 	if len(hooks) > 0 {
 		jobs++
 	}
+	if len(dockerInputs) > 0 {
+		jobs++
+	}
 	if jobs == 0 {
 		return "", ErrNoJobs
 	}
@@ -1049,7 +1126,9 @@ func Generate(
 		"    permissions:",
 	)
 	lines = append(lines, permissionLines(validateScopes, "      ", false)...)
-	facts := func(call *callComponents, hooks []string) []string {
+	// docker is what only the validation runs: the stack smoke and the image
+	// builds, which the call for the main scope's caches skips.
+	facts := func(call *callComponents, hooks, docker []string) []string {
 		facts := []string{
 			"    with:",
 			"      stacks: " + yamlSingleQuoted(jsonOf(call.stacks)),
@@ -1060,6 +1139,7 @@ func Generate(
 		if len(hooks) > 0 {
 			facts = append(facts, "      hooks: "+yamlSingleQuoted(jsonOf(hooks)))
 		}
+		facts = append(facts, docker...)
 		if terraformCLI != "" {
 			facts = append(facts, "      terraform-cli: "+terraformCLI)
 		}
@@ -1070,12 +1150,15 @@ func Generate(
 		if runners.Hooks != runners.Jobs {
 			facts = append(facts, "      hooks-runs-on: "+runners.labelsInput(runners.Hooks))
 		}
+		if len(docker) > 0 && runners.dockerRunner() != runners.Jobs {
+			facts = append(facts, "      "+DockerRunsOnInput+": "+runners.labelsInput(runners.dockerRunner()))
+		}
 		if caches {
 			facts = append(facts, "      "+CacheRegistryInput+": "+interpolated("vars."+CacheRegistryVariable))
 		}
 		return facts
 	}
-	lines = append(lines, facts(validated, validatedHooks)...)
+	lines = append(lines, facts(validated, validatedHooks, dockerInputs)...)
 	if fills {
 		lines = append(lines,
 			"",
@@ -1089,7 +1172,7 @@ func Generate(
 			"    permissions:",
 		)
 		lines = append(lines, permissionLines(validateScopes, "      ", false)...)
-		lines = append(lines, facts(warmed, hooks)...)
+		lines = append(lines, facts(warmed, hooks, nil)...)
 		lines = append(lines, "      "+MainCachesOnlyInput+": true")
 	}
 

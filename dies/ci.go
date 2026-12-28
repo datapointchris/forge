@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -111,10 +112,12 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	var (
 		runnerLabels []string
 		release      bool
+		docker       ci.DockerChecks
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
 		release = t.Repo.Toolchain.ReleaseRunnerSets
+		docker = ci.DockerChecks{StackSmoke: t.Repo.Toolchain.StackSmoke, ImageBuilds: t.Repo.Toolchain.ImageBuilds}
 	}
 	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, t.Assets.Manifest)
 	if err != nil {
@@ -136,7 +139,7 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	customSections := precommit.ExtractCustomSections(existing)
 	fleetPython, _ := t.Assets.Manifest.RuntimeVersion("python")
 	wanted, err := ci.Generate(blocksFS, t.Assets.Manifest, components, preCommitConfig,
-		customSections, ci.ReleaseGatesOnValidate(root), ci.PythonFloors(root, components, fleetPython), runners)
+		customSections, ci.ReleaseGatesOnValidate(root), ci.PythonFloors(root, components, fleetPython), runners, docker)
 	if errors.Is(err, ci.ErrNoJobs) {
 		return ciState{reason: "no component has a CI block and the committed pre-commit config names no hook to run"}, nil
 	}
@@ -461,10 +464,10 @@ func repinRefusal(ctx context.Context, file generatedFile, config string) (strin
 	if file.matches() {
 		return "", nil
 	}
-	if standing, err := lintWorkflowAt(ctx, file.rel, file.have, config); err != nil || standing != "" {
+	if standing, err := lintWorkflowAt(ctx, file.rel, file.have, config, nil); err != nil || standing != "" {
 		return "", err
 	}
-	return lintWorkflowAt(ctx, file.rel, file.want, config)
+	return lintWorkflowAt(ctx, file.rel, file.want, config, nil)
 }
 
 // ownLintConfig is the hand-written jactionlint config a repo carries, at the
@@ -586,13 +589,19 @@ func installedActionlint(ctx context.Context) string {
 // property of the lint itself. The error means that jactionlint never judged
 // the workflow.
 func lintWorkflow(ctx context.Context, workflow, config string) (string, error) {
-	return lintWorkflowAt(ctx, ci.WorkflowPath, workflow, config)
+	return lintWorkflowAt(ctx, ci.WorkflowPath, workflow, config, nil)
 }
 
 // lintWorkflowAt is lintWorkflow with the workflow written at rel, so a
-// finding names the file it is about.
-func lintWorkflowAt(ctx context.Context, rel, workflow, config string) (string, error) {
+// finding names the file it is about. siblings are other files the workflow
+// reads, by their paths from the repo root, such as a workflow it calls.
+// jactionlint checks a local call's inputs against the workflow it calls, and
+// rejects a call to a file it cannot open.
+func lintWorkflowAt(ctx context.Context, rel, workflow, config string, siblings map[string]string) (string, error) {
 	content := rel + "\x00" + workflow + "\x00" + config
+	for _, sibling := range slices.Sorted(maps.Keys(siblings)) {
+		content += "\x00" + sibling + "\x00" + siblings[sibling]
+	}
 	return memoValidation("jactionlint", content, func() (string, error) {
 		dir, err := os.MkdirTemp("", "forge-actionlint-")
 		if err != nil {
@@ -600,12 +609,19 @@ func lintWorkflowAt(ctx context.Context, rel, workflow, config string) (string, 
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
 
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return "", err
+		files := maps.Clone(siblings)
+		if files == nil {
+			files = map[string]string{}
 		}
-		if err := os.WriteFile(path, []byte(workflow), 0o644); err != nil {
-			return "", err
+		files[rel] = workflow
+		for each, data := range files {
+			path := filepath.Join(dir, filepath.FromSlash(each))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+				return "", err
+			}
 		}
 		if config != "" {
 			if err := os.WriteFile(filepath.Join(dir, ci.ActionlintConfigPath), []byte(config), 0o644); err != nil {

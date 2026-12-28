@@ -10,6 +10,30 @@ import (
 	"github.com/datapointchris/forge/reconcile"
 )
 
+// calledBySharedValidate stands in for the workflows the shared workflow calls,
+// with the inputs it passes, because jactionlint refuses a call to a file it
+// cannot open.
+var calledBySharedValidate = map[string]string{
+	".github/workflows/image-build.yml": `name: Image build
+on:
+  workflow_call:
+    inputs:
+      image: {type: string, required: true}
+      tags: {type: string, required: true}
+      runs-on: {type: string, required: true}
+      push: {type: boolean, default: false}
+      context: {type: string, default: .}
+      file: {type: string, default: ""}
+      target: {type: string, default: ""}
+      build-args: {type: string, default: ""}
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo built
+`,
+}
+
 // The die writes the shared workflow into the shared-workflow repository and
 // nowhere else, and reports a file there without forge's stamp rather than
 // overwriting it.
@@ -20,7 +44,7 @@ func TestTheSharedWorkflowIsWrittenOnlyIntoTheSharedWorkflowRepository(t *testin
 		t.Errorf("the die wrote %s into %s", ci.SharedValidatePath, other.Repo.Name)
 	}
 
-	shared := fixture(t, stacks("shell"), nil)
+	shared := fixture(t, stacks("shell"), calledBySharedValidate)
 	shared.Repo.Owner, shared.Repo.Name, _ = strings.Cut(ci.SharedWorkflowsRepo, "/")
 	applyAll(t, shared, SharedValidate{})
 	if _, err := os.Stat(shared.Path(ci.SharedValidatePath)); err != nil {
