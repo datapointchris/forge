@@ -10,7 +10,8 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: openapi-breaking --spec <path> [--release-tags <glob>] [--spec <path> ...]
+Usage: openapi-breaking --spec <path> [--release-tags <glob>]
+                        [--compare-pushes-with-release] [--spec <path> ...]
 
 Compares each OpenAPI document with its copy at the base, and fails on any
 change that `oasdiff breaking --fail-on ERR` reports. A removed operation id and
@@ -26,8 +27,14 @@ neither, as a hand-started run does, the newest tag matching the spec's
 Outside Actions the base is pre-commit's --from-ref where the run names one,
 and HEAD otherwise, so a commit is compared with the commit before it.
 
-The base commit is fetched where the checkout lacks it, and a failed fetch fails
-the run. A base that holds no copy of the document has nothing to compare.
+--compare-pushes-with-release compares a push with the newest release too. It
+suits a repo whose push releases the document to its readers. Compared only
+with the push before it, a push would pass a break that the run before refused.
+
+Reaching origin is required wherever the base is not in the checkout. A failed
+fetch or tag listing fails the run. A base that holds no copy of the document
+has nothing to compare, and neither does a document that matches its copy. A
+declared document missing from the checkout fails the run.
 
 oasdiff reads the repo's own .oasdiff.yaml from the working directory, so a
 repo names the breaks a release makes on purpose there, under err-ignore.
@@ -39,6 +46,7 @@ no_commit=0000000000000000000000000000000000000000
 
 specs=()
 release_tags=()
+pushes_with_release=()
 while [ $# -gt 0 ]; do
   case $1 in
     --spec)
@@ -48,6 +56,7 @@ while [ $# -gt 0 ]; do
       }
       specs+=("$2")
       release_tags+=("")
+      pushes_with_release+=("")
       shift 2
       ;;
     --release-tags)
@@ -57,6 +66,14 @@ while [ $# -gt 0 ]; do
       fi
       release_tags[${#release_tags[@]} - 1]=$2
       shift 2
+      ;;
+    --compare-pushes-with-release)
+      [ ${#specs[@]} -gt 0 ] || {
+        usage >&2
+        exit 2
+      }
+      pushes_with_release[${#pushes_with_release[@]} - 1]=yes
+      shift
       ;;
     -h | --help)
       usage
@@ -72,6 +89,12 @@ done
   usage >&2
   exit 2
 }
+for i in "${!specs[@]}"; do
+  if [ -n "${pushes_with_release[$i]}" ] && [ -z "${release_tags[$i]}" ]; then
+    echo "${specs[$i]} compares pushes with a release, and names no --release-tags to find one" >&2
+    exit 2
+  fi
+done
 
 # The commit the event names as the base, or nothing where it names none.
 event_base() {
@@ -98,10 +121,16 @@ have_commit() {
   }
 }
 
-# The newest tag matching a glob, fetched, or nothing where none matches.
+# The newest tag matching a glob, fetched, or nothing where none matches. It
+# runs inside a command substitution, where errexit is off, so each step's
+# failure is tested here.
 newest_release() {
-  local tag
-  tag=$(git ls-remote --tags --refs origin "refs/tags/$1" | cut -f2 | sed 's|^refs/tags/||' | sort -V | tail -1)
+  local refs tag
+  refs=$(git ls-remote --tags --refs origin "refs/tags/$1") || {
+    echo "listing the tags on origin failed, so no tag matching $1 can be compared" >&2
+    return 1
+  }
+  tag=$(printf '%s\n' "$refs" | cut -f2 | sed 's|^refs/tags/||' | sort -V | tail -1)
   [ -n "$tag" ] || return 0
   if ! git cat-file -e "refs/tags/$tag^{commit}" 2>/dev/null; then
     git fetch --quiet --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag" || {
@@ -118,10 +147,11 @@ levels=$scratch/severity-levels
 printf '%s\n' 'api-operation-id-removed ERR' 'request-property-removed ERR' >"$levels"
 
 base=
+in_actions=
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  in_actions=yes
   base=$(event_base)
   [ "$base" != "$no_commit" ] || base=
-  [ -z "$base" ] || have_commit "$base"
 else
   base=${PRE_COMMIT_FROM_REF:-HEAD}
   if ! git rev-parse --quiet --verify "$base^{commit}" >/dev/null; then
@@ -134,6 +164,9 @@ status=0
 for i in "${!specs[@]}"; do
   spec=${specs[$i]}
   against=$base
+  if [ -n "$in_actions" ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ -n "${pushes_with_release[$i]}" ]; then
+    against=
+  fi
   if [ -z "$against" ]; then
     if [ -z "${release_tags[$i]}" ]; then
       echo "this run names no base commit, and $spec declares no release tags, so no breaking change is checked"
@@ -144,9 +177,20 @@ for i in "${!specs[@]}"; do
       echo "no tag matches ${release_tags[$i]}, so no breaking change to $spec is checked"
       continue
     fi
+  else
+    have_commit "$against"
   fi
   if ! git cat-file -e "$against:$spec" 2>/dev/null; then
     echo "$against holds no $spec, so no breaking change is checked"
+    continue
+  fi
+  if [ ! -f "$spec" ]; then
+    echo "$spec is missing, so each reader of its copy at $against breaks" >&2
+    status=1
+    continue
+  fi
+  if git diff --quiet "$against" -- "$spec"; then
+    echo "$spec matches its copy at $against"
     continue
   fi
   copy=$scratch/$i-${spec##*/}

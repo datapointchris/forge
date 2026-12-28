@@ -74,7 +74,8 @@ func TestPreCommitApplyThenPlanIsClean(t *testing.T) {
 
 // pre-commit runs a local hook's entry only where it is executable, and the
 // next look has to read forge's own script back as its own rather than as a
-// hand-written copy.
+// hand-written copy. A hand-started release whose head commit leaves the
+// document alone runs the hook too, so the hook runs on every run.
 func TestPreCommitWritesTheOpenAPIScriptExecutableAndReadsItBackAsCurrent(t *testing.T) {
 	ctx := t.Context()
 	declared := stacks("go")
@@ -94,7 +95,7 @@ func TestPreCommitWritesTheOpenAPIScriptExecutableAndReadsItBackAsCurrent(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"entry: " + precommit.OpenAPIBreakingScript, `args: ["--spec", "openapi.json", "--release-tags", "client/v*"]`} {
+	for _, want := range []string{"entry: " + precommit.OpenAPIBreakingScript, `args: ["--spec", "openapi.json", "--release-tags", "client/v*"]`, "always_run: true"} {
 		if !strings.Contains(string(written), want) {
 			t.Errorf("the config lacks %q:\n%s", want, written)
 		}

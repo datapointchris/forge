@@ -544,6 +544,8 @@ top-level `owner`.
   repo's env file interpolates, merged as Compose merges them. Its `openapi_specs` lists each
   OpenAPI document that readers import, as a `path` with an optional `release_tags` glob. The
   `openapi-breaking` hook fails a change that breaks a reader of the document's copy at the base.
+  An entry's `compare_pushes_with_release` compares a push with the newest of those tags, rather
+  than the commit the push moved from.
 - `binary` names the command a repo installs, where `forge cli` cannot read it out of the repo.
 - `description` is what `fleet info --detailed` prints under the repo's name.
 

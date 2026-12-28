@@ -925,7 +925,7 @@ var integrationStacks = []struct {
 	}},
 	{"openapi-specs", &config.Toolchain{
 		Components:   []config.Component{{Stack: "go", Dir: "."}},
-		OpenAPISpecs: []config.OpenAPISpec{{Path: "openapi.json", ReleaseTags: "client/v*"}, {Path: "daemon/openapi.json"}},
+		OpenAPISpecs: []config.OpenAPISpec{{Path: "openapi.json"}, {Path: "daemon/openapi.json", ReleaseTags: "v*", ComparePushesWithRelease: true}},
 	}},
 	{"empty", detected()},
 }

@@ -581,7 +581,7 @@ func Generate(
 	if composeArgs != "" {
 		dirs[composeCategory] = []string{"."}
 	}
-	openAPIArgs, openAPIFiles, err := openAPISpecs(declared)
+	openAPIArgs, err := openAPISpecs(declared)
 	if err != nil {
 		return "", err
 	}
@@ -630,7 +630,6 @@ func Generate(
 			"{{compose_project_files}}", composeFiles,
 			"{{openapi_breaking_script}}", OpenAPIBreakingScript,
 			"{{openapi_specs}}", openAPIArgs,
-			"{{openapi_spec_files}}", openAPIFiles,
 		).Replace(renderForDirs(b, dirs[categoryMap[b.Name]], clis))
 		content := manifest.ApplyPreCommitPins(StripHooksFromBlock(rendered, customIDs))
 		content = dropEmptyRepoEntries(content)
@@ -735,32 +734,38 @@ const openAPICategory = "openapi"
 const OpenAPIBreakingScript = "tools/openapi-breaking"
 
 // openAPISpecs renders the declared OpenAPI documents as the openapi-breaking
-// hook's args, a --spec for each with its --release-tags after it, and as the
-// files pattern matching each document and the script that compares them.
+// hook's args: a --spec for each, with its --release-tags and
+// --compare-pushes-with-release after it.
 //
 // Two entries naming one path would compare it twice, perhaps against two tag
-// families, so a repeat is refused rather than collapsed.
-func openAPISpecs(declared *config.Toolchain) (args, files string, err error) {
+// families, so a repeat is refused rather than collapsed. A push compared with
+// a release needs a glob to find one, so the flag without release_tags is
+// refused too.
+func openAPISpecs(declared *config.Toolchain) (string, error) {
 	if len(declared.OpenAPISpecs) == 0 {
-		return "", "", nil
+		return "", nil
 	}
 	var words, paths []string
 	for i, spec := range declared.OpenAPISpecs {
 		if spec.Path == "" {
-			return "", "", fmt.Errorf("openapi_specs entry %d names no path", i+1)
+			return "", fmt.Errorf("openapi_specs entry %d names no path", i+1)
 		}
-		quoted := regexp.QuoteMeta(spec.Path)
-		if slices.Contains(paths, quoted) {
-			return "", "", fmt.Errorf("openapi_specs names %s twice", spec.Path)
+		if slices.Contains(paths, spec.Path) {
+			return "", fmt.Errorf("openapi_specs names %s twice", spec.Path)
 		}
-		paths = append(paths, quoted)
+		if spec.ComparePushesWithRelease && spec.ReleaseTags == "" {
+			return "", fmt.Errorf("openapi_specs entry for %s sets compare_pushes_with_release and names no release_tags", spec.Path)
+		}
+		paths = append(paths, spec.Path)
 		words = append(words, strconv.Quote("--spec"), strconv.Quote(spec.Path))
 		if spec.ReleaseTags != "" {
 			words = append(words, strconv.Quote("--release-tags"), strconv.Quote(spec.ReleaseTags))
 		}
+		if spec.ComparePushesWithRelease {
+			words = append(words, strconv.Quote("--compare-pushes-with-release"))
+		}
 	}
-	paths = append(paths, regexp.QuoteMeta(OpenAPIBreakingScript))
-	return "[" + strings.Join(words, ", ") + "]", "^(" + strings.Join(paths, "|") + ")$", nil
+	return "[" + strings.Join(words, ", ") + "]", nil
 }
 
 // GetExistingHookIDs extracts all hook IDs from an existing config.

@@ -75,8 +75,8 @@ type HookScript struct {
 // clone, so the script is committed to the repo rather than read from a path
 // outside it.
 //
-// None is among the files that widen CI's hooks job to every file, because its
-// hook's files names it, and that hook is the only one whose result it moves.
+// None is among the files that widen CI's hooks job to every file. Its hook
+// runs on every run, and that hook is the only one whose result it moves.
 // pre-commit runs an entry only where it is executable, and the file-checks
 // block refuses a file with a shebang that is not, so each is written 0755.
 var HookScripts = []HookScript{

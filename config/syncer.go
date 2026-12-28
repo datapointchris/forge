@@ -174,6 +174,11 @@ type OpenAPISpec struct {
 	// hand-started release does, the newest of them stands in. Empty means such
 	// a run compares nothing.
 	ReleaseTags string `json:"release_tags,omitempty" yaml:"release_tags,omitempty"`
+	// ComparePushesWithRelease compares a push with the newest of ReleaseTags
+	// rather than the commit the push moved from. It suits a repo whose push
+	// releases the document, because a push compared with the one before it
+	// passes a break that the run before refused.
+	ComparePushesWithRelease bool `json:"compare_pushes_with_release,omitempty" yaml:"compare_pushes_with_release,omitempty"`
 }
 
 // ComposeProject is one `docker compose --env-file <EnvFile> -f <file>...`,

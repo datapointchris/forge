@@ -15,7 +15,8 @@ import (
 // HEAD, a pull request with its merge's first parent, a push with the commit it
 // moved from, and a hand-started run with the newest release tag. A stand-in
 // oasdiff records the copy it was handed as the base, so each case reads which
-// commit the script compared against.
+// commit the script compared against. Each case edits the checkout's document,
+// because a document matching its base copy is not compared.
 func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 	script, err := filepath.Abs(filepath.Join("..", "pre-commit", "scripts", "openapi-breaking"))
 	if err != nil {
@@ -83,11 +84,15 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A url rewrite sends origin to a path holding no repo, as an outage does.
+	unreachableOrigin := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url." + filepath.Join(dir, "no-origin") + ".insteadOf", "GIT_CONFIG_VALUE_0=" + repo}
+
 	cases := []struct {
 		name     string
 		head     string
 		env      []string
 		args     []string
+		deleted  bool
 		wantBase string
 		wantExit int
 	}{
@@ -99,6 +104,9 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 		{name: "a hand-started run compares nothing without release tags", head: tip, env: []string{"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=workflow_dispatch"}, args: []string{"--spec", "openapi.json"}},
 		{name: "a base holding no document compares nothing", head: tip, env: []string{"PRE_COMMIT_FROM_REF=" + empty}},
 		{name: "a breaking change fails the run", head: tip, env: []string{"OASDIFF_EXIT=1"}, wantBase: "v3", wantExit: 1},
+		{name: "a push in a repo whose pushes release compares with the newest release", head: tip, env: []string{"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=push", "GITHUB_EVENT_PATH=" + event}, args: []string{"--spec", "openapi.json", "--release-tags", "client/v*", "--compare-pushes-with-release"}, wantBase: "v2"},
+		{name: "a hand-started release fails where origin's tags cannot be listed", head: tip, env: append([]string{"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=workflow_dispatch"}, unreachableOrigin...), wantExit: 1},
+		{name: "a commit deleting the document fails the run", head: tip, deleted: true, wantExit: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,8 +115,16 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 					t.Skip("jq is not on PATH, and a push's base is read with it")
 				}
 			}
-			git("switch", "-q", "--detach", tc.head)
+			git("switch", "-q", "-f", "--detach", tc.head)
 			_ = os.Remove(record)
+			spec := filepath.Join(repo, "openapi.json")
+			if tc.deleted {
+				if err := os.Remove(spec); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(spec, []byte("edited"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			args := tc.args
 			if args == nil {
 				args = []string{"--spec", "openapi.json", "--release-tags", "client/v*"}
