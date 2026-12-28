@@ -29,7 +29,9 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	standIn := "#!/usr/bin/env bash\ncat \"$6\" > \"$OASDIFF_RECORD\"\nexit \"${OASDIFF_EXIT:-0}\"\n"
+	standIn := "#!/usr/bin/env bash\ncat \"$6\" > \"$OASDIFF_RECORD\"\n" +
+		"case \" ${OASDIFF_FAIL_AGAINST:-} \" in *\" $(cat \"$6\") \"*) exit 1 ;; esac\n" +
+		"exit \"${OASDIFF_EXIT:-0}\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "oasdiff"), []byte(standIn), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +92,7 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 	cases := []struct {
 		name     string
 		head     string
+		merging  string
 		env      []string
 		args     []string
 		deleted  bool
@@ -107,6 +110,8 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 		{name: "a push in a repo whose pushes release compares with the newest release", head: tip, env: []string{"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=push", "GITHUB_EVENT_PATH=" + event}, args: []string{"--spec", "openapi.json", "--release-tags", "client/v*", "--compare-pushes-with-release"}, wantBase: "v2"},
 		{name: "a hand-started release fails where origin's tags cannot be listed", head: tip, env: append([]string{"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=workflow_dispatch"}, unreachableOrigin...), wantExit: 1},
 		{name: "a commit deleting the document fails the run", head: tip, deleted: true, wantExit: 1},
+		{name: "a merge passes a break that the merged branch already carries", head: tip, merging: "feature", env: []string{"OASDIFF_FAIL_AGAINST=v3"}, wantBase: "v4"},
+		{name: "a merge fails where it breaks a reader of each parent", head: tip, merging: "feature", env: []string{"OASDIFF_FAIL_AGAINST=v3 v4"}, wantBase: "v4", wantExit: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,6 +121,10 @@ func TestTheOpenAPIScriptComparesWithTheBaseEachRunNames(t *testing.T) {
 				}
 			}
 			git("switch", "-q", "-f", "--detach", tc.head)
+			if tc.merging != "" {
+				git("merge", "-q", "--no-ff", "--no-commit", tc.merging)
+				t.Cleanup(func() { git("merge", "--quit") })
+			}
 			_ = os.Remove(record)
 			spec := filepath.Join(repo, "openapi.json")
 			if tc.deleted {
