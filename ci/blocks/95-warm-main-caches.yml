@@ -4,6 +4,23 @@
       # compiles the tests without running them, which the go job does. A
       # component that fails leaves its part of a cache unfilled, and the
       # components after it still fill theirs.
+
+      # A newer push to main fills the same archives from a newer tree, so a
+      # fill for a commit that main has moved past would only be replaced. Every
+      # step after this one runs only where main is still at this commit, and
+      # the save job pushes only what such a fill packed. Where main's head
+      # cannot be read, the fill runs.
+      - name: Read whether main has moved past this commit
+        id: main-head
+        run: |
+          head="$(git ls-remote origin refs/heads/main | cut -f1)" || head=""
+          if [[ -n "$head" && "$head" != "$GITHUB_SHA" ]]; then
+            echo "::notice::main is at $head, past this commit, so its fill and save are skipped"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install uv
         uses: astral-sh/setup-uv@{{pin}}
         with:

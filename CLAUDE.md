@@ -931,7 +931,9 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   skips that job, so the release never waits for the
   caches. A caller whose call has no caches to fill gets no such job, because its warm job would
   hold a runner and fill nothing. Its `validate` call still names the registry. The call also takes a concurrency group of its own, so it never waits for the validation
-  beside it. The warm job
+  beside it. The warm job first reads main's head. When main has moved past the run's commit, every
+  later step skips. The save job skips too. The newer commit's fill replaces this one, and both jobs
+  end green. Otherwise the warm job
   restores, builds each Go component and compiles its tests, syncs each Python component, installs
   each hook's environment, then packs each archive as a run artifact. Each component is guarded on
   its own, so one that fails leaves the next to fill its part. The save job needs the warm job,

@@ -256,6 +256,9 @@ func startedJobs(t *testing.T, jobs map[string]jobStart, event map[string]any, p
 				if name == AlreadyPassedJob || name == ValidateJob {
 					result["outputs"] = map[string]any{"passed": passed()}
 				}
+				if name == WarmMainCachesJob {
+					result["outputs"] = map[string]any{filledOutput: "true"}
+				}
 			}
 			results[name] = result
 			progressed = true

@@ -512,6 +512,36 @@ func withStepCondition(block, condition string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
+// withAddedStepCondition gives each step of a block the if: condition. Where a
+// step already has one, condition goes ahead of it, joined by &&. It is for a
+// condition that every step needs before its own can matter, such as a job's
+// precheck.
+func withAddedStepCondition(block, condition string) string {
+	lines := strings.Split(block, "\n")
+	var out []string
+	for i, line := range lines {
+		out = append(out, line)
+		if !stepStartRE.MatchString(line) {
+			continue
+		}
+		own := -1
+		for j := i + 1; j < len(lines) && !stepStartRE.MatchString(lines[j]) && strings.TrimSpace(lines[j]) != ""; j++ {
+			if strings.HasPrefix(lines[j], "        if:") {
+				own = j
+				break
+			}
+		}
+		if own < 0 {
+			out = append(out, "        if: "+interpolated(condition))
+			continue
+		}
+		existing := strings.TrimSpace(strings.TrimPrefix(lines[own], "        if:"))
+		existing = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(existing, "${{"), "}}"))
+		lines[own] = "        if: " + interpolated(joinConditions(condition, existing))
+	}
+	return strings.Join(out, "\n")
+}
+
 // eachDirectory rewrites each step of a setup block whose working-directory is
 // {{dir}} to run its script in every one of stack's component directories in
 // turn, each in a group of the log. Any other step is left as it is.

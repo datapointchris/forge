@@ -61,6 +61,16 @@ const (
 	// mainCachesOnly holds where the caller asks for the main scope's caches
 	// alone.
 	mainCachesOnly = "inputs." + MainCachesOnlyInput
+	// mainHeadStep opens the WarmMainCachesJob block, and reads whether main
+	// has moved past the run's commit.
+	mainHeadStep   = "Read whether main has moved past this commit"
+	mainHeadOutput = "steps.main-head.outputs.current"
+	// mainHeadCurrent holds in WarmMainCachesJob where main is still at the
+	// run's commit, so its fill is the newest.
+	mainHeadCurrent = mainHeadOutput + " == 'true'"
+	// filledOutput is WarmMainCachesJob's output that mainHeadCurrent held,
+	// so SaveMainCachesJob pushes only what a newest fill packed.
+	filledOutput = "filled"
 )
 
 // cachedTool is one cache archive a job restores or saves, and the condition
@@ -352,7 +362,11 @@ func mainCacheJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout strin
 	if err != nil {
 		return nil, err
 	}
-	builds, pack, err := toolStep(stripDescription(warmBlock), WarmMainCachesJob)
+	head, warmSteps, _ := splitAtStep(stripDescription(warmBlock), func(line string) bool { return line != "      - name: "+mainHeadStep })
+	if !strings.Contains(head, "      - name: "+mainHeadStep) {
+		return nil, fmt.Errorf("the %s block opens on no step named %q", WarmMainCachesJob, mainHeadStep)
+	}
+	builds, pack, err := toolStep(warmSteps, WarmMainCachesJob)
 	if err != nil {
 		return nil, err
 	}
@@ -392,6 +406,8 @@ func mainCacheJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout strin
 		"    runs-on: " + interpolated(noContainerRunsOn),
 		"    timeout-minutes: 60",
 		"    continue-on-error: true",
+		"    outputs:",
+		"      " + filledOutput + ": " + interpolated(mainHeadOutput),
 		"    permissions:",
 	}
 	lines = append(lines, permissionLines(workflowScopes, "      ", false)...)
@@ -401,13 +417,14 @@ func mainCacheJobs(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout strin
 		checkout,
 		"",
 		"      # generated:"+WarmMainCachesJob,
-		indentComment(manifest.ApplyAll(joinSteps(restores, goSetup, builds, packs))),
+		indentComment(manifest.ApplyAll(joinSteps(head, withAddedStepCondition(joinSteps(restores, goSetup, builds, packs), mainHeadCurrent)))),
 		"",
 		fmt.Sprintf("  %s:", SaveMainCachesJob),
 		fmt.Sprintf("    name: %q", blockTitle(saveBlock)),
 		"    needs: "+WarmMainCachesJob,
-		"    # It pushes whatever the warm job packed, however that job ended.",
-		"    if: "+interpolated("!"+canceledCheck+" && "+mainCachesOnly+" && "+registryGiven+" && "+onMain),
+		"    # It pushes whatever the warm job packed, however that job ended, where",
+		"    # main was still at the run's commit when the warm job started.",
+		"    if: "+interpolated("!"+canceledCheck+" && "+mainCachesOnly+" && "+registryGiven+" && "+onMain+" && needs."+WarmMainCachesJob+".outputs."+filledOutput+" == 'true'"),
 		"    runs-on: "+interpolated(noContainerRunsOn),
 		"    timeout-minutes: 30",
 		"    continue-on-error: true",
