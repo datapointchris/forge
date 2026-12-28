@@ -17,7 +17,11 @@ Compares each OpenAPI document with its copy at the base, and fails on any
 change that `oasdiff breaking --fail-on ERR` reports. A removed operation id and
 a removed request property count as errors, because a generated client names
 each call after its operation id, and an API refusing unknown fields refuses a
-reader that still sends one.
+reader that still sends one. An optional property added to an answer counts as
+information, even where the answer's schema sets additionalProperties to false.
+A generated client decodes an answer and drops a key its type lacks. Ranked as
+an error, every added answer field would fail a repo whose server closes its
+answer schemas so that its own tests catch an undeclared key.
 
 In GitHub Actions the event names the base. A pull request's run checks out its
 merge commit, whose first parent is the base branch as GitHub merged it. A
@@ -150,7 +154,7 @@ newest_release() {
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 levels=$scratch/severity-levels
-printf '%s\n' 'api-operation-id-removed ERR' 'request-property-removed ERR' >"$levels"
+printf '%s\n' 'api-operation-id-removed ERR' 'request-property-removed ERR' 'response-optional-property-added INFO' >"$levels"
 
 base=
 merged_in=
