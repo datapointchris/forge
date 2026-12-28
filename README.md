@@ -589,7 +589,8 @@ Beyond the repos and directories it acts on, forge keeps these on the machine:
 - `$XDG_CACHE_HOME/forge/` holds what a run rebuilds: the throwaway clones that `lint` and `pins`
   make, and the bare index for each maintained directory.
 - `$XDG_DATA_HOME/forge/cli-surface/` holds each `cli snapshot`, numbered. Nothing is pruned.
-- `$XDG_DATA_HOME/forge/stats.jsonl` gets one line per die each time `check`, `plan` or `apply`
-  runs, under either noun. `forge dies stats` reads it.
+- `$XDG_STATE_HOME/forge/stats.jsonl` gets one line per die each time `check`, `plan` or `apply`
+  runs, under either noun. `forge dies stats` reads it. A log still under `$XDG_DATA_HOME/forge/`
+  is moved there the first time forge looks for it.
 - `$XDG_STATE_HOME/forge/autoupdate-<machine>.json` records the last update check: when it ran, the
   latest version it found, and any error.

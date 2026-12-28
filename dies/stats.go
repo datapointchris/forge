@@ -13,15 +13,38 @@ import (
 	"github.com/datapointchris/goclikit/timewindow"
 )
 
-// StatsPath is the run log under forge's data directory, which `dies stats`
+// StatsPath is the run log under forge's state directory, which `dies stats`
 // reads and every check, plan and apply appends to.
+//
+// A log kept under forge's data directory holds history found nowhere else,
+// so where the state directory has no log yet, that one is moved into place.
 func StatsPath() (string, error) {
-	dir, err := config.DataDir()
+	dir, err := config.StateDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "stats.jsonl"), nil
+	path := filepath.Join(dir, statsFile)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		return path, nil
+	}
+	dataDir, err := config.DataDir()
+	if err != nil {
+		return path, nil
+	}
+	misplaced := filepath.Join(dataDir, statsFile)
+	if _, err := os.Stat(misplaced); err != nil {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("creating state directory: %w", err)
+	}
+	if err := os.Rename(misplaced, path); err != nil {
+		return "", fmt.Errorf("moving the run log from %s to %s: %w", misplaced, path, err)
+	}
+	return path, nil
 }
+
+const statsFile = "stats.jsonl"
 
 type RunRecord struct {
 	Die       string            `json:"die"`

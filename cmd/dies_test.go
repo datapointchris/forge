@@ -16,6 +16,7 @@ import (
 // a match carries the die's run count.
 func TestDiesSearchJSONIsAlwaysAList(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Cleanup(func() { diesSearchJSON = false })
 	statsPath, err := dies.StatsPath()
 	if err != nil {
@@ -45,6 +46,7 @@ func TestDiesSearchJSONIsAlwaysAList(t *testing.T) {
 // reachable under the name it ran as.
 func TestDiesStatsRefusesANameThatMatchesNothing(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	statsPath, err := dies.StatsPath()
 	if err != nil {
 		t.Fatal(err)

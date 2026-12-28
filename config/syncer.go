@@ -22,6 +22,20 @@ func DataDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "forge"), nil
 }
 
+// StateDir is forge's own XDG state directory: $XDG_STATE_HOME/forge, or
+// ~/.local/state/forge where that is unset. Run history goes here: forge
+// writes it, nobody edits it, and it is not a database forge answers from.
+func StateDir() (string, error) {
+	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
+		return filepath.Join(dir, "forge"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".local", "state", "forge"), nil
+}
+
 // DefaultReposPath is where the registry lives on a machine that says nothing
 // about it, in forge's own data directory.
 //
