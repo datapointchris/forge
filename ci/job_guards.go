@@ -58,17 +58,13 @@ func jobGuard(needs []string, own string) string {
 // GitHub's implicit success() would skip the job wherever AlreadyPassedJob
 // skipped, as on every pull request. So where own names no status function,
 // the guard opens with the negated canceledCheck and requires each other
-// need's success itself, as success() would. Behind ValidateJob it requires
-// that job's success too, because the job follows the validation. Where own
-// names a status function, that function decides. Each of also is a term of
-// forge's own after the gate's.
+// need's success itself, as success() would. Where own names a status
+// function, that function decides. Each of also is a term of forge's own
+// after the gate's.
 func guardBehind(gate string, needs []string, own string, also ...string) string {
 	terms := append([]string{"(" + DraftGuard + ")", notAlreadyPassed(gate)}, also...)
 	if !statusFunctionRE.MatchString(own) {
 		terms = append([]string{"!" + canceledCheck}, terms...)
-		if gate == ValidateJob {
-			needs = append([]string{gate}, needs...)
-		}
 		for _, need := range needs {
 			terms = append(terms, "needs."+need+".result == 'success'")
 		}
@@ -111,15 +107,17 @@ const guardMarker = "# forge guard: the job's own condition is the last term"
 // forge wrote, so it holds when DraftGuard changes.
 var unmarkedGuards = []string{"github.event_name != 'pull_request' || !github.event.pull_request.draft"}
 
-// guardCustomJobs gives each job in an after:all section the guard behind gate,
-// and gate among its needs, in place of an AlreadyPassedJob that an earlier
-// generation named there. A one-line `if:` becomes guardMarker and the guard
-// joined to the job's own condition. A guard forge wrote before is replaced,
-// and a job already holding the current one is left alone, so a regeneration
-// settles. A multi-line `if:`, a `needs:` in a shape other than a name or a
-// list of names, or a section that does not parse as jobs, is returned as
-// written.
-func guardCustomJobs(section, gate string) string {
+// guardCustomJobs gives each job in an after:all section the guard behind the
+// caller's AlreadyPassedJob, with also among forge's terms, and that job among
+// its needs, in place of a ValidateJob that an earlier generation named there.
+// So the section's jobs start beside the validate call rather than after it. A
+// one-line `if:` becomes guardMarker and the guard joined to the job's own
+// condition. A guard forge wrote before is replaced, and a job already holding
+// the current one is left alone, so a regeneration settles. A multi-line
+// `if:`, a `needs:` in a shape other than a name or a list of names, or a
+// section that does not parse as jobs, is returned as written.
+func guardCustomJobs(section string, also ...string) string {
+	gate := AlreadyPassedJob
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(section), &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return section
@@ -152,7 +150,7 @@ func guardCustomJobs(section, gate string) string {
 		if _, value := mappingEntry(job, "needs"); value == nil {
 			needsLine = "\n" + indent + "needs: " + gate
 		}
-		text := indent + "if: " + guardBehind(gate, needs, own) + comment
+		text := indent + "if: " + guardBehind(gate, needs, own, also...) + comment
 		marker := indent + guardMarker + "\n"
 		switch {
 		case condition == nil:
@@ -184,9 +182,9 @@ type lineEdit struct {
 	text    string
 }
 
-// gateNeed reads a custom job's needs, without gate and without an
-// AlreadyPassedJob that an earlier generation named in gate's place, and the
-// edit that names gate in that `needs:`. A job with no `needs:` gets none here,
+// gateNeed reads a custom job's needs, without gate and without a ValidateJob
+// that an earlier generation named in gate's place, and the edit that names
+// gate in that `needs:`. A job with no `needs:` gets none here,
 // because the guard's edit writes the line. ok is false for a shape that cannot
 // take the name: anything but one name, a flow list on one line, or a block
 // list of names.
@@ -213,7 +211,7 @@ func gateNeed(job *yaml.Node, lines []string, indent, gate string) (needs []stri
 		switch item.Value {
 		case gate:
 			listed = true
-		case AlreadyPassedJob:
+		case ValidateJob:
 			replaced = item
 		default:
 			needs = append(needs, item.Value)

@@ -609,18 +609,17 @@ func TestAnAfterSectionStopsAtTheNextJob(t *testing.T) {
 // after:all is the section a job key does not terminate. It is appended below
 // the last job rather than among a job's steps, so a whole hand-written job is
 // its content — a repo whose deploy suite lives in one carries it that way. Its
-// jobs gain the guard and the need on the validate job once, joined to their
-// own condition and needs, and a regeneration leaves them as they are. A guard
-// that forge wrote before is replaced, not joined, whether it carries the
-// marker or not, and whatever its terms said.
+// jobs gain the guard and the need on the caller's already-passed job once,
+// joined to their own condition and needs, and a regeneration leaves them as
+// they are. A guard that forge wrote before is replaced, not joined, whether
+// it carries the marker or not, and whatever its terms said.
 func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 	runner := string(hostedRunner(t))
 	job := func(name string, header ...string) string {
 		return "  " + name + ":\n" + strings.Join(header, "") + "    runs-on: " + runner + "\n    steps:\n      - run: " + name
 	}
 	marker := "    " + guardMarker + "\n"
-	notPassed := "(" + DraftGuard + ") && needs.validate.outputs.passed != 'true'"
-	passed := " && needs.validate.result == 'success'"
+	notPassed := "(" + DraftGuard + ") && needs." + AlreadyPassedJob + ".outputs.passed != 'true'"
 	section := func(pyinfra, site, deploy, report []string) string {
 		return "# > custom:after:all - the deploy suite\n" + strings.Join([]string{
 			job("pyinfra", pyinfra...), job("site", site...), job("deploy", deploy...), job("report", report...),
@@ -631,10 +630,10 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 		[]string{"    needs: pyinfra  # after the suite\n"},
 		[]string{"    if: always()\n", "    needs:\n", "      - pyinfra\n"})
 	guarded := section(
-		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + passed + " }}\n", "    needs: validate\n"},
-		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + passed + " && (github.event_name == 'pull_request') }} # previews only\n", "    needs: validate\n"},
-		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + passed + " && needs.pyinfra.result == 'success' }}\n", "    needs: [pyinfra, validate] # after the suite\n"},
-		[]string{marker, "    if: ${{ " + notPassed + " && (always()) }}\n", "    needs:\n", "      - pyinfra\n", "      - validate\n"})
+		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + " }}\n", "    needs: " + AlreadyPassedJob + "\n"},
+		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + " && (github.event_name == 'pull_request') }} # previews only\n", "    needs: " + AlreadyPassedJob + "\n"},
+		[]string{marker, "    if: ${{ !" + canceledCheck + " && " + notPassed + " && needs.pyinfra.result == 'success' }}\n", "    needs: [pyinfra, " + AlreadyPassedJob + "] # after the suite\n"},
+		[]string{marker, "    if: ${{ " + notPassed + " && (always()) }}\n", "    needs:\n", "      - pyinfra\n", "      - " + AlreadyPassedJob + "\n"})
 	unmarked := unmarkedGuards[0]
 	drafted := section(
 		[]string{"    if: " + unmarked + "\n"},
@@ -657,10 +656,10 @@ func TestAnAfterAllSectionKeepsItsWholeJobAndGainsTheGuardOnce(t *testing.T) {
 	if second := generate(precommit.ExtractCustomSections(first)); second != first {
 		t.Error("regenerating from the guarded section must be a no-op")
 	}
-	if got := guardCustomJobs(drafted, ValidateJob); got != guarded {
+	if got := guardCustomJobs(drafted); got != guarded {
 		t.Errorf("the draft guard forge wrote before stays beside the current one:\n%s", got)
 	}
-	if got := guardCustomJobs(respelled, ValidateJob); got != guarded {
+	if got := guardCustomJobs(respelled); got != guarded {
 		t.Errorf("a marked guard whose terms changed stays beside the current one:\n%s", got)
 	}
 }
@@ -780,7 +779,8 @@ func TestACustomSectionTakesTheDeclaredPins(t *testing.T) {
 // that holds a before: step, with an after: step on the stack's own job. The
 // validate job calls the declared release and is passed every stack, because
 // only the Go job stays whole in the caller. The after: step runs in a job of
-// its own that waits for validate, as the after:all job does. The hooks job
+// its own beside validate, behind the caller's already-passed job, as the
+// after:all job does. The hooks job
 // goes to the call wherever another Go component lets the shared hooks job set
 // Go up. On a self-hosted runner the kept Go job opens with the main scope's
 // restores, through the repository variable and at the release validate calls.
@@ -842,7 +842,7 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 			category := precommit.StackToCategory(stack)
 			hasJob := slices.Contains(withJobs, category)
 			hooksLeave := category == config.StackGo
-			for job, want := range map[string]bool{"go": true, "e2e": true, stackJob: false, AfterJobName(stackJob): hasJob, HooksJob: !hooksLeave, AfterJobName(HooksJob): hooksLeave} {
+			for job, want := range map[string]bool{"go": true, "e2e": true, AlreadyPassedJob: true, stackJob: false, AfterJobName(stackJob): hasJob, HooksJob: !hooksLeave, AfterJobName(HooksJob): hooksLeave} {
 				if _, ok := parsed.Jobs[job]; ok != want {
 					t.Errorf("the caller holds a %s job: %v, want %v\n%s", job, ok, want, workflow)
 				}
@@ -860,8 +860,8 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 				t.Errorf("the kept hooks job does not run its after: section:\n%s", jobSteps(workflow, HooksJob))
 			}
 			for _, job := range []string{"e2e", AfterJobName(stackJob), AfterJobName(HooksJob)} {
-				if got, ok := parsed.Jobs[job]; ok && !slices.Equal(got.Needs, []string{ValidateJob}) {
-					t.Errorf("the %s job needs %v, want only %s", job, got.Needs, ValidateJob)
+				if got, ok := parsed.Jobs[job]; ok && !slices.Equal(got.Needs, []string{AlreadyPassedJob}) {
+					t.Errorf("the %s job needs %v, want only %s", job, got.Needs, AlreadyPassedJob)
 				}
 			}
 			if hasJob {
