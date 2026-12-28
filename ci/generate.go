@@ -712,16 +712,18 @@ func (call *callComponents) add(c declaredComponent, owns []Runner, uvPython str
 
 // DockerChecks are what a repo's validation runs on a Docker daemon beside its
 // components: its dev stack's smoke and each image its release builds. The
-// registry declares both, and the shared workflow runs them.
+// registry declares both, ReleaseImageBuilds reads each image from its release
+// job, and the shared workflow runs them.
 type DockerChecks struct {
 	StackSmoke  *config.StackSmoke
-	ImageBuilds []config.ImageBuild
+	ImageBuilds []ImageBuild
 }
 
 // sharedStackSmoke is a stack smoke as the shared workflow's stack-smoke input
-// reads it.
+// reads it. EnvFiles is comma-separated, the list COMPOSE_ENV_FILES takes.
 type sharedStackSmoke struct {
 	ComposeFile string `json:"compose-file"`
+	EnvFiles    string `json:"env-files,omitempty"`
 	Command     string `json:"command,omitempty"`
 	Playwright  string `json:"playwright,omitempty"`
 }
@@ -733,31 +735,32 @@ type sharedImageBuild struct {
 	Context   string `json:"context"`
 	File      string `json:"file,omitempty"`
 	Target    string `json:"target,omitempty"`
+	Platforms string `json:"platforms,omitempty"`
+	CacheRef  string `json:"cache-ref,omitempty"`
 	BuildArgs string `json:"build-args,omitempty"`
 }
 
 // inputs are d as the validate call's with: lines. A stack smoke naming no
-// compose file, and an image naming no registry path, are refused, because
-// neither says what its job would start or which cache it would read.
+// compose file is refused, because it does not say what its job would start.
 func (d DockerChecks) inputs() ([]string, error) {
 	var lines []string
 	if smoke := d.StackSmoke; smoke != nil {
 		if smoke.ComposeFile == "" {
 			return nil, fmt.Errorf("stack_smoke names no compose_file; expected the dev stack's compose file, from the repo root")
 		}
-		lines = append(lines, "      "+StackSmokeInput+": "+yamlSingleQuoted(jsonOf(sharedStackSmoke{smoke.ComposeFile, smoke.Command, smoke.Playwright})))
+		lines = append(lines, "      "+StackSmokeInput+": "+yamlSingleQuoted(jsonOf(sharedStackSmoke{
+			ComposeFile: smoke.ComposeFile, EnvFiles: strings.Join(smoke.EnvFiles, ","),
+			Command: smoke.Command, Playwright: smoke.Playwright,
+		})))
 	}
 	if len(d.ImageBuilds) == 0 {
 		return lines, nil
 	}
 	images := make([]sharedImageBuild, 0, len(d.ImageBuilds))
-	for i, build := range d.ImageBuilds {
-		if build.Image == "" {
-			return nil, fmt.Errorf("image_builds entry %d names no image; expected the registry path its release pushes to, with no tag", i+1)
-		}
+	for _, build := range d.ImageBuilds {
 		images = append(images, sharedImageBuild{
-			Image: build.Image, Context: workspacePath(build.Context), File: build.File,
-			Target: build.Target, BuildArgs: strings.Join(build.BuildArgs, "\n"),
+			Image: build.Image, Context: workspacePath(build.Context), File: build.File, Target: build.Target,
+			Platforms: build.Platforms, CacheRef: build.CacheRef, BuildArgs: strings.Join(build.BuildArgs, "\n"),
 		})
 	}
 	return append(lines, "      "+ImageBuildsInput+": "+yamlSingleQuoted(jsonOf(images))), nil

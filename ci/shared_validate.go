@@ -56,11 +56,10 @@ const StackSmokeJob = "stack-smoke"
 // builds, without a push.
 const ImageBuildJob = "image-build"
 
-// imageBuildWorkflow is the workflow ImageBuildJob calls. A $/ reference names
-// the repository and commit of the workflow that holds it, where ./ would name
-// the caller's. So a caller pinning a release of this workflow runs the image
-// build of that same release.
-const imageBuildWorkflow = "$/.github/workflows/image-build.yml"
+// imageBuildDefaultPlatforms is image-build.yml's own default platforms. A
+// called workflow reads an input passed empty as empty, so ImageBuildJob
+// passes the default where the release job names no platforms.
+const imageBuildDefaultPlatforms = "linux/amd64"
 
 // Conditions and runners the DockerChecks jobs share. A caller that leaves
 // image-builds at its default, or empties it, names no image.
@@ -79,8 +78,8 @@ func sharedInputs(stacks, jobs, setups []string) []sharedInput {
 		{name: "stacks", required: true, description: `The repo's stacks as a JSON array, each named by the block category that lints it, among ` + listed(stacks) + `. ` + listed(jobs) + ` each run a job. ` + listed(setups) + ` set themselves up in the hooks job.`},
 		{name: "components", defaultValue: "{}", description: `A JSON object keyed by stack. Each value lists that stack's components, each as {"dir": ".", "runs-on": [...], "uv-python": "3.13"}. dir is the component's directory from the repo root, "." at the root. runs-on is the component's own labels, in place of the runs-on input. uv-python is a python component's own Python, in place of the uv-python input. A component listed twice with different runs-on runs on each, as a swift package runs on macOS and Linux.`},
 		{name: "hooks", defaultValue: "[]", description: `The pre-commit hook ids the hooks job runs, as a JSON array. The hooks job is skipped where it is empty.`},
-		{name: StackSmokeInput, defaultValue: "", description: `The dev stack the ` + StackSmokeJob + ` job drives, as a JSON object: {"compose-file": "docker-compose.dev.yml", "command": "curl -fsS http://localhost:8080/", "playwright": "web"}. compose-file is the stack's compose file from the repo root, which docker compose up --build --wait starts. command runs under bash from the repo root once every service is healthy. playwright is the directory holding a Playwright project, whose suite runs in Playwright's image at the release its package-lock.json locks. Each of command and playwright runs where it is given, in that order. Empty runs no stack smoke.`},
-		{name: ImageBuildsInput, defaultValue: "[]", description: `The images the caller's release builds, as a JSON array, each built without a push by image-build.yml at this workflow's own commit: {"image": "ghcr.io/<owner>/<name>", "context": ".", "file": "Dockerfile", "target": "production", "build-args": "NAME=value"}. image is the registry path the release pushes to, whose layer cache the build reads. context, file, target and build-args are image-build.yml's inputs, with one NAME=value a line. The ` + ImageBuildJob + ` job is skipped where it is empty.`},
+		{name: StackSmokeInput, defaultValue: "", description: `The dev stack the ` + StackSmokeJob + ` job drives, as a JSON object: {"compose-file": "docker-compose.dev.yml", "env-files": "tests/testing.env", "command": "curl -fsS http://localhost:8080/", "playwright": "web"}. compose-file is the stack's compose file from the repo root, which docker compose up --build --wait starts. env-files lists the env files that docker compose reads, from the repo root and separated by commas, as COMPOSE_ENV_FILES takes them. command runs under bash from the repo root once every service is healthy. playwright is the directory holding a Playwright project. Its suite runs in Playwright's image at the release that the directory's package-lock.json locks, or the workspace root's where the directory has none. Each of command and playwright runs where it is given, in that order. Empty runs no stack smoke.`},
+		{name: ImageBuildsInput, defaultValue: "[]", description: `Images the caller's release builds, as a JSON array, each built without a push by ` + ImageBuildWorkflow + `, the release a release job calls: {"image": "ghcr.io/<owner>/<name>", "context": ".", "file": "Dockerfile", "target": "production", "platforms": "linux/amd64", "cache-ref": "ghcr.io/<owner>/<name>:buildcache", "build-args": "NAME=value"}. image is the registry path the release pushes to, whose layer cache the build reads. The other keys are image-build.yml's inputs, with one NAME=value a line in build-args. platforms defaults to ` + imageBuildDefaultPlatforms + `, as image-build.yml's does. The ` + ImageBuildJob + ` job is skipped where it is empty.`},
 		{name: "terraform-cli", defaultValue: "terraform", description: `The binary the terraform job and the terraform hooks run: terraform, or tofu for OpenTofu.`},
 		{name: "uv-python", defaultValue: "", description: `The Python uv runs on in every job, the highest requires-python floor among the python components. Empty leaves uv to choose.`},
 		{name: "runs-on", required: true, description: `The labels every job runs on as a JSON array, unless a component or hooks-runs-on names its own.`},
@@ -492,11 +491,13 @@ func sharedStackSmokeJob(blocksFS fs.FS, manifest *toolchain.Toolchain, checkout
 	}
 	smoke := "fromJSON(inputs." + StackSmokeInput + " || '{}')"
 	settings := []string{
-		"    # A stalled build or a service that never turns healthy fails here",
-		"    # rather than at Actions' six-hour default.",
-		"    timeout-minutes: 30",
+		"    # Each step of the block has a limit of its own. A step past its limit",
+		"    # fails, and the logs still print. This limit catches the setup steps",
+		"    # before Actions' six-hour default does.",
+		"    timeout-minutes: 40",
 		"    env:",
 		"      COMPOSE_FILE: " + interpolated(smoke+".compose-file"),
+		"      COMPOSE_ENV_FILES: " + interpolated(smoke+".env-files"),
 		"      SMOKE_COMMAND: " + interpolated(smoke+".command"),
 		"      PLAYWRIGHT_DIR: " + interpolated(smoke+".playwright"),
 	}
@@ -515,8 +516,8 @@ func sharedImageBuildJob() []string {
 	lines := []string{
 		"",
 		"  # Each image the caller's release builds, built without a push by the",
-		"  # image-build.yml of this workflow's own commit. The build reads the",
-		"  # layer cache the release's push wrote, and writes none.",
+		"  # image-build.yml release that every release job calls. The build reads",
+		"  # the layer cache the release's push wrote, and writes none.",
 		"  " + ImageBuildJob + ":",
 		fmt.Sprintf("    name: %q", "Image "+image("image")+", built without a push"),
 		"    if: " + jobGuard(nil, imageBuildsGiven),
@@ -528,7 +529,7 @@ func sharedImageBuildJob() []string {
 		"    strategy:",
 		"      matrix:",
 		"        image: "+interpolated("fromJSON(inputs."+ImageBuildsInput+")"),
-		"    uses: "+imageBuildWorkflow,
+		"    uses: "+ImageBuildWorkflow,
 		"    with:",
 		"      image: "+image("image"),
 		"      tags: type=raw,value=validate",
@@ -537,6 +538,8 @@ func sharedImageBuildJob() []string {
 		"      context: "+interpolated("matrix.image.context || '.'"),
 		"      file: "+image("file"),
 		"      target: "+image("target"),
+		"      platforms: "+interpolated("matrix.image.platforms || '"+imageBuildDefaultPlatforms+"'"),
+		"      cache-ref: "+image("cache-ref"),
 		"      build-args: "+image("build-args"),
 	)
 	return append(lines, cancelJobLines(ImageBuildJob, interpolated(noContainerRunsOn))...)

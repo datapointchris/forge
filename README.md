@@ -219,8 +219,8 @@ project file, such as `pyproject.toml` or `go.mod`. Where the component's direct
 die holds the workflow back. A missing `.nvmrc` holds it back the same way. A job that cannot start would fail every push.
 
 A repo whose registry entry names a `stack_smoke` gets a `stack-smoke` job, which builds and starts
-its dev stack, drives it and prints its logs. Each image in `image_builds` gets an `image-build`
-job, which builds it with `image-build.yml` and pushes nothing. Both jobs ask for Docker seats on a
+its dev stack, drives it and prints its logs. Each release job named in `image_builds` gets its
+image built in an `image-build` job, by `image-build.yml` with the release job's inputs and no push. Both jobs ask for Docker seats on a
 private repo. The caller grants `packages: read` for the build's cache, beside `contents: read`,
 `actions: write` and `id-token: write`.
 
@@ -553,10 +553,14 @@ top-level `owner`.
   than the commit the push moved from.
 - `toolchain.stack_smoke` gives a repo's dev stack a `stack-smoke` job. Its `compose_file` is the
   stack's compose file from the repo root, which the job starts with `docker compose up --build
-  --wait`. Its optional `command` then runs under bash, and its optional `playwright` directory's
-  suite runs in Playwright's image. The job prints the stack's logs at the end.
-- `toolchain.image_builds` lists each image the release builds, as its `image` path and optional
-  `context`, `file`, `target` and `build_args`. Validation builds each one without a push.
+  --wait`. Its optional `env_files` list the env files Compose reads, from the repo root. Its
+  optional `command` then runs under bash, and its optional `playwright` directory's suite runs in
+  Playwright's image. The job prints the stack's logs at the end.
+- `toolchain.image_builds` names each image the release builds by the release `job` that calls
+  `image-build.yml@v1` for it, in the `workflow` file under `.github/workflows`, `release.yml` by
+  default. Validation builds each one with that job's image, context, Dockerfile, target, platforms
+  and cache, with no push. The entry's optional `build_args` replace the release's, as `NAME=value`
+  lines.
 - `binary` names the command a repo installs, where `forge cli` cannot read it out of the repo.
 - `description` is what `fleet info --detailed` prints under the repo's name.
 

@@ -153,9 +153,10 @@ type Toolchain struct {
 	// page in a browser. Declared, because a repo may keep several compose
 	// files and only one of them is the dev stack.
 	StackSmoke *StackSmoke `json:"stack_smoke,omitempty" yaml:"stack_smoke,omitempty"`
-	// ImageBuilds are the images the repo's release builds. Validation builds
-	// each without a push, so a broken Dockerfile fails the pull request rather
-	// than the release, whose build runs after it has tagged.
+	// ImageBuilds name images the repo's release builds, each by the release
+	// job that builds it. Validation builds each without a push, so a broken
+	// Dockerfile fails the pull request rather than the release, whose build
+	// runs after it has tagged.
 	ImageBuilds []ImageBuild `json:"image_builds,omitempty" yaml:"image_builds,omitempty"`
 }
 
@@ -169,23 +170,29 @@ type StackSmoke struct {
 	// healthy, such as a curl of the stack's published port.
 	Command string `json:"command,omitempty" yaml:"command,omitempty"`
 	// Playwright is the directory, from the repo root, holding the Playwright
-	// project and the package-lock.json that pins @playwright/test. The suite
-	// runs in Playwright's own image at that release.
+	// project. The package-lock.json there, or the workspace root's, pins
+	// @playwright/test, and the suite runs in Playwright's own image at that
+	// release.
 	Playwright string `json:"playwright,omitempty" yaml:"playwright,omitempty"`
+	// EnvFiles are the env files docker compose reads, from the repo root, in
+	// order. A later file's value wins. A compose file that reads a variable
+	// with no default needs one, such as a test secret kept in the repo.
+	EnvFiles []string `json:"env_files,omitempty" yaml:"env_files,omitempty"`
 }
 
-// ImageBuild is one image the release builds, as validation builds it.
+// ImageBuild names one image the release builds, by the release job that
+// builds it. Validation reads that job's image-build.yml call for the image,
+// its context, Dockerfile, target, platforms and cache. So the release stays
+// the one place that says how the image is built.
 type ImageBuild struct {
-	// Image is the registry path the release pushes to, with no tag. The
-	// build reads the layer cache that the release's push wrote beside it.
-	Image string `json:"image" yaml:"image"`
-	// Context is the build context, from the repo root. Empty is the root.
-	Context string `json:"context,omitempty" yaml:"context,omitempty"`
-	// File is the Dockerfile, from the repo root. Empty takes the context's.
-	File string `json:"file,omitempty" yaml:"file,omitempty"`
-	// Target is the stage the release builds. Empty builds the last stage.
-	Target string `json:"target,omitempty" yaml:"target,omitempty"`
-	// BuildArgs are the build arguments, each as NAME=value.
+	// Workflow is the release workflow's file name under .github/workflows.
+	// Empty is release.yml.
+	Workflow string `json:"workflow,omitempty" yaml:"workflow,omitempty"`
+	// Job is the job in Workflow that calls image-build.yml for this image.
+	Job string `json:"job" yaml:"job"`
+	// BuildArgs are validation's own build arguments, each as NAME=value. A
+	// release's arguments often read a version that an earlier job computes,
+	// and a pull request's run has no such job.
 	BuildArgs []string `json:"build_args,omitempty" yaml:"build_args,omitempty"`
 }
 

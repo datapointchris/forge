@@ -1,39 +1,62 @@
 # The dev stack, built, started and driven
-      # forge's decision docker-gets-no-ci-block still holds. A docker
-      # component's checks are hooks, hadolint and the compose parse, so the
-      # docker stack runs no job. This block is no language stack's either. Its
-      # job is keyed on the compose file the registry names as the repo's
-      # stack smoke, and it drives the whole stack, which no component's job
+      # forge's decision docker-gets-no-ci-block holds for a docker component.
+      # Its checks are hooks, hadolint and the compose parse, so the docker
+      # stack runs no job. This block is no language stack's either. Its job
+      # is keyed on the compose file the registry names as the repo's stack
+      # smoke, and it drives the whole stack, which no component's job
       # reaches: the proxy's routes, a login, a page in a browser.
       #
-      # The job's environment names the compose file as COMPOSE_FILE, which
-      # each docker compose command reads, the smoke command as SMOKE_COMMAND,
-      # and the Playwright project as PLAYWRIGHT_DIR. The step above installs
-      # the Docker Compose the declaration pins, because a self-hosted runner's
+      # The job's environment names the compose file as COMPOSE_FILE and its
+      # env files as COMPOSE_ENV_FILES, both of which each docker compose
+      # command reads. It names the smoke command as SMOKE_COMMAND, and the
+      # Playwright project as PLAYWRIGHT_DIR. The step above installs the
+      # Docker Compose the declaration pins, because a self-hosted runner's
       # image ships the Docker CLI without the plugin. Each job's Docker daemon
       # is its own, a runner pod's sidecar or a hosted VM's, so the stack stops
       # with the job.
+      #
+      # Each step that can hang has a limit of its own, inside the job's. A
+      # step past its limit fails, where a job past its limit is cancelled. So
+      # the stack's logs still print, and the cancel job still runs.
       - name: Build and start the stack
+        timeout-minutes: 15
         run: docker compose up --build --wait
 
       - name: Run the smoke command
         if: env.SMOKE_COMMAND != ''
+        timeout-minutes: 5
         run: bash -eo pipefail -c "$SMOKE_COMMAND"
 
       # Playwright's own image holds the browser, its libraries and Node, none
       # of which a self-hosted runner carries. Its tag is the release of the
-      # installed package, so it is read from the lockfile. The container
-      # shares the runner's network, so the stack's published ports answer on
-      # localhost there. CI passes through, as Playwright's config reads it.
+      # installed package, read from the project's lock, or from the workspace
+      # root's where the project keeps none. The container shares the runner's
+      # network, so the stack's published ports answer on localhost there. CI
+      # passes through, as Playwright's config reads it.
+      #
+      # The install keeps the vue setup's two rules. An npm workspace installs
+      # from the root, because npm ci inside one refuses to run without a lock
+      # beside it. A dependency runs its install scripts only where
+      # allowScripts in the package.json that owns the lock approves it, and
+      # the strict flag fails the install on one that the field does not name.
       - name: Run the Playwright suite in Playwright's image
         if: env.PLAYWRIGHT_DIR != ''
+        timeout-minutes: 10
         run: |
-          version=$(jq -er '.packages["node_modules/@playwright/test"].version' "$PLAYWRIGHT_DIR/package-lock.json")
-          docker run --rm --network host --ipc host --env CI \
-            --volume "$GITHUB_WORKSPACE/$PLAYWRIGHT_DIR:/work" --workdir /work \
+          lock="$PLAYWRIGHT_DIR/package-lock.json"
+          install_dir="/work/$PLAYWRIGHT_DIR"
+          if [ ! -f "$lock" ]; then
+            lock=package-lock.json
+            install_dir=/work
+          fi
+          version=$(jq -er --arg dir "$PLAYWRIGHT_DIR" \
+            '(.packages[$dir + "/node_modules/@playwright/test"] // .packages["node_modules/@playwright/test"]).version' "$lock")
+          docker run --rm --network host --ipc host --env CI --env INSTALL_DIR="$install_dir" \
+            --volume "$GITHUB_WORKSPACE:/work" --workdir "/work/$PLAYWRIGHT_DIR" \
             "mcr.microsoft.com/playwright:v$version-noble" \
-            sh -c 'npm ci --no-audit --no-fund && npx playwright test'
+            sh -c '(cd "$INSTALL_DIR" && npm ci --strict-allow-scripts --no-audit --no-fund) && npx playwright test'
 
       - name: Print the stack's logs
         if: ${{ !cancelled() }}
+        timeout-minutes: 2
         run: docker compose logs --no-color --timestamps

@@ -3,9 +3,6 @@ package dies
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
 
 	"github.com/datapointchris/forge/ci"
 	"github.com/datapointchris/forge/reconcile"
@@ -86,7 +83,7 @@ func (SharedValidate) Observe(ctx context.Context, t reconcile.Target) (reconcil
 	// alone. Every runs-on here is an expression, which jactionlint does not
 	// read as a label.
 	lintConfig := ci.ActionlintConfig(t.Assets.Manifest, ci.Hosted(t.Assets.Manifest))
-	finding, err := lintWorkflowAt(ctx, ci.SharedValidatePath, wanted, lintConfig, calledWorkflows(root, wanted))
+	finding, err := lintWorkflowAt(ctx, ci.SharedValidatePath, wanted, lintConfig)
 	switch {
 	case err != nil:
 		state.blockers = append(state.blockers, notValidated("rendered shared workflow", err))
@@ -94,23 +91,6 @@ func (SharedValidate) Observe(ctx context.Context, t reconcile.Target) (reconcil
 		state.blockers = append(state.blockers, actionlintFinding(ctx, "jactionlint", ci.SharedValidatePath, finding, t.Assets.Manifest))
 	}
 	return state, nil
-}
-
-// localWorkflowCallRE matches a job's call of a workflow in its own
-// repository, by $/ or ./, capturing the called file's path from the root.
-var localWorkflowCallRE = regexp.MustCompile(`(?m)^\s+uses: (?:\$|\.)/(\.github/workflows/\S+)\s*$`)
-
-// calledWorkflows is each workflow that workflow calls in its own repository,
-// as root holds it, by its path from the root. A file root lacks is left out,
-// so jactionlint reports the call to it.
-func calledWorkflows(root, workflow string) map[string]string {
-	called := map[string]string{}
-	for _, match := range localWorkflowCallRE.FindAllStringSubmatch(workflow, -1) {
-		if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(match[1]))); err == nil {
-			called[match[1]] = string(data)
-		}
-	}
-	return called
 }
 
 func (SharedValidate) Diff(_ reconcile.Target, observed reconcile.Observation) ([]reconcile.Change, error) {

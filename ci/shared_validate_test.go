@@ -104,7 +104,13 @@ func TestACallerStartsOnlyTheJobsOfTheStacksItDeclares(t *testing.T) {
 		"a release naming a cache registry, whose tree its pull request's run passed": {release, cached, func(t *testing.T) string {
 			return runAlreadyPassedFor(t, step, nested(recorded, jobsPath), with(hosted, callerWorkflowFile, "validate.yml")).passed
 		}, []string{AlreadyPassedJob}},
-		"validate.yml's own push run asking for the main scope's caches alone":    {ownPush, cachesOnly, nil, []string{SaveMainCachesJob, WarmMainCachesJob}},
+		"validate.yml's own push run asking for the main scope's caches alone": {ownPush, cachesOnly, nil, []string{SaveMainCachesJob, WarmMainCachesJob}},
+		"a push asking for the main scope's caches alone, with a stack smoke and an image": {
+			ownPush,
+			with(cachesOnly, StackSmokeInput, `{"compose-file": "compose.yaml"}`, ImageBuildsInput, `[{"image": "ghcr.io/owner/app"}]`),
+			nil,
+			[]string{SaveMainCachesJob, WarmMainCachesJob},
+		},
 		"a pull request asking for the main scope's caches alone":                 {ready, cachesOnly, nil, nil},
 		"a push asking for the main scope's caches alone, with no registry named": {ownPush, with(cachesOnly, CacheRegistryInput, ""), nil, nil},
 		"a release whose tree its pull request's run passed": {release, goAndDocker, func(t *testing.T) string {

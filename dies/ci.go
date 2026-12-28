@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,14 +109,16 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	var (
-		runnerLabels []string
-		release      bool
-		docker       ci.DockerChecks
+		runnerLabels  []string
+		release       bool
+		docker        ci.DockerChecks
+		imageProblems []string
 	)
 	if t.Repo.Toolchain != nil {
 		runnerLabels = t.Repo.Toolchain.RunnerLabels
 		release = t.Repo.Toolchain.ReleaseRunnerSets
-		docker = ci.DockerChecks{StackSmoke: t.Repo.Toolchain.StackSmoke, ImageBuilds: t.Repo.Toolchain.ImageBuilds}
+		docker.StackSmoke = t.Repo.Toolchain.StackSmoke
+		docker.ImageBuilds, imageProblems = ci.ReleaseImageBuilds(root, t.Repo.Toolchain.ImageBuilds)
 	}
 	runners, err := ci.RunnersFor(t.Repo.IsPrivate(), runnerLabels, t.Assets.Manifest)
 	if err != nil {
@@ -160,6 +161,13 @@ func (CI) Observe(ctx context.Context, t reconcile.Target) (reconcile.Observatio
 	}
 
 	state.repinned = repinnedWorkflows(root, t.Assets.Manifest)
+
+	// An image the registry names and validation cannot build would pass the
+	// pull request without its build, so the workflow waits until the entry
+	// or the release job is fixed.
+	for _, problem := range imageProblems {
+		state.blockers = append(state.blockers, blocker(ci.WorkflowPath, problem))
+	}
 
 	for _, file := range state.files {
 		if !handWritten(root, file.rel) {
@@ -464,10 +472,10 @@ func repinRefusal(ctx context.Context, file generatedFile, config string) (strin
 	if file.matches() {
 		return "", nil
 	}
-	if standing, err := lintWorkflowAt(ctx, file.rel, file.have, config, nil); err != nil || standing != "" {
+	if standing, err := lintWorkflowAt(ctx, file.rel, file.have, config); err != nil || standing != "" {
 		return "", err
 	}
-	return lintWorkflowAt(ctx, file.rel, file.want, config, nil)
+	return lintWorkflowAt(ctx, file.rel, file.want, config)
 }
 
 // ownLintConfig is the hand-written jactionlint config a repo carries, at the
@@ -589,19 +597,13 @@ func installedActionlint(ctx context.Context) string {
 // property of the lint itself. The error means that jactionlint never judged
 // the workflow.
 func lintWorkflow(ctx context.Context, workflow, config string) (string, error) {
-	return lintWorkflowAt(ctx, ci.WorkflowPath, workflow, config, nil)
+	return lintWorkflowAt(ctx, ci.WorkflowPath, workflow, config)
 }
 
 // lintWorkflowAt is lintWorkflow with the workflow written at rel, so a
-// finding names the file it is about. siblings are other files the workflow
-// reads, by their paths from the repo root, such as a workflow it calls.
-// jactionlint checks a local call's inputs against the workflow it calls, and
-// rejects a call to a file it cannot open.
-func lintWorkflowAt(ctx context.Context, rel, workflow, config string, siblings map[string]string) (string, error) {
+// finding names the file it is about.
+func lintWorkflowAt(ctx context.Context, rel, workflow, config string) (string, error) {
 	content := rel + "\x00" + workflow + "\x00" + config
-	for _, sibling := range slices.Sorted(maps.Keys(siblings)) {
-		content += "\x00" + sibling + "\x00" + siblings[sibling]
-	}
 	return memoValidation("jactionlint", content, func() (string, error) {
 		dir, err := os.MkdirTemp("", "forge-actionlint-")
 		if err != nil {
@@ -609,19 +611,12 @@ func lintWorkflowAt(ctx context.Context, rel, workflow, config string, siblings 
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
 
-		files := maps.Clone(siblings)
-		if files == nil {
-			files = map[string]string{}
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return "", err
 		}
-		files[rel] = workflow
-		for each, data := range files {
-			path := filepath.Join(dir, filepath.FromSlash(each))
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return "", err
-			}
-			if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
-				return "", err
-			}
+		if err := os.WriteFile(path, []byte(workflow), 0o644); err != nil {
+			return "", err
 		}
 		if config != "" {
 			if err := os.WriteFile(filepath.Join(dir, ci.ActionlintConfigPath), []byte(config), 0o644); err != nil {

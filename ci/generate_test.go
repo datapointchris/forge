@@ -920,8 +920,8 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 
 // A repo's stack smoke and the images its release builds reach the validate
 // call, and the shared jobs read each fact as the registry declared it, on a
-// private repo's Docker seats. The call for the main scope's caches carries
-// neither. A stack smoke naming no compose file is refused.
+// private repo's Docker seats. A stack smoke naming no compose file is
+// refused.
 func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
 	manifest := testManifest(t)
 	runners, err := RunnersFor(true, nil, manifest)
@@ -930,10 +930,16 @@ func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
 	}
 	command := `curl -fsS 'http://localhost:8080/' && echo "the stack answers"`
 	docker := DockerChecks{
-		StackSmoke: &config.StackSmoke{ComposeFile: "docker-compose.dev.yml", Command: command, Playwright: "web"},
-		ImageBuilds: []config.ImageBuild{
+		StackSmoke: &config.StackSmoke{
+			ComposeFile: "docker-compose.dev.yml", EnvFiles: []string{"tests/testing.env", "tests/local.env"},
+			Command: command, Playwright: "web",
+		},
+		ImageBuilds: []ImageBuild{
 			{Image: "ghcr.io/owner/app", BuildArgs: []string{"APP_VERSION=0.0.0", "MODE=ci"}},
-			{Image: "ghcr.io/owner/app-web", Context: "web", File: "web/Dockerfile", Target: "production"},
+			{
+				Image: "ghcr.io/owner/app-web", Context: "web", File: "web/Dockerfile", Target: "production",
+				Platforms: "linux/amd64,linux/arm64", CacheRef: "ghcr.io/owner/app-web:cache",
+			},
 		},
 	}
 	caller, err := Generate(os.DirFS("blocks"), manifest, comps("go", "."), "", nil, Ungated, nil, runners, docker)
@@ -947,11 +953,6 @@ func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
 	}
 	if err := yaml.Unmarshal([]byte(caller), &calls); err != nil {
 		t.Fatalf("the caller does not parse: %v\n%s", err, caller)
-	}
-	for _, input := range []string{StackSmokeInput, ImageBuildsInput, DockerRunsOnInput} {
-		if _, ok := calls.Jobs[MainCachesJob].With[input]; ok {
-			t.Errorf("the %s call is passed %s", MainCachesJob, input)
-		}
 	}
 	shared := sharedWorkflow(t)
 	if lacks, err := ReleaseLacks(caller, shared); err != nil || len(lacks) > 0 {
@@ -979,7 +980,10 @@ func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
 	if got := evaluate(t, bareExpression(smoke.RunsOn), ctx); !slices.Equal(got.([]any), dockerSeats) {
 		t.Errorf("the stack smoke runs on %v, want %v", got, dockerSeats)
 	}
-	for name, want := range map[string]string{"COMPOSE_FILE": "docker-compose.dev.yml", "SMOKE_COMMAND": command, "PLAYWRIGHT_DIR": "web"} {
+	for name, want := range map[string]string{
+		"COMPOSE_FILE": "docker-compose.dev.yml", "COMPOSE_ENV_FILES": "tests/testing.env,tests/local.env",
+		"SMOKE_COMMAND": command, "PLAYWRIGHT_DIR": "web",
+	} {
 		if got := interpolate(t, smoke.Env[name], ctx); got != want {
 			t.Errorf("the stack smoke's %s is %q, want %q", name, got, want)
 		}
@@ -988,8 +992,14 @@ func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
 	build := jobs.Jobs[ImageBuildJob]
 	entries, _ := evaluate(t, bareExpression(build.Strategy.Matrix.Image), ctx).([]any)
 	want := []map[string]string{
-		{"image": "ghcr.io/owner/app", "context": ".", "file": "", "target": "", "build-args": "APP_VERSION=0.0.0\nMODE=ci"},
-		{"image": "ghcr.io/owner/app-web", "context": "web", "file": "web/Dockerfile", "target": "production", "build-args": ""},
+		{
+			"image": "ghcr.io/owner/app", "context": ".", "file": "", "target": "", "platforms": "linux/amd64",
+			"cache-ref": "", "build-args": "APP_VERSION=0.0.0\nMODE=ci",
+		},
+		{
+			"image": "ghcr.io/owner/app-web", "context": "web", "file": "web/Dockerfile", "target": "production",
+			"platforms": "linux/amd64,linux/arm64", "cache-ref": "ghcr.io/owner/app-web:cache", "build-args": "",
+		},
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("the image build's matrix holds %d entries, want %d", len(entries), len(want))
