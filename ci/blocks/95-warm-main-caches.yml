@@ -43,8 +43,18 @@
           export GOTOOLCHAIN=auto
           for dir in $COMPONENT_DIRS; do
             echo "::group::go build in $dir"
-            (cd "$GITHUB_WORKSPACE/$dir" && go build ./... && go test -run '^$' ./...) \
-              || echo "::warning::$dir did not build, so the Go caches lack its part"
+            (
+              cd "$GITHUB_WORKSPACE/$dir" && go build ./... || exit 1
+              if [ -f .stamp-file-times-from-content ]; then
+                git ls-files -z --stage | perl -0ne 'chomp; next unless /^100\d{3} ([0-9a-f]{8})\S* \d\t(.*)\z/s; $t = 946684800 + (hex($1) >> 3); utime $t, $t, $2; $d = $2; $dirs{$d} = 1 while $d =~ s{/[^/]*\z}{}; END { utime 946684800, 946684800, ".", keys %dirs }'
+                if [ -f .go-test-unset-variables ]; then
+                  while read -r name _; do case $name in '' | '#'*) ;; *) unset "$name" ;; esac; done < .go-test-unset-variables
+                fi
+                go test ./...
+              else
+                go test -run '^$' ./...
+              fi
+            ) || echo "::warning::$dir did not build, so the Go caches lack its part"
             echo "::endgroup::"
           done
           go install golang.org/x/vuln/cmd/govulncheck@{{pin}}

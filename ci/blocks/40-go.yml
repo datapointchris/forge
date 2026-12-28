@@ -1,7 +1,14 @@
 # Go tests and vulnerabilities
       # The whole suite. The go-test hook runs only what -short leaves in, which
       # is what a commit can afford.
-      - run: go test ./...
+      - run: |
+          if [ -f .stamp-file-times-from-content ]; then
+            git ls-files -z --stage | perl -0ne 'chomp; next unless /^100\d{3} ([0-9a-f]{8})\S* \d\t(.*)\z/s; $t = 946684800 + (hex($1) >> 3); utime $t, $t, $2; $d = $2; $dirs{$d} = 1 while $d =~ s{/[^/]*\z}{}; END { utime 946684800, 946684800, ".", keys %dirs }'
+          fi
+          if [ -f .go-test-unset-variables ]; then
+            while read -r name _; do case $name in '' | '#'*) ;; *) unset "$name" ;; esac; done < .go-test-unset-variables
+          fi
+          go test ./...
 
       # Two classes of advisory this catches and a lockfile scan does not. An
       # unmaintained transitive dependency reaches a repo through something it
