@@ -51,8 +51,15 @@ about the code.
 
 Exit 1 if any hook failed. ` + "`unknown`" + ` does not fail the run, because an
 unmeasurable item is not drift.`,
-	Example: "  forge lint\n  forge lint alpha beta\n  forge lint --failed",
-	RunE:    runLint,
+	Example: `  # Whether every active repo passes the hooks its CI runs, over every file
+  forge lint
+
+  # One repo, before pushing a change to its hook config
+  forge lint forge
+
+  # What each failing hook printed, to fix it
+  forge lint --failed`,
+	RunE: runLint,
 }
 
 var (

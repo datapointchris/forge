@@ -112,9 +112,16 @@ beneath it, and --all prints the converged rows too. -F narrows to the named
 ` + n.many + `, and a die name to that one die.
 
 Drift apply would repair is plan's answer, not this one.`,
-		Example: "  " + verb + "check\n" +
+		Example: "  # What needs a person in every selected " + n.one + "\n" +
+			"  " + verb + "check\n" +
+			"\n" +
+			"  # What one die finds in one " + n.one + "\n" +
 			"  " + verb + "check precommit -F " + n.member + "\n" +
+			"\n" +
+			"  # Every row for one " + n.one + ", the converged ones included\n" +
 			"  " + verb + "check --all -F " + n.member + "\n" +
+			"\n" +
+			"  # The findings, for a script\n" +
 			"  " + verb + "check --json",
 		Args:              atMostOneDie,
 		ValidArgsFunction: completeDieNames,
@@ -138,8 +145,13 @@ Only rows with a pending change print. A row with several changes lists each
 beneath it, and --all prints the converged rows too.
 
 Exits 1 when a change is pending, which is plan's answer rather than a failure.`,
-		Example: "  " + verb + "plan\n" +
+		Example: "  # What apply would change in every selected " + n.one + "\n" +
+			"  " + verb + "plan\n" +
+			"\n" +
+			"  # What one die would change in one " + n.one + ", before applying it\n" +
 			"  " + verb + "plan precommit -F " + n.member + "\n" +
+			"\n" +
+			"  # The pending changes, for a script\n" +
 			"  " + verb + "plan --json",
 		Args:              atMostOneDie,
 		ValidArgsFunction: completeDieNames,
@@ -163,8 +175,13 @@ untypeable — the plan printed above the prompt is what you are confirming.
 
 apply makes only the changes plan prints. It never acts on a finding that
 check reports for a person to fix, whether or not a die was named.`,
-		Example: "  " + verb + "apply precommit -F " + n.member + "\n" +
+		Example: "  # Make one die's changes in one " + n.one + "\n" +
+			"  " + verb + "apply precommit -F " + n.member + "\n" +
+			"\n" +
+			"  # Make one die's changes in every selected " + n.one + ", without a prompt\n" +
 			"  " + verb + "apply precommit\n" +
+			"\n" +
+			"  # Make every die's changes, confirming from a script rather than a prompt\n" +
 			"  " + verb + "apply --yes",
 		Args:              atMostOneDie,
 		ValidArgsFunction: completeDieNames,
@@ -178,7 +195,10 @@ check reports for a person to fix, whether or not a die was named.`,
 
 List is its own question — "which ` + n.many + `" — and not the same one as "what
 would change", which is ` + "`plan`" + `.`,
-		Example: "  " + verb + "list\n" +
+		Example: "  # Which " + n.many + " a verb with no -F acts on\n" +
+			"  " + verb + "list\n" +
+			"\n" +
+			"  # Whether -F reaches one " + n.one + ", for a script\n" +
 			"  " + verb + "list -F " + n.member + " --json",
 		Args: cobra.NoArgs,
 		RunE: n.runList,

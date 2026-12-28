@@ -35,8 +35,15 @@ about the code, and repairing it is the machine's configuration manager's job.
 Exit 1 if anything failed. ` + "`unknown`" + ` does not fail the run: an unmeasurable
 item is not drift and must not move an exit code, or a machine missing one runner
 reports a screen of failures.`,
-	Example: "  forge test\n  forge test alpha beta\n  forge test --json",
-	RunE:    runTest,
+	Example: `  # Every active repo's suites, before a change that reaches them all lands
+  forge test
+
+  # One repo's suites, as its CI runs them
+  forge test forge
+
+  # Every outcome, for a script
+  forge test --json`,
+	RunE: runTest,
 }
 
 var (

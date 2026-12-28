@@ -47,8 +47,15 @@ you ask rather than when you commit.
 
 Exit codes: 0 everything passed, 1 a hook failed or rewrote a file, 3 the run
 could not happen.`,
-		Example: "  forge directories run\n  forge directories run -F claude\n  forge directories run --rebuild --json",
-		Args:    cobra.NoArgs,
+		Example: `  # Run the hooks over every maintained directory
+  forge directories run
+
+  # Run them over one directory after editing it
+  forge directories run -F claude
+
+  # Start from a fresh index when files seem missing from the run, for a script
+  forge directories run --rebuild --json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runDirectories(n, cmd, rebuild)
 		},

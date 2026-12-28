@@ -38,9 +38,13 @@ var stampSpecCmd = &cobra.Command{
 	Long: `Print the stamp's prefix, the line it sits on, and each file a die writes it
 into with the die that writes it. The version follows the prefix as a
 decimal number. A path is relative to a repo's root.`,
-	Example: "  forge stamp spec\n  forge stamp spec --json",
-	Args:    cobra.NoArgs,
-	RunE:    runStampSpec,
+	Example: `  # The stamp's prefix, its line, and each file a die stamps
+  forge stamp spec
+
+  # The same, for a tool that reads stamps
+  forge stamp spec --json`,
+	Args: cobra.NoArgs,
+	RunE: runStampSpec,
 }
 
 // stampSpec is the whole of what a reader needs to find a stamp and name the

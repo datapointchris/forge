@@ -79,10 +79,19 @@ var rootCmd = &cobra.Command{
 		"\n" +
 		"`forge config show` prints the registry it resolved and which layer\n" +
 		"named it.",
-	Example: "  forge repos plan\n" +
+	Example: "  # What apply would change in every active repo\n" +
+		"  forge repos plan\n" +
+		"\n" +
+		"  # Make one die's changes in one repo\n" +
 		"  forge repos apply precommit -F forge\n" +
+		"\n" +
+		"  # What only a person can settle, such as a hand-written pipeline\n" +
 		"  forge repos check\n" +
+		"\n" +
+		"  # Which dies there are, and how often each has run\n" +
 		"  forge dies list\n" +
+		"\n" +
+		"  # Where every generated pin comes from\n" +
 		"  forge toolchain show",
 	// Execute prints the error itself; cobra's own printer would double every line.
 	SilenceErrors: true,

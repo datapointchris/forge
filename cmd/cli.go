@@ -57,8 +57,12 @@ goreleaser config. The first of those found on PATH is the one read.
 A repo whose declared binary is not on PATH, or printed no help, is listed on
 stderr with the step that gets it read, or under unresolved with --json. A repo
 that declares none is not listed, because it ships no command.`,
-	Example: "  forge cli spec\n  forge cli spec alpha beta --json",
-	RunE:    runCLISpec,
+	Example: `  # Each installed CLI's command tree, and which repos' binaries are missing
+  forge cli spec
+
+  # One tool's tree, for a script
+  forge cli spec forge --json`,
+	RunE: runCLISpec,
 }
 
 var cliAuditCmd = &cobra.Command{
@@ -73,8 +77,15 @@ created. And commands whose help carries no example, the root included. Some
 commands need none, so each is one to read rather than one to fix.
 
 Exits 0 whatever it finds.`,
-	Example: "  forge cli audit\n  forge cli audit --json\n  forge cli audit alpha beta",
-	RunE:    runCLIAudit,
+	Example: `  # Where verb spellings, bare nouns and missing examples vary across the CLIs
+  forge cli audit
+
+  # The same variations, for a script
+  forge cli audit --json
+
+  # What one tool does differently, before changing its commands
+  forge cli audit forge`,
+	RunE: runCLIAudit,
 }
 
 var cliSnapshotCmd = &cobra.Command{
@@ -87,8 +98,12 @@ is what gets typed at ` + "`forge cli diff`" + `. Nothing is pruned; a surface i
 hundred kilobytes and the whole value is having the old one.
 
 Take one before a change that touches a command or a flag, and diff after.`,
-	Example: "  forge cli snapshot\n  forge cli snapshot --json",
-	RunE:    runCLISnapshot,
+	Example: `  # Keep today's surfaces before changing a command or a flag
+  forge cli snapshot
+
+  # The same, printing the saved snapshot for a script
+  forge cli snapshot --json`,
+	RunE: runCLISnapshot,
 }
 
 var cliDiffCmd = &cobra.Command{
@@ -107,9 +122,16 @@ otherwise bury the renamed flag this exists to surface.
 
 Exits 0 whatever it finds. A removed command is a fact, not a verdict: whether
 it broke anything depends on whether something called it.`,
-	Args:    cobra.MaximumNArgs(2),
-	Example: "  forge cli diff\n  forge cli diff 3 4\n  forge cli diff surface.json --json",
-	RunE:    runCLIDiff,
+	Args: cobra.MaximumNArgs(2),
+	Example: `  # What the installed CLIs changed since the newest snapshot
+  forge cli diff
+
+  # What changed between two saved snapshots
+  forge cli diff 3 4
+
+  # The installed CLIs against a saved surface file, for a script
+  forge cli diff surface.json --json`,
+	RunE: runCLIDiff,
 }
 
 var cliJSON bool
