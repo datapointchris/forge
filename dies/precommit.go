@@ -41,7 +41,7 @@ type PreCommit struct{}
 func (PreCommit) Name() string { return "precommit" }
 
 func (PreCommit) Description() string {
-	return "Generate .pre-commit-config.yaml from the standard blocks for the declared components, deploy the tool configs its hooks read, and — where the registry declares the repo — install the git hooks for every stage it uses."
+	return "Generate .pre-commit-config.yaml from the standard blocks for the declared components, deploy the tool configs its hooks read and the scripts they run, and — where the registry declares the repo — install the git hooks for every stage it uses."
 }
 
 func (PreCommit) Tags() []string {
@@ -484,6 +484,27 @@ func (PreCommit) Observe(ctx context.Context, t reconcile.Target) (reconcile.Obs
 				state.configs = append(state.configs, old)
 			}
 		}
+	}
+
+	// A copy at the path without the marker is reported rather than replaced,
+	// because forge cannot tell a local fix from a stale paste.
+	for _, script := range precommit.HookScripts {
+		if !slices.Contains(categories, script.Category) {
+			continue
+		}
+		if handWritten(root, script.Rel) {
+			state.blockers = append(state.blockers, blockerWithFix(script.Rel,
+				fmt.Sprintf("%s has no %s line; expected the script forge writes", script.Rel, managedMark),
+				fmt.Sprintf("delete %s, then run `forge repos apply precommit`", script.Rel)))
+			continue
+		}
+		content, err := fs.ReadFile(t.Assets.PreCommit, script.Asset)
+		if err != nil {
+			return nil, fmt.Errorf("reading embedded %s: %w", script.Asset, err)
+		}
+		file := readGenerated(root, script.Rel, string(content))
+		file.executable = true
+		state.configs = append(state.configs, file)
 	}
 
 	// Measured whatever the basis is. A stamp does not authorize installing a

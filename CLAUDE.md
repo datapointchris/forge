@@ -213,6 +213,19 @@ These categories are seeded by `Generate` rather than by a component:
   override. A project needs an env file, because without one the docker block's per-file parse
   already checks its files. It needs a docker component, because CI installs docker compose only
   where one is declared.
+- `openapi` follows a declared `openapi_specs` entry, because no layout says which JSON file is
+  a contract that readers import. Its one hook runs `tools/openapi-breaking`, which the precommit
+  die writes whole and 0755 from `pre-commit/scripts/`, as `precommit.HookScripts` lists it. A
+  local hook runs on any clone, and a path outside the repo is on none, so the script is committed
+  beside the config. Its usage says how it picks the base, the order the swift standard's oasdiff
+  rule binds. It passes `--fail-on ERR` and the severity levels itself, and a flag outranks the
+  repo's own `.oasdiff.yaml`. That file is where a repo names the breaks a release makes on
+  purpose, under `err-ignore`. oasdiff installs into the hook's environment from the `tools` pin.
+  The hook takes `always_run` rather than `files`. A run that names no base compares with a
+  release tag, and the files in the run's scope say nothing about that. So the script skips a
+  document that matches its base copy itself. The script is no tool config, so a change to it
+  does not widen CI's hooks job to every file. An entry's `compare_pushes_with_release` compares
+  a push with the newest release too, for a repo whose push releases the document.
 - `git` (conventional-commits and ci-skip-marker) follows whether the target is versioned. On an
   unversioned target each would be a hook that can never fire, and `uninstalledHooks` would not
   report it. ci-skip-marker refuses a message holding a CI skip marker in GitHub's or Bitbucket's
