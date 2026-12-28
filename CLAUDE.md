@@ -801,11 +801,9 @@ daemon-free]`. It passes the shared workflow `runs-on`, `hooks-runs-on`, and a c
   actions component. Its checks run in the hooks job, so the label would reach no job.
 - **`toolchain.release_runner_sets` sends every generated job on main to `release` seats**, in place
   of `private-ci`. `WithReleaseRuns` refuses it on a repo not declared private.
-- **No generated job reads `runner_set`, `hooks_runner_set` or `docker_release_runner_set`.**
-  `ci.HandWrittenSetNames` reads them, with the `-release` names that `release_runner_sets`
-  implies, and the repo's `actionlint.yaml` declares each one. Its hand-written jobs ask for sets
-  by name. `docker_release_runner_set` replaces the derived Docker release name, because ARC
-  refuses a set name past 45 characters.
+- **No registry field names a scale set.** A hand-written job asks for labels, as a generated one
+  does. So the repo's `actionlint.yaml` declares no set's own name, and jactionlint refuses a job
+  that names one.
 
 **A swift component's job runs on the hosted macOS image that `runners.macos` pins, and a
 package's runs on the hosted Ubuntu image too.** `Runners.WithSwift` gives every swift component

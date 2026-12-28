@@ -85,7 +85,7 @@ jobs:
   group:
     runs-on:
       group: anything
-      labels: [ci-runners-fleet]
+      labels: [ci-fleet]
   hosted:
     runs-on: ubuntu-26.04
   matrix:
@@ -166,7 +166,7 @@ func TestTheLintConfigDeclaresTheLabelWhereActionlintReadsIt(t *testing.T) {
 		}
 		labels := strings.Split(strings.Trim(values[0], "[]"), ", ")
 
-		config := ActionlintConfig(manifest, runner, "")
+		config := ActionlintConfig(manifest, runner)
 		var parsed struct {
 			SelfHostedRunner struct {
 				Labels []string `yaml:"labels"`
@@ -326,7 +326,7 @@ func TestACustomSectionOnAnotherRunnerIsNamedWithItsJob(t *testing.T) {
 func TestTheLintConfigCarriesTheGeneratedStamp(t *testing.T) {
 	manifest := testManifest(t)
 	manifest.Version = 42
-	config := ActionlintConfig(manifest, SelfHosted, "")
+	config := ActionlintConfig(manifest, SelfHosted)
 	if !strings.HasPrefix(config, "# forge-toolchain: 42\n") {
 		t.Errorf("stamp missing or wrong: %q", strings.SplitN(config, "\n", 2)[0])
 	}
@@ -404,8 +404,8 @@ func TestEachJobAsksTheTrustAndPodItNeeds(t *testing.T) {
 		t.Errorf("hooks-runs-on = %s, want %s", got, want)
 	}
 
-	config := ActionlintConfig(manifest, runners.Jobs, "ci-runners-app")
-	for _, label := range []string{ReleaseLabel, DaemonFreeLabel, DockerLabel, "ci-runners-app"} {
+	config := ActionlintConfig(manifest, runners.Jobs)
+	for _, label := range []string{ReleaseLabel, DaemonFreeLabel, DockerLabel} {
 		if !strings.Contains(config, "    - "+label+"\n") {
 			t.Errorf("jactionlint would report %s as a typo:\n%s", label, config)
 		}

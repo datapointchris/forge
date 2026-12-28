@@ -9,7 +9,6 @@
 package ci
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,38 +118,10 @@ var poolLabels = []string{DockerLabel}
 // jobLabels are every label a generated job may ask for beside self-hosted.
 var jobLabels = []string{RunnerLabel, ReleaseLabel, DaemonFreeLabel, DockerLabel}
 
-// The prefixes a scale set's name opens with. A plain set opens on
-// scaleSetPrefix, as the labeled ci-<repo> sets and the ci-runners-<repo> sets
-// both do, and a Docker set on dockerScaleSetPrefix. ARC labels each set with
-// its own name, so a job asking for one reaches a self-hosted runner whatever
-// else it asks.
-const (
-	scaleSetPrefix       = "ci-"
-	plainSetPrefix       = scaleSetPrefix + "runners-"
-	dockerScaleSetPrefix = "docker-" + plainSetPrefix
-	releaseSetSuffix     = "-release"
-)
-
-// scaleSetNamePrefixes are the prefixes namesAScaleSet accepts.
-var scaleSetNamePrefixes = []string{scaleSetPrefix, dockerScaleSetPrefix}
-
-// HandWrittenSetNames are the scale sets a repo's hand-written jobs may ask for
-// by name, from its registry row, for its lint config to declare. They are the
-// row's runner_set and hooks_runner_set, and on a row with release runs each
-// -release set: the plain one by its derived name, and the Docker one by
-// docker_release_runner_set where the row names it, because ARC refuses a set
-// name past 45 characters. No generated job asks for any of them.
-func HandWrittenSetNames(repo string, declared *config.Toolchain) []string {
-	if declared == nil {
-		return nil
-	}
-	names := []string{declared.RunnerSet, declared.HooksRunnerSet}
-	if declared.ReleaseRunnerSets {
-		names = append(names, plainSetPrefix+repo+releaseSetSuffix,
-			cmp.Or(declared.DockerReleaseRunnerSet, dockerScaleSetPrefix+repo+releaseSetSuffix))
-	}
-	return slices.DeleteFunc(names, func(name string) bool { return name == "" })
-}
+// scaleSetPrefix opens every scale set's name, as in ci-<repo>-docker. ARC
+// labels each set with its own name. So a job asking for one reaches a
+// self-hosted runner, whatever else it asks.
+const scaleSetPrefix = "ci-"
 
 // Runner is the runs-on value of a generated job.
 //
@@ -474,7 +445,7 @@ func onThePool(value string) bool {
 
 // namesAScaleSet reports whether label is a scale set's own name.
 func namesAScaleSet(label string) bool {
-	return slices.ContainsFunc(scaleSetNamePrefixes, func(prefix string) bool { return strings.HasPrefix(label, prefix) })
+	return strings.HasPrefix(label, scaleSetPrefix)
 }
 
 // yamlSingleQuoted is value as a single-quoted YAML scalar.
@@ -501,8 +472,8 @@ func yamlSingleQuoted(value string) string {
 // own generated jobs ask for. A hand-written job starting a container asks for
 // DockerLabel in a repo whose generated jobs need no daemon. It also gets every
 // label of the manifest's runner label vocabulary, so a hand-written job may
-// ask for any of them. extra are the scale set names only this repo's
-// hand-written jobs name, each "" where it names none.
+// ask for any of them. No set's own name is declared. So a job asking for a
+// set by its name fails the hook.
 //
 // A private repo's labels are strict, and self-hosted is listed with them.
 // jactionlint 2 accepts any label beside self-hosted unless the list is
@@ -515,7 +486,7 @@ func yamlSingleQuoted(value string) string {
 // rules. It sits here rather than on the hook, because jactionlint 1 refuses
 // the flag and ignores the key. The die lints with this config too, so the
 // die and the hook both take the profile from it.
-func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...string) string {
+func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner) string {
 	strict := ""
 	labels := "    - " + manifest.HostedRunner + "\n"
 	if manifest.MacOSRunner != "" {
@@ -524,7 +495,7 @@ func ActionlintConfig(manifest *toolchain.Toolchain, runner Runner, extra ...str
 	if runner.IsSelfHosted() {
 		strict = "  strict-labels: true\n"
 		var written []string
-		for _, label := range slices.Concat([]string{"self-hosted"}, jobLabels, manifest.SelfHostedLabels, extra) {
+		for _, label := range slices.Concat([]string{"self-hosted"}, jobLabels, manifest.SelfHostedLabels) {
 			if label != "" && !slices.Contains(written, label) {
 				written = append(written, label)
 				labels += "    - " + label + "\n"
