@@ -74,23 +74,44 @@
 
       # pre-commit installs a hook's environment before it looks for files, so
       # a hook run with no files to check builds its environment and stops
-      # there. golangci-lint runs over every file, because its cache holds what
-      # each run analyzed. A finding is the hooks job's to report, not this
-      # job's.
-      - name: Install each hook's environment, and lint the Go code
+      # there. A finding is the hooks job's to report, not this job's.
+      - name: Install each hook's environment
         if: ${{ join(fromJSON(inputs.hooks), '') != '' }}
         continue-on-error: true
         env:
           HOOKS: ${{ join(fromJSON(inputs.hooks), ' ') }}
         run: |
           export GOTOOLCHAIN=auto
+          scope=(--files)
           for hook in $HOOKS; do
+            case $hook in golangci-lint | golangci-lint-*) continue ;; esac
             echo "::group::pre-commit run $hook"
-            scope=(--files)
-            case $hook in golangci-lint | golangci-lint-*) scope=(--all-files) ;; esac
             uvx --python {{pin}} --exclude-newer {{pin}} pre-commit@{{pin}} run "$hook" "${scope[@]}" || true
             echo "::endgroup::"
           done
+
+      # golangci-lint runs over every file, because its cache holds what each
+      # run analyzed. A lint that fails, on a finding or because it could not
+      # run, fails this job, so a cache it left short never passes for a full
+      # one. The packs after it still run, and the caller's run still passes.
+      - name: Lint the Go code with each golangci-lint hook
+        if: ${{ contains(join(fromJSON(inputs.hooks), ' '), 'golangci-lint') }}
+        env:
+          HOOKS: ${{ join(fromJSON(inputs.hooks), ' ') }}
+        run: |
+          export GOTOOLCHAIN=auto
+          scope=(--all-files)
+          failed=()
+          for hook in $HOOKS; do
+            case $hook in golangci-lint | golangci-lint-*) ;; *) continue ;; esac
+            echo "::group::pre-commit run $hook"
+            uvx --python {{pin}} --exclude-newer {{pin}} pre-commit@{{pin}} run "$hook" "${scope[@]}" || failed+=("$hook")
+            echo "::endgroup::"
+          done
+          for hook in "${failed[@]}"; do
+            echo "::error::$hook failed over every file, as its group above shows"
+          done
+          [ "${#failed[@]}" -eq 0 ]
 
       # Each pack hands its archive to save-main-caches as a run artifact,
       # because this job runs the repo's dependencies and hooks, and so holds

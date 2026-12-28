@@ -956,7 +956,13 @@ the stamp is reported `ByHand`. What differs from `Generate`:
   end green. Otherwise the warm job
   restores, builds each Go component and compiles its tests, syncs each Python component, installs
   each hook's environment, then packs each archive as a run artifact. Each component is guarded on
-  its own, so one that fails leaves the next to fill its part. The save job needs the warm job,
+  its own, so one that fails leaves the next to fill its part. golangci-lint runs over every file
+  in a step of its own, with no `continue-on-error`. A lint that fails, on a finding or because it
+  could not run, turns the warm job red, so a short lint cache never passes for a full one. The
+  packs and the save still run. A full lint of fleet's module writes about 5 MB, which packs to
+  about 1.4 MiB, measured with golangci-lint 2.16.0 on 2026-12-27. So an archive of a few MiB is a
+  whole cache. The lint's time follows the go-build archive, because golangci-lint loads every
+  dependency through `go list -export`. The save job needs the warm job,
   checks out only the cache actions, and pushes each artifact, then deletes it. It is the one job
   that mints an OIDC token, because a job's every step can mint what the job holds. The warm job
   runs the repo's dependencies, its tests' `init` and every hook, so it holds `contents: read` alone.
