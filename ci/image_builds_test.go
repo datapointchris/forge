@@ -10,12 +10,14 @@ import (
 	"github.com/datapointchris/forge/config"
 )
 
-// An image_builds entry takes its image, context, Dockerfile, target,
-// platforms and cache from the release job it names, and its build arguments
-// from the registry. A job whose build validation cannot repeat is refused by
-// name: a call of another workflow, an artifact or a secret it needs, or a
-// value read from an earlier job's output.
-func TestAnImageBuildIsReadFromTheReleaseJobItNames(t *testing.T) {
+// life's release.yml builds its API image at target production and its web
+// image from web/. Its registry row names each job, so a change to either
+// job's image, context, Dockerfile, target, platforms or cache reaches
+// validation with no registry edit. Build arguments come from the row. A job
+// whose build validation cannot repeat is refused by name: a call of another
+// workflow, an artifact or a secret it needs, or a value read from an earlier
+// job's output.
+func TestLifesReleaseJobsGiveValidationTheirImagesWithNoRegistryCopy(t *testing.T) {
 	root := t.TempDir()
 	release := `name: Release
 on: push
@@ -24,22 +26,26 @@ jobs:
     needs: version
     uses: ` + ImageBuildWorkflow + `
     with:
-      image: ${{ vars.HOMELAB_REGISTRY }}/app
+      image: ghcr.io/${{ github.repository_owner }}/life
       tags: type=raw,value=${{ needs.version.outputs.version }}
       runs-on: '["self-hosted", "release", "docker"]'
       push: true
+      context: .
+      file: Dockerfile
       target: production
       platforms: linux/amd64,linux/arm64
-      cache-ref: ghcr.io/${{ github.repository_owner }}/app:buildcache
+      cache-ref: ${{ vars.HOMELAB_REGISTRY }}/life:buildcache
       build-args: VERSION=${{ needs.version.outputs.version }}
   web-image:
     uses: ` + ImageBuildWorkflow + `
     with:
-      image: ghcr.io/${{ github.repository }}-web
+      image: ghcr.io/${{ github.repository_owner }}/life-web
       tags: latest
       runs-on: '["ubuntu-26.04"]'
       context: web
       file: web/Dockerfile
+      build-args: |
+        VITE_OTEL_INGEST_TOKEN=${{ vars.OTEL_INGEST_TOKEN }}
   artifact-image:
     uses: ` + ImageBuildWorkflow + `
     with:
@@ -78,10 +84,11 @@ jobs:
 	})
 	want := []ImageBuild{
 		{
-			Image: "${{ vars.HOMELAB_REGISTRY }}/app", Target: "production", Platforms: "linux/amd64,linux/arm64",
-			CacheRef: "ghcr.io/${{ github.repository_owner }}/app:buildcache", BuildArgs: []string{"VERSION=0.0.0"},
+			Image: "ghcr.io/${{ github.repository_owner }}/life", Context: ".", File: "Dockerfile", Target: "production",
+			Platforms: "linux/amd64,linux/arm64", CacheRef: "${{ vars.HOMELAB_REGISTRY }}/life:buildcache",
+			BuildArgs: []string{"VERSION=0.0.0"},
 		},
-		{Image: "ghcr.io/${{ github.repository }}-web", Context: "web", File: "web/Dockerfile"},
+		{Image: "ghcr.io/${{ github.repository_owner }}/life-web", Context: "web", File: "web/Dockerfile"},
 	}
 	if !reflect.DeepEqual(images, want) {
 		t.Errorf("images = %#v\nwant %#v", images, want)

@@ -920,7 +920,8 @@ func TestEveryStackRendersACallerThatKeepsEachCustomJob(t *testing.T) {
 
 // A repo's stack smoke and the images its release builds reach the validate
 // call, and the shared jobs read each fact as the registry declared it, on a
-// private repo's Docker seats. A stack smoke naming no compose file is
+// private repo's Docker seats. life's compose files read tests/testing.env,
+// so its env files reach Compose in order. A stack smoke naming no compose file is
 // refused.
 func TestTheStackSmokeAndTheImageBuildsReachTheSharedJobs(t *testing.T) {
 	manifest := testManifest(t)
