@@ -225,7 +225,7 @@ func runDiesSearch(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	if len(matches) == 0 {
-		row(out, "no dies match %q\n", args[0])
+		row(cmd.ErrOrStderr(), "no dies match %q; forge dies list shows every die\n", args[0])
 		return nil
 	}
 
@@ -344,12 +344,7 @@ func runDiesStats(cmd *cobra.Command, args []string) error {
 		if diesStatsJSON {
 			return emitDiesStatsJSON(cmd, args, nil, nil)
 		}
-		switch {
-		case len(args) == 1:
-			row(cmd.OutOrStdout(), "No execution history for %s%s\n", args[0], window)
-		default:
-			row(cmd.OutOrStdout(), "No execution history found%s.\n", window)
-		}
+		row(cmd.ErrOrStderr(), "%s\n", emptyHistoryLine(args, window))
 		return nil
 	}
 
@@ -369,6 +364,22 @@ func runDiesStats(cmd *cobra.Command, args []string) error {
 	}
 	printDieStatsSummary(cmd.OutOrStdout(), window, aggregated)
 	return nil
+}
+
+// emptyHistoryLine says that no run matched, and names the command that
+// answers next. A window that matched nothing widens by dropping it. A log with
+// no runs at all fills when plan records one, as check and apply also do.
+func emptyHistoryLine(args []string, window string) string {
+	subject, widen, record := "no runs recorded", "forge dies stats", "forge repos plan"
+	if len(args) == 1 {
+		subject = "no runs recorded for " + args[0]
+		widen += " " + args[0]
+		record += " " + args[0]
+	}
+	if window != "" {
+		return subject + window + "; " + widen + " shows every run"
+	}
+	return subject + "; " + record + " records one"
 }
 
 // windowPhrase is the clause a heading takes after the die it names: which
