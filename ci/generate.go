@@ -318,20 +318,37 @@ func (r Runners) onMain(own Runner) Runner {
 			labels[i] = ReleaseLabel
 		}
 	}
-	return Runner("[" + strings.Join(labels, ", ") + "]")
+	return poolRunner(labels)
 }
 
 // labels is the pool runner's labels, and none for a hosted image.
 func (r Runner) labels() []string {
-	inner, ok := strings.CutPrefix(string(r), "[")
+	return flowLabels(string(r))
+}
+
+// flowLabels reads a runs-on value written as a YAML flow list, such as
+// [self-hosted, private-ci], as its labels. A value that is not one, such as a
+// hosted image's name, has none.
+func flowLabels(value string) []string {
+	inner, ok := strings.CutPrefix(value, "[")
 	if !ok {
 		return nil
 	}
-	labels := strings.Split(strings.TrimSuffix(inner, "]"), ",")
+	inner, ok = strings.CutSuffix(inner, "]")
+	if !ok {
+		return nil
+	}
+	labels := strings.Split(inner, ",")
 	for i := range labels {
 		labels[i] = strings.TrimSpace(labels[i])
 	}
 	return labels
+}
+
+// poolRunner is the runner asking for labels, written as the flow list that
+// flowLabels reads.
+func poolRunner(labels []string) Runner {
+	return Runner("[" + strings.Join(labels, ", ") + "]")
 }
 
 // runsOn is what a generated job's runs-on says: its own runner, or, where the
@@ -367,7 +384,7 @@ func ownRunner(value string) (Runner, bool) {
 	if err := json.Unmarshal([]byte(match[1]), &labels); err != nil {
 		return "", false
 	}
-	return Runner("[" + strings.Join(labels, ", ") + "]"), true
+	return poolRunner(labels), true
 }
 
 // JSON is the runner as GitHub's fromJSON reads it: a list of labels for the
@@ -424,18 +441,7 @@ func (r Runner) IsSelfHosted() bool {
 // one trust and any of the labels its runners carry. A job asking for one of
 // them reaches a runner, whatever the repo's generated jobs ask for.
 func onThePool(value string) bool {
-	inner, ok := strings.CutPrefix(value, "[")
-	if !ok {
-		return false
-	}
-	inner, ok = strings.CutSuffix(inner, "]")
-	if !ok {
-		return false
-	}
-	labels := strings.Split(inner, ",")
-	for i := range labels {
-		labels[i] = strings.TrimSpace(labels[i])
-	}
+	labels := flowLabels(value)
 	if len(labels) < 2 || labels[0] != "self-hosted" || (labels[1] != RunnerLabel && labels[1] != ReleaseLabel) {
 		return false
 	}
