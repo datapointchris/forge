@@ -99,18 +99,21 @@ func readRunnerLabels(path string) ([]string, error) {
 
 // LoadFile reads the declaration at path into the same shape Load produces, so
 // every generator consumes one type whichever source answered.
+//
+// An error leaves path out of its own words. The caller's sentence names the
+// file together with what chose it, and a read error's *fs.PathError carries it.
 func LoadFile(path string) (*Toolchain, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", path, err)
+		return nil, err
 	}
 
 	var d declaration
 	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
+		return nil, fmt.Errorf("not valid JSON: %w", err)
 	}
 	if d.Stamp.Version < 1 {
-		return nil, fmt.Errorf("%s: stamp.version must be >= 1, got %d", path, d.Stamp.Version)
+		return nil, fmt.Errorf("stamp.version must be >= 1, got %d", d.Stamp.Version)
 	}
 
 	manifest := &Toolchain{
@@ -131,7 +134,7 @@ func LoadFile(path string) (*Toolchain, error) {
 		}
 		labels, err := readRunnerLabels(vocabulary)
 		if err != nil {
-			return nil, fmt.Errorf("%s: runners.self_hosted_labels: %w", path, err)
+			return nil, fmt.Errorf("runners.self_hosted_labels: %w", err)
 		}
 		manifest.SelfHostedLabels = labels
 	}
@@ -163,7 +166,7 @@ func LoadFile(path string) (*Toolchain, error) {
 	}
 	sortRuntimes(manifest.Runtimes)
 	if err := manifest.refuseUnusablePins("runners.hosted", "runners.macos"); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, err
 	}
 	return manifest, nil
 }

@@ -167,16 +167,41 @@ func loadAssets() (reconcile.Assets, error) {
 // errNoVersionDeclaration, never a default. A version bump is then one edit to
 // that file and one `repos apply`.
 func loadVersions() (*toolchain.Toolchain, error) {
-	path := config.VersionsPath()
+	path, layer := config.VersionsPathWithLayer()
 	if path == "" {
 		return nil, errNoVersionDeclaration
 	}
 
 	manifest, err := toolchain.LoadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("versions_file: %w", err)
+		return nil, unloadableVersions(path, layer, err)
 	}
 	return manifest, nil
+}
+
+// unloadableVersions says which versions file did not load and what chose it,
+// as unreadableRegistry does for the registry. Either layer can name the file,
+// so naming only the config key would send a reader to the wrong one. A missing
+// file also names each way to get or choose another.
+func unloadableVersions(path, layer string, err error) error {
+	if key, file, found := strings.Cut(layer, " in "); found {
+		layer = key + " in " + tildePath(file)
+	}
+	where := fmt.Sprintf("%s (chosen by %s)", tildePath(path), layer)
+
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("no versions file at %s\n\n"+
+			"`fleet machine library clone` writes one, as pinned-versions.json. Set\n"+
+			"`versions_file` in forge's config, or export FORGE_VERSIONS_FILE, to name\n"+
+			"another. `forge config show` prints where forge looks and which layer answered", where)
+	}
+	// The path is already in the sentence, so only the reason is taken from an
+	// error that names it too.
+	var failedRead *fs.PathError
+	if errors.As(err, &failedRead) {
+		err = failedRead.Err
+	}
+	return fmt.Errorf("cannot load the versions file at %s: %w", where, err)
 }
 
 // errNoVersionDeclaration names the key rather than a path, and points at the

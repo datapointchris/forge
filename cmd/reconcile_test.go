@@ -139,8 +139,8 @@ func TestADeclarationThatWillNotLoadExits3AndSaysWhy(t *testing.T) {
 			if code := exitCode(&stderr, runLine(t, append(line, "-c", registry)...)); code != 3 {
 				t.Errorf("%s with versions file %q exits %d, want 3", strings.Join(line, " "), declared, code)
 			}
-			if !strings.Contains(stderr.String(), "versions_file") {
-				t.Errorf("%s printed %q, want the reason naming versions_file", strings.Join(line, " "), stderr.String())
+			if !strings.Contains(stderr.String(), "FORGE_VERSIONS_FILE") {
+				t.Errorf("%s printed %q, want the reason naming FORGE_VERSIONS_FILE", strings.Join(line, " "), stderr.String())
 			}
 		}
 	}
