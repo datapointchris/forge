@@ -629,7 +629,11 @@ func lintWorkflowAt(ctx context.Context, rel, workflow, config string) (string, 
 			return "", err
 		}
 
-		return runValidator(ctx, dir, "jactionlint", rel)
+		// jactionlint prints each finding on one line, then the source line and
+		// a caret under it, so the first line is the first finding whole.
+		complaint, err := runValidator(ctx, dir, "jactionlint", rel)
+		first, _, _ := strings.Cut(complaint, "\n")
+		return first, err
 	})
 }
 

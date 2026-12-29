@@ -8,7 +8,9 @@ import (
 
 // runProcess is the one place the dies start a process. runIn, pipeTo and
 // runValidator each shape its output for their callers, and every git, gh,
-// uv and validator call in this package goes through one of them.
+// uv and validator call in this package goes through one of them. runValidator
+// hands back a validator's whole complaint, and each validator's caller picks
+// the line a person reads.
 //
 // A nil stdin reads from the null device, and a nil stdout or stderr discards
 // that stream. Passing one writer as both stdout and stderr interleaves the two

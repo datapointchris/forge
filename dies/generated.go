@@ -232,8 +232,9 @@ func unexpandedPlaceholder(text string) bool {
 	return false
 }
 
-// runValidator runs a tool inside a directory and returns its first line of
-// complaint, or "" when it accepts what it read.
+// runValidator runs a tool inside a directory and returns its whole complaint,
+// trimmed, or "" when it accepts what it read. Each caller picks the line a
+// person reads, because each tool puts its reason in a different place.
 //
 // The error means that the tool gave no verdict: it did not start, or it was
 // stopped before it finished. Neither says anything about the content.
@@ -252,8 +253,8 @@ func runValidator(ctx context.Context, dir, tool string, args ...string) (string
 	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() < 0 {
 		return "", fmt.Errorf("%s did not finish: %w", tool, err)
 	}
-	if line, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\n"); line != "" {
-		return line, nil
+	if complaint := strings.TrimSpace(out.String()); complaint != "" {
+		return complaint, nil
 	}
 	return err.Error(), nil
 }

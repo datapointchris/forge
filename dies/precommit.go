@@ -684,8 +684,49 @@ func validateConfig(ctx context.Context, generated string) (string, error) {
 		if err := os.WriteFile(path, []byte(generated), 0o644); err != nil {
 			return "", err
 		}
-		return runValidator(ctx, dir, "pre-commit", "validate-config", path)
+		complaint, err := runValidator(ctx, dir, "pre-commit", "validate-config", path)
+		if complaint == "" || err != nil {
+			return complaint, err
+		}
+		return preCommitReason(complaint), nil
 	})
+}
+
+// preCommitReason is the one line of pre-commit's output that says why it
+// refused, such as `At key: rev: Expected string got int`.
+//
+// A config error opens with `==> File <path>` and ends on the key and the
+// reason, so the first line names only a file. For validate-config that file is
+// a temporary copy, gone once the check returns. Any other failure is a line
+// opening `An error has occurred` or `An unexpected error has occurred`, after
+// whatever pre-commit was doing when it failed.
+func preCommitReason(output string) string {
+	var key, failure, first string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "":
+			continue
+		case strings.HasPrefix(line, "=====> "):
+			reason := strings.TrimPrefix(line, "=====> ")
+			if key == "" {
+				return reason
+			}
+			return key + ": " + reason
+		case strings.HasPrefix(line, "==> At "):
+			key = strings.TrimPrefix(line, "==> ")
+		case failure == "" && (strings.HasPrefix(line, "An error has occurred: ") ||
+			strings.HasPrefix(line, "An unexpected error has occurred: ")):
+			failure = line
+		}
+		if first == "" {
+			first = line
+		}
+	}
+	if failure != "" {
+		return failure
+	}
+	return first
 }
 
 func (PreCommit) Diff(_ reconcile.Target, observed reconcile.Observation) ([]reconcile.Change, error) {
@@ -821,7 +862,7 @@ func installHooks(ctx context.Context, root string, missing []string, change rec
 		args = append(args, "-t", name)
 	}
 	if _, err := runIn(ctx, root, "pre-commit", args...); err != nil {
-		return reconcile.Outcome{Change: change, Status: reconcile.Failed, Message: err.Error()}, nil
+		return reconcile.Outcome{Change: change, Status: reconcile.Failed, Message: "pre-commit install: " + preCommitReason(err.Error())}, nil
 	}
 	return reconcile.Outcome{Change: change, Status: reconcile.Done, Message: "installed"}, nil
 }

@@ -181,9 +181,11 @@ plan. `plan` and `check` still show ci against the config on disk.
 **Every process a die starts goes through `runProcess` in `dies/command.go`.** The dies reach git,
 `gh`, uv, pre-commit and jactionlint, and a timeout or an environment change for those belongs in one
 place. Callers use one of its three shapes. `runIn` returns stdout and puts stderr in the error,
-because `gh` prints API errors to stdout. `pipeTo` sends a request body on stdin. `runValidator`
-reads stdout and stderr as one stream and returns the first line of complaint, or an error where the
-tool gave no verdict. Outside `dies`, these
+because `gh` prints API errors to stdout. Where stderr is empty, the error carries stdout, because
+pre-commit writes its reason there. `pipeTo` sends a request body on stdin. `runValidator` reads
+stdout and stderr as one stream and returns the whole complaint, or an error where the tool gave no
+verdict. Its caller picks the line a person reads. jactionlint's is the first, and pre-commit's is
+the key and the reason at the end, which `preCommitReason` joins. Outside `dies`, these
 files start processes of their own, each for its package's purpose:
 
 - `config/checkout.go`: `gitIn`, for the two reads that match a `--checkout` path to its entry

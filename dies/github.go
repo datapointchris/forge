@@ -91,10 +91,18 @@ func resolveGitHubRepo(ctx context.Context, dir string) (ghRepo, error) {
 // stdout only, and the error carries stderr. gh prints API errors to stdout, so
 // a combined capture would fold a 404 body into the value being parsed — the
 // bug that made a repo with no branch protection look like it had some.
+//
+// The error carries stdout where stderr is empty, because some tools, such as
+// pre-commit, write their reason for failing there. The value stays stdout's
+// alone either way.
 func runIn(ctx context.Context, dir, name string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	if err := runProcess(ctx, dir, nil, &stdout, &stderr, name, args...); err != nil {
-		return "", fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+		reason := strings.TrimSpace(stderr.String())
+		if reason == "" {
+			reason = strings.TrimSpace(stdout.String())
+		}
+		return "", fmt.Errorf("%s: %w: %s", name, err, reason)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
