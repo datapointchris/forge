@@ -188,4 +188,5 @@ var errNoVersionDeclaration = errors.New(
 		"from one file, and forge has been told about none.\n\n" +
 		"Set `versions_file` in forge's config to the file that pins what these\n" +
 		"machines install, or export FORGE_VERSIONS_FILE to name one for a single run.\n" +
+		"`fleet machine library clone` writes one, as pinned-versions.json.\n" +
 		"`forge config show` prints where forge looks and which layer answered")

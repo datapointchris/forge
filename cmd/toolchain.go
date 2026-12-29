@@ -35,7 +35,21 @@ Versions are declared, not discovered. Raise one by editing the file ` + "`show`
 names, bumping its ` + "`stamp.version`" + `, then rolling out to one repo before
 fanning out:
 
-  forge repos apply precommit -F <repo>`,
+  forge repos apply precommit -F <repo>
+
+The file is JSON, and forge reads these keys from it:
+
+  stamp.version        the version every generated file is stamped with
+  languages            each language's floor and toolchain
+  hooks.pins           pre-commit hook repos and their revs
+  actions.pins         GitHub Actions and their versions
+  tools.pins           Go modules installed as CLIs
+  python_tools.pins    PyPI tools run with uvx
+  binaries.pins        released executables, with their sha256
+  schemas.pins         schema catalogs, at one commit each
+  runners              hosted, macos and self_hosted_labels
+
+` + "`fleet machine library clone`" + ` writes one as pinned-versions.json.`,
 	Example: `  # What every generated config pins, and the file that declares it
   forge toolchain show`,
 })
