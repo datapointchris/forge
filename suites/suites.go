@@ -70,6 +70,11 @@ func (r Result) OK() bool { return r.Outcome == Passed || r.Outcome == NoSuite }
 // waiting a few minutes to be sure about rather than reporting as flaky.
 const Timeout = 5 * time.Minute
 
+// waitDelay is how long a suite's children may hold its output pipe open once
+// the suite is stopped, so a forked test process cannot hold the wait past
+// Timeout.
+const waitDelay = 5 * time.Second
+
 // suitePlan is what to run in a component's directory, or why there is nothing
 // to run. Answering before executing is what separates "this repo has no tests"
 // from "this repo's tests failed", which an exit code alone cannot distinguish
@@ -375,6 +380,7 @@ func execute(dir string, argv []string) (int, string) {
 	cmd.Dir = dir
 	cmd.Stdin = nil // a suite that reads stdin must not consume the caller's
 	cmd.Env = append(cmd.Environ(), "NO_COLOR=1", "CI=1")
+	cmd.WaitDelay = waitDelay
 	output, err := cmd.CombinedOutput()
 
 	switch {
