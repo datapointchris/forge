@@ -2,7 +2,9 @@ package dies
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 
@@ -96,7 +98,7 @@ func (DefaultBranch) Observe(ctx context.Context, t reconcile.Target) (reconcile
 
 	refs, err := runIn(ctx, t.Repo.Path, "git", "ls-remote", "--heads", "origin")
 	if err != nil {
-		state.unmeasured = "could not read the remote: " + err.Error()
+		state.unmeasured = "could not read the remote origin: " + remoteReadReason(err)
 		return state, nil
 	}
 	state.remoteHasMain = strings.Contains(refs, "refs/heads/main")
@@ -117,6 +119,24 @@ func (DefaultBranch) Observe(ctx context.Context, t reconcile.Target) (reconcile
 	state.repo = repo
 
 	return state, nil
+}
+
+// remoteReadReason is git's first line about a failed ls-remote, without
+// runIn's command and exit status or git's "fatal: " marker. git follows its
+// cause with lines on access rights that say nothing about this repo, and a
+// row's detail is one line.
+func remoteReadReason(err error) string {
+	reason := err.Error()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		reason = strings.TrimPrefix(reason, "git: "+exit.Error()+": ")
+	}
+	reason, _, _ = strings.Cut(reason, "\n")
+	reason = strings.TrimPrefix(strings.TrimSpace(reason), "fatal: ")
+	if reason == "" && exit != nil {
+		return "git ls-remote ended with " + exit.Error() + " and gave no reason"
+	}
+	return reason
 }
 
 func branchExists(ctx context.Context, dir, name string) bool {

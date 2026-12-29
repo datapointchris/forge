@@ -40,6 +40,17 @@ const outcomeWidth = 7
 
 var itemIndent = strings.Repeat(" ", statusWidth+1)
 
+// underColumn indents each line of text after its first to column. A detail or
+// message can carry a tool's multi-line output, and a line that started at the
+// left edge would read as a row of its own.
+func underColumn(text string, column int) string {
+	text = strings.TrimRight(text, "\n")
+	if !strings.Contains(text, "\n") {
+		return text
+	}
+	return strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", column))
+}
+
 // itemWidth pads items so their detail starts in the row's detail column, given
 // the label width the rows use. An item too long for that pushes its own lines.
 func itemWidth(labelWidth int, items []string) int {
@@ -60,7 +71,7 @@ func RenderChanges(out, errw io.Writer, r Result, labelWidth int) {
 	beneath := !rowIsItsChange(r.Changes)
 	for _, c := range r.Changes {
 		if beneath && c.Detail != "" {
-			writeLine(out, "%s%s\n", indent, c.Detail)
+			writeLine(out, "%s%s\n", indent, underColumn(c.Detail, len(indent)))
 		}
 		if c.Advice != "" {
 			writeLine(out, "%sfix: %s\n", indent, c.Advice)
@@ -121,7 +132,8 @@ func RenderResult(w io.Writer, r Result, width int) {
 		paint = color.New(color.FgWhite)
 	}
 	writeLine(w, "%s %s %s\n",
-		paint.Sprintf("%-*s", statusWidth, r.Status), bold.Sprintf("%-*s", width, r.Label()), r.Detail)
+		paint.Sprintf("%-*s", statusWidth, r.Status), bold.Sprintf("%-*s", width, r.Label()),
+		underColumn(r.Detail, statusWidth+1+max(width, len(r.Label()))+1))
 }
 
 // RenderOutcomes writes what apply did with one row's changes, beneath it, at
@@ -147,7 +159,9 @@ func RenderOutcomes(w io.Writer, outcomes []Outcome, labelWidth int) {
 		if message == "" {
 			item, message = "", o.Change.Detail
 		}
-		writeLine(w, "%s%s %-*s %s\n", itemIndent, paint.Sprintf("%-*s", outcomeWidth, o.Status), width, item, message)
+		column := len(itemIndent) + outcomeWidth + 1 + max(width, len(item)) + 1
+		writeLine(w, "%s%s %-*s %s\n", itemIndent, paint.Sprintf("%-*s", outcomeWidth, o.Status), width, item,
+			underColumn(message, column))
 	}
 }
 
