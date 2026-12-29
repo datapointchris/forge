@@ -134,7 +134,10 @@ func LoadFile(path string) (*Toolchain, error) {
 		}
 		labels, err := readRunnerLabels(vocabulary)
 		if err != nil {
-			return nil, fmt.Errorf("runners.self_hosted_labels: %w", err)
+			// %v keeps the vocabulary's own error out of the chain. A caller
+			// reads an *fs.PathError there as the declaration's, and a missing
+			// vocabulary would then report a missing declaration.
+			return nil, fmt.Errorf("runners.self_hosted_labels: %v", err)
 		}
 		manifest.SelfHostedLabels = labels
 	}
