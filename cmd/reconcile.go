@@ -59,9 +59,9 @@ type reconcileNoun struct {
 	// checkouts declares --checkout on the noun. Only repos sets it, because a
 	// maintained directory is not a git repo and so has no worktree.
 	checkouts bool
-	// scope names the set the default selection takes from the registry, and
-	// what it leaves out, for list to print beside the names. Nil where a noun
-	// takes everything declared.
+	// scope names the set the default selection takes, and what it leaves out,
+	// for list to print on stderr beside the names. A noun that takes everything
+	// declared uses it to say where an empty set was looked for.
 	scope func(registry []config.Repo, selected int) []string
 
 	filterNames []string
@@ -459,6 +459,9 @@ func (n *reconcileNoun) runList(cmd *cobra.Command, _ []string) error {
 	}
 
 	if n.asJSON {
+		if selected == nil {
+			selected = []config.Repo{}
+		}
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(selected)
