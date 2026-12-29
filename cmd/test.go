@@ -10,6 +10,7 @@ import (
 	"github.com/datapointchris/goclikit"
 	"github.com/spf13/cobra"
 
+	"github.com/datapointchris/forge/reconcile"
 	"github.com/datapointchris/forge/suites"
 )
 
@@ -54,7 +55,7 @@ var (
 
 func init() {
 	testCmd.Flags().BoolVar(&testJSON, "json", false, "Output as JSON to stdout")
-	testCmd.Flags().BoolVar(&testFailedOnly, "failed", false, "Print captured output for failures only, rather than nothing")
+	testCmd.Flags().BoolVar(&testFailedOnly, "failed", false, "Print the output of each failing suite")
 	testCmd.Flags().IntVarP(&testJobs, "jobs", "j", 0, "Repos to test at once; 0 is half the CPUs")
 	addRegistryFlag(testCmd)
 	addCheckoutFlag(testCmd)
@@ -141,6 +142,16 @@ func writeResults(cmd *cobra.Command, results []suites.Result, elapsed float64) 
 		counts[suites.Passed], counts[suites.Failed], counts[suites.Unknown], counts[suites.NoSuite], elapsed, seconds)
 
 	if !testFailedOnly {
+		var failing []string
+		for _, result := range results {
+			if result.Outcome == suites.Failed && result.Output != "" {
+				failing = append(failing, result.Repo)
+			}
+		}
+		if len(failing) > 0 {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s failed: %s prints their output\n",
+				reconcile.Plural(len(failing), "suite", "suites"), rerunFailed("test", slices.Compact(failing)))
+		}
 		return
 	}
 	for _, result := range results {
