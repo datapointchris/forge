@@ -423,9 +423,11 @@ func (t *Toolchain) refuseFloatingPythonTools() error {
 	return nil
 }
 
-// Unpinned names each Pin that survived rendering, as the repo for a hook's rev
-// and as the trimmed line otherwise. Non-empty means the versions file does not
-// pin something a block uses.
+// Unpinned names each Pin that survived rendering, once each, in the order
+// content first uses it. A hook's rev is named by its repo. Any other line is
+// named by what it pins: the module, package or action before `@{{pin}}`, or
+// the variable before `="{{pin}}"`. A line of neither shape is named whole.
+// Non-empty means the versions file does not pin something a block uses.
 func Unpinned(content string) []string {
 	var missing []string
 	repo := ""
@@ -436,13 +438,34 @@ func Unpinned(content string) []string {
 		if !strings.Contains(line, Pin) {
 			continue
 		}
+		name := unpinnedName(line)
 		if revLineRE.MatchString(line) && repo != "" {
-			missing = append(missing, repo)
-			continue
+			name = repo
 		}
-		missing = append(missing, strings.TrimSpace(line))
+		if !slices.Contains(missing, name) {
+			missing = append(missing, name)
+		}
 	}
 	return missing
+}
+
+// unpinnedName is what a line's placeholder stands in for, read from the line.
+func unpinnedName(line string) string {
+	trimmed := strings.TrimSpace(line)
+	for _, suffix := range []string{"@" + Pin, `="` + Pin + `"`} {
+		if before, _, found := strings.Cut(trimmed, suffix); found {
+			before = strings.TrimPrefix(before, "- ")
+			before = strings.TrimPrefix(before, "uses: ")
+			return strings.Trim(strings.TrimSpace(before), `"`)
+		}
+	}
+	return trimmed
+}
+
+// UnpinnedList writes names one to a line, indented beneath the sentence that
+// precedes it, so a refusal stays readable however many pins it names.
+func UnpinnedList(names []string) string {
+	return "\n  " + strings.Join(names, "\n  ")
 }
 
 var (

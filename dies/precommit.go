@@ -543,8 +543,8 @@ func pinToolchain(template string, manifest *toolchain.Toolchain, language strin
 		template = strings.ReplaceAll(template, toolchain.Pin, lang.Toolchain)
 	}
 	if missing := toolchain.Unpinned(template); len(missing) > 0 {
-		return "", fmt.Errorf("the versions file pins no %s toolchain (languages.%s.toolchain) for %s",
-			language, language, strings.Join(missing, ", "))
+		return "", fmt.Errorf("the versions file pins no %s toolchain (languages.%s.toolchain) for these:%s",
+			language, language, toolchain.UnpinnedList(missing))
 	}
 	return template, nil
 }

@@ -75,11 +75,13 @@ func TestFixturePinsEveryBlock(t *testing.T) {
 	}
 }
 
-func TestUnpinnedNamesTheRepoARevBelongsTo(t *testing.T) {
-	block := "  - repo: https://example.com/hook\n    rev: \"" + Pin + "\"\n    hooks:\n      - id: hook\n"
-	got := Unpinned((&Toolchain{Version: 1}).ApplyRevs(block))
-	if len(got) != 1 || got[0] != "https://example.com/hook" {
-		t.Errorf("Unpinned = %v, want the repo URL", got)
+func TestUnpinnedNamesEachPinOnceByWhatItPins(t *testing.T) {
+	hook := "  - repo: https://example.com/hook\n    rev: \"" + Pin + "\"\n    hooks:\n      - id: hook\n" +
+		"        additional_dependencies:\n          - example.com/module/v2@" + Pin + "\n"
+	got := Unpinned((&Toolchain{Version: 1}).ApplyRevs(hook + hook))
+	want := []string{"https://example.com/hook", "example.com/module/v2"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Unpinned = %v, want %v", got, want)
 	}
 }
 

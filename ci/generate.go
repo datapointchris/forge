@@ -1207,7 +1207,7 @@ func Generate(
 	lines = append(lines, "")
 	workflow := strings.Join(lines, "\n")
 	if missing := toolchain.Unpinned(workflow); len(missing) > 0 {
-		return "", fmt.Errorf("the versions file pins nothing for %s", strings.Join(missing, ", "))
+		return "", fmt.Errorf("the versions file pins nothing for these:%s", toolchain.UnpinnedList(missing))
 	}
 	if fresh := toolchain.FreshResolves(workflow); len(fresh) > 0 {
 		return "", fmt.Errorf("fetched at no release, so every run takes the newest: %s", strings.Join(fresh, ", "))
