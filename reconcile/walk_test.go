@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 )
 
 func repoNamed(name string) config.Repo {
-	return config.Repo{Name: name, Path: "/tmp/" + name}
+	return config.Repo{Name: name, Path: os.TempDir()}
 }
 
 type fakeObservation struct{ summary string }
