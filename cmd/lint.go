@@ -69,7 +69,7 @@ var (
 )
 
 func init() {
-	lintCmd.Flags().BoolVar(&lintJSON, "json", false, "Output as JSON to stdout")
+	lintCmd.Flags().BoolVar(&lintJSON, "json", false, "output as JSON to stdout")
 	lintCmd.Flags().BoolVar(&lintFailedOnly, "failed", false, "Print each failing hook's output, rather than nothing")
 	lintCmd.Flags().IntVarP(&lintJobs, "jobs", "j", 0, "Repos to lint at once; 0 is half the CPUs")
 	addRegistryFlag(lintCmd)

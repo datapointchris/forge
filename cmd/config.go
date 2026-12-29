@@ -50,7 +50,7 @@ and reads identically to the one you meant.`,
 }
 
 func init() {
-	configShowCmd.Flags().BoolVar(&configJSON, "json", false, "machine-readable output")
+	configShowCmd.Flags().BoolVar(&configJSON, "json", false, "output as JSON to stdout")
 	// show reads the flag rather than the registry: naming a path is how you
 	// ask what forge resolves when told one, which is the question this command
 	// exists to answer.

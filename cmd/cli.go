@@ -137,10 +137,10 @@ it broke anything depends on whether something called it.`,
 var cliJSON bool
 
 func init() {
-	cliSpecCmd.Flags().BoolVar(&cliJSON, "json", false, "Output as JSON to stdout")
-	cliAuditCmd.Flags().BoolVar(&cliJSON, "json", false, "Output as JSON to stdout")
-	cliSnapshotCmd.Flags().BoolVar(&cliJSON, "json", false, "Output as JSON to stdout")
-	cliDiffCmd.Flags().BoolVar(&cliJSON, "json", false, "Output as JSON to stdout")
+	cliSpecCmd.Flags().BoolVar(&cliJSON, "json", false, "output as JSON to stdout")
+	cliAuditCmd.Flags().BoolVar(&cliJSON, "json", false, "output as JSON to stdout")
+	cliSnapshotCmd.Flags().BoolVar(&cliJSON, "json", false, "output as JSON to stdout")
+	cliDiffCmd.Flags().BoolVar(&cliJSON, "json", false, "output as JSON to stdout")
 	// Every verb here discovers its tools from the registry when no tool is
 	// named, which is the common form of all four.
 	addRegistryFlag(cliCmd)

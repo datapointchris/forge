@@ -77,7 +77,7 @@ func newPinsVerb(use, short, example string, write bool) *cobra.Command {
 		Args:    cobra.ExactArgs(2),
 		RunE:    func(cmd *cobra.Command, args []string) error { return runPins(cmd, args, write) },
 	}
-	verb.Flags().BoolVar(&pinsJSON, "json", false, "Print the bump's whole result as JSON")
+	verb.Flags().BoolVar(&pinsJSON, "json", false, "output as JSON to stdout")
 	return verb
 }
 
