@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/datapointchris/forge/lint"
+	"github.com/datapointchris/forge/reconcile"
 )
 
 var lintCmd = &cobra.Command{
@@ -57,7 +58,7 @@ unmeasurable item is not drift.`,
   # One repo, before pushing a change to its hook config
   forge lint forge
 
-  # What each failing hook printed, to fix it
+  # What each hook that failed or could not run printed, to fix it
   forge lint --failed`,
 	RunE: runLint,
 }
@@ -70,7 +71,7 @@ var (
 
 func init() {
 	lintCmd.Flags().BoolVar(&lintJSON, "json", false, "Output as JSON to stdout")
-	lintCmd.Flags().BoolVar(&lintFailedOnly, "failed", false, "Print each failing hook's output, rather than nothing")
+	lintCmd.Flags().BoolVar(&lintFailedOnly, "failed", false, "Print the output of each hook that failed or could not run")
 	lintCmd.Flags().IntVarP(&lintJobs, "jobs", "j", 0, "Repos to lint at once; 0 is half the CPUs")
 	addRegistryFlag(lintCmd)
 	addCheckoutFlag(lintCmd)
@@ -149,14 +150,35 @@ func writeLintResults(cmd *cobra.Command, results []lint.Result, elapsed float64
 		counts[lint.Passed], counts[lint.Failed], counts[lint.Unknown], counts[lint.NoHooks], elapsed, seconds)
 
 	if !lintFailedOnly {
+		var held int
+		var repos []string
+		for _, result := range results {
+			if n := len(heldOutput(result.Hooks)); n > 0 {
+				held += n
+				repos = append(repos, result.Repo)
+			}
+		}
+		if held > 0 {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s failed or could not run: %s prints their output\n",
+				reconcile.Plural(held, "hook", "hooks"), rerunFailed("lint", repos))
+		}
 		return
 	}
 	for _, result := range results {
-		for _, hook := range result.Hooks {
-			if hook.Outcome != lint.Failed || hook.Output == "" {
-				continue
-			}
+		for _, hook := range heldOutput(result.Hooks) {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\n─── %s %s ───\n%s\n", result.Repo, hook.ID, hook.Output)
 		}
 	}
+}
+
+// heldOutput is each hook that failed or could not run and printed something.
+// A hook that could not run printed why, which its row's note leaves out.
+func heldOutput(hooks []lint.Hook) []lint.Hook {
+	var held []lint.Hook
+	for _, hook := range hooks {
+		if (hook.Outcome == lint.Failed || hook.Outcome == lint.Unknown) && hook.Output != "" {
+			held = append(held, hook)
+		}
+	}
+	return held
 }
