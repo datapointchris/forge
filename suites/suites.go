@@ -217,7 +217,7 @@ func runComponent(name, root string, component config.Component, plan suitePlan,
 	result.Seconds = time.Since(start).Round(time.Millisecond).Seconds()
 	result.ExitCode = code
 	result.Output = output
-	result.Outcome, result.Note = classify(component.Stack, dir, code, output)
+	result.Outcome, result.Note = classify(component.Stack, dir, argv, code, output)
 	return result
 }
 
@@ -262,10 +262,15 @@ func planPackageScript(dir string) (argv []string, outcome Outcome, note string)
 	return []string{"npm", "run", script, "--silent"}, "", ""
 }
 
-func classify(stack, dir string, code int, output string) (Outcome, string) {
+// classify reads a run of argv. A runner that never started names argv[0],
+// because that is the binary missing from PATH. A 127 from a runner that did
+// start came from a command inside the suite, which the output alone may not
+// name, so that note names only the suite's command.
+func classify(stack, dir string, argv []string, code int, output string) (Outcome, string) {
 	if code == 0 {
 		return Passed, ""
 	}
+	command := strings.Join(argv, " ")
 	switch {
 	case code == 124:
 		return Unknown, "timed out after " + Timeout.String()
@@ -273,10 +278,10 @@ func classify(stack, dir string, code int, output string) (Outcome, string) {
 		// pytest's "collected nothing", which ci/blocks/30-python.yml also
 		// treats as success. A repo with no tests yet is not a failing repo.
 		return NoSuite, "pytest collected no tests"
-	case code == 127:
-		return Unknown, "the test runner is not installed here"
 	case strings.Contains(output, "executable file not found"):
-		return Unknown, "the test runner is not installed here"
+		return Unknown, argv[0] + " is not installed here, and this suite runs " + command
+	case code == 127:
+		return Unknown, "a command the suite runs is not installed here (exit 127 from " + command + ")"
 	}
 	if module, ok := unresolvedDeclaredImport(dir, output); ok {
 		return Unknown, "declares " + module + " and does not have it installed — the dependencies are behind the manifest"
