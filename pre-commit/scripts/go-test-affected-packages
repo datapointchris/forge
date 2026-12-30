@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# forge-managed
+#
+# forge writes this whole into each repo whose registry entry declares a Go
+# component, as tools/go-test-affected-packages, and its next apply replaces an
+# edit made to a repo's copy. The go-test-repo-mod pre-commit hook runs it.
+#
+# Runs go test in each Go module of the repo, on the packages the named files
+# reach.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: go-test-affected-packages [go test flag ...] -- [file ...]
+
+Runs `go test` in each go.mod below the current directory, on the packages the
+named files reach. pre-commit names each staged file, as a path from the repo's
+root. It names no deleted file, so the index's staged deletions count as named
+too.
+
+A package is tested where its test binary links a package that holds a named
+non-test .go file, or a named C, assembly or other source that go builds. It is
+also tested where it holds a named _test.go file, or a named file under its
+testdata directory. Any other named file tests nothing, such as a doc, or a
+file a test reads beside its code. CI's full run tests what such a file moves.
+
+A module is tested whole, as `go test ./...`, where any of these holds:
+  - go.mod, go.sum, go.work or go.work.sum is named
+  - a package or its tests embed a named file
+  - a deleted file other than a .go file sat below a package that embeds
+    files, because one of its patterns may have matched it
+  - a named file sits under a testdata directory that no package holds
+  - a named .go file sits in a directory that holds no package
+  - go list cannot load every package of the module
+  - git cannot list the staged deletions
+  - no -- separates the go test flags from the files
+EOF
+}
+
+flags=()
+files=()
+separated=false
+for arg in "$@"; do
+  if [ "$separated" = true ]; then
+    files+=("$arg")
+    continue
+  fi
+  case $arg in
+    --) separated=true ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) flags+=("$arg") ;;
+  esac
+done
+
+# go vet and go test each fill every CPU, so several commits at once would delay
+# the terminal and audio. A quarter of the CPUs stays idle, at nice 5.
+cpus=$(getconf _NPROCESSORS_ONLN)
+export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))}
+
+# Go's test cache keys a result on the value of every variable a test reads.
+# git puts its exec path at the head of PATH for every hook, and exports the
+# author date of the commit it is making. A shell that OpenTelemetry traces,
+# such as Claude Code's, gives each command a new TRACEPARENT. So go test runs
+# without each of them, and a commit reuses the result of the commit before it.
+#
+# A repo whose environment sets other variables anew at each run or session,
+# such as a run id or a session id, lists them in .go-test-unset-variables at
+# its root. Each line's first word is a name, and the rest of the line is a
+# comment. A line that opens with # or a space names nothing.
+[ -z "${GIT_EXEC_PATH:-}" ] || PATH=${PATH#"$GIT_EXEC_PATH:"}
+unset TRACEPARENT TRACESTATE BAGGAGE GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+if [ -f .go-test-unset-variables ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*) ]]; then
+      unset -v "${BASH_REMATCH[1]}"
+    fi
+  done <.go-test-unset-variables
+fi
+
+whole=false
+[ "$separated" = true ] || whole=true
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+named=$work/named
+: >"$named"
+if [ "$whole" = false ]; then
+  for file in ${files[@]+"${files[@]}"}; do
+    printf 'named\t%s\n' "$file" >>"$named"
+  done
+  if git diff --cached --name-only --no-renames --diff-filter=D -z >"$work/deleted"; then
+    while IFS= read -r -d '' file; do
+      printf 'deleted\t%s\n' "$file" >>"$named"
+    done <"$work/deleted"
+  else
+    whole=true
+  fi
+  # Nothing named and nothing deleted reaches no package.
+  [ "$whole" = true ] || [ -s "$named" ] || exit 0
+fi
+
+# One record per package, with each test binary's dependencies on its line.
+# A test binary is listed as <package>.test, in its package's directory.
+listing='{{if or .Error .DepsErrors}}error{{"\t"}}{{.ImportPath}}{{"\n"}}{{end}}'
+listing+='{{if not .ForTest}}package{{"\t"}}{{.ImportPath}}{{"\t"}}{{.Dir}}'
+listing+='{{range .Deps}}{{"\t"}}{{.}}{{end}}{{"\n"}}'
+listing+='{{if or .EmbedPatterns .TestEmbedPatterns .XTestEmbedPatterns}}embeds{{"\t"}}{{.Dir}}{{"\n"}}{{end}}'
+listing+='{{range .EmbedFiles}}embed{{"\t"}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}'
+listing+='{{range .TestEmbedFiles}}embed{{"\t"}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}'
+listing+='{{range .XTestEmbedFiles}}embed{{"\t"}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}{{end}}'
+
+# Reads the named files, then go list's records, and prints the import path of
+# each package to test, or ./... where the module is tested whole.
+read -r -d '' select_packages <<'AWK' || true
+function parent(path) { return sub(/\/[^\/]*$/, "", path) ? path : "." }
+
+# A path from go list, from the module's root. go placing one outside the root
+# this script stands in means the paths cannot be compared.
+function within(path) {
+  if (path == root) return "."
+  if (index(path, root "/") == 1) return substr(path, length(root) + 2)
+  whole = 1
+  return path
+}
+
+# The module whose directory holds a path from the repo's root: the deepest one.
+function owner(path, module, best, longest) {
+  best = ""
+  longest = -1
+  for (module in modules) {
+    if (module == "." && longest < 0) {
+      best = module
+      longest = 0
+    } else if (index(path, module "/") == 1 && length(module) > longest) {
+      best = module
+      longest = length(module)
+    }
+  }
+  return best
+}
+
+function below_an_embedding_package(path, dir) {
+  for (dir = parent(path); ; dir = parent(dir)) {
+    if (dir in embeds_at) return 1
+    if (dir == ".") return 0
+  }
+}
+
+function go_file(path, dir) {
+  dir = parent(path)
+  if (!(dir in package_at)) whole = 1
+  else if (path ~ /_test\.go$/) tests[package_at[dir]] = 1
+  else builds[package_at[dir]] = 1
+}
+
+BEGIN {
+  FS = "\t"
+  root = ENVIRON["MODULE_ROOT"]
+  this = ENVIRON["MODULE"]
+  count = split(ENVIRON["MODULES"], listed, "\n")
+  for (i = 1; i <= count; i++) if (listed[i] != "") modules[listed[i]] = 1
+}
+
+FILENAME == ARGV[1] {
+  if ($2 != "") {
+    files++
+    named_kind[files] = $1
+    named_path[files] = $2
+  }
+  next
+}
+
+$1 == "error" { whole = 1 }
+$1 == "embeds" { embeds_at[within($2)] = 1 }
+$1 == "embed" { embedded[within($2)] = 1 }
+$1 == "package" {
+  dir_of[$2] = within($3)
+  deps = ""
+  for (i = 4; i <= NF; i++) {
+    dep = $i
+    sub(/ \[.*$/, "", dep)
+    deps = deps "\t" dep
+  }
+  deps_of[$2] = deps
+}
+
+END {
+  for (ip in dir_of) {
+    base = ip
+    if (sub(/\.test$/, "", base) && (base in dir_of) && dir_of[base] == dir_of[ip]) {
+      binary_of[base] = ip
+      binary[ip] = 1
+    }
+  }
+  for (ip in dir_of) if (!(ip in binary)) package_at[dir_of[ip]] = ip
+
+  for (i = 1; i <= files; i++) {
+    f = named_path[i]
+    sub(/^\.\//, "", f)
+    name = f
+    sub(/.*\//, "", name)
+    if (name == "go.work" || name == "go.work.sum") whole = 1
+    if (owner(f) != this) continue
+    if (this != ".") f = substr(f, length(this) + 2)
+    if (name == "go.mod" || name == "go.sum") whole = 1
+    else if (f ~ /\.go$/ && f !~ /(^|\/)testdata\//) go_file(f)
+    else if (named_kind[i] == "deleted" && below_an_embedding_package(f)) whole = 1
+    else if (f in embedded) whole = 1
+    else if (match(f, /(^|\/)testdata\//)) {
+      home = RSTART > 1 ? substr(f, 1, RSTART - 1) : "."
+      if (home in package_at) tests[package_at[home]] = 1
+      else whole = 1
+    } else if (f ~ /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|m|s|S|sx|f|F|for|f90|swig|swigcxx|syso)$/ && (parent(f) in package_at))
+      builds[package_at[parent(f)]] = 1
+  }
+
+  if (whole) {
+    print "./..."
+    exit
+  }
+  for (base in binary_of) {
+    chosen = (base in tests) || (base in builds)
+    count = split(deps_of[binary_of[base]], links, "\t")
+    for (i = 1; i <= count && !chosen; i++) if (links[i] in builds) chosen = 1
+    if (chosen) print base
+  }
+}
+AWK
+
+modules=$(find . -name go.mod -not -path "*/vendor/*" | sort)
+module_dirs=$(printf '%s\n' "$modules" | sed 's|/go\.mod$||; s|^\./||')
+
+# Prints the packages of the module in the current directory to test, one to a
+# line, or ./... for the whole module.
+affected_packages() {
+  if [ "$whole" = true ]; then
+    echo ./...
+    return
+  fi
+  nice -n 5 go list -e -test -f "$listing" ./... \
+    | MODULE="$1" MODULE_ROOT="$PWD" MODULES="$module_dirs" awk "$select_packages" "$named" - \
+    | sort
+}
+
+status=0
+for mod in $modules; do
+  dir=$(dirname "$mod")
+  (
+    cd "$dir"
+    selection=$(affected_packages "${dir#./}") || selection=./...
+    packages=()
+    while IFS= read -r package; do
+      if [ -n "$package" ]; then
+        packages+=("$package")
+      fi
+    done <<<"$selection"
+    [ "${#packages[@]}" -gt 0 ] || exit 0
+    exec nice -n 5 go test ${flags[@]+"${flags[@]}"} "${packages[@]}"
+  ) || status=1
+done
+exit $status

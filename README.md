@@ -184,12 +184,18 @@ them would go stale:
 - The hook that refuses a major-release marker goes to a versioned Go repo when one of its workflows
   runs go-semantic-release.
 
-The Go block's test hook runs `go test -short` without each variable that a repo lists in
-`.go-test-unset-variables` at its root, one name per line with a comment after it. Go reuses a
-cached test result only while every variable the test read holds the same value. So a run id or a
-session id that the environment sets anew would make each package that reads it run again. The
-hook also runs without git's exec path at the head of `PATH` and without the caller's trace
-context, which every repo meets.
+The Go block's test hook runs `go test -short` on only the packages that a commit's staged files
+reach, through `tools/go-test-affected-packages`, which forge writes beside the config. A package
+is reached when its test binary links the package of a staged Go file. It is also reached when it
+holds a staged test, or a staged file under its `testdata`. A staged go.mod or go.sum, an embedded
+file, and a Go file the script cannot place in a package each test the whole module. A doc reaches
+no package. The script's usage lists every case.
+
+The hook runs without each variable that a repo lists in `.go-test-unset-variables` at its root,
+one name per line with a comment after it. Go reuses a cached test result only while every
+variable the test read holds the same value. So a run id or a session id that the environment sets
+anew would make each package that reads it run again. The hook also runs without git's exec path
+at the head of `PATH`, git's commit dates, and the caller's trace context, which every repo meets.
 
 A `mkdocs` component builds its site with `mkdocs build --strict` at each commit that changes its
 `mkdocs.yml` or a file under its `docs/`. A broken link, anchor or nav entry then refuses the commit

@@ -323,23 +323,50 @@ from an `additional_dependencies` item `- <module>@{{pin}}`, which `ApplyDepende
 from the `tools` pin. pre-commit builds it with the Go on `PATH`, or downloads a Go where there is
 none, so CI runs the same hook with no install step of its own. shfmt is written in Go too, but it
 runs from its own hook repo, `scop/pre-commit-shfmt`, pinned under `hooks`. That repo's `shfmt` id
-runs the prebuilt release binary, so the hook needs no Go. Each hook over Go code runs over a
-whole module, never only the staged files. A formatter fed the staged files leaves the rest of the
+runs the prebuilt release binary, so the hook needs no Go. Each hook that formats or lints Go code
+runs over a whole module, never only the staged files. A formatter fed the staged files leaves the rest of the
 module as it was, and the next commit touching one of those files fails on a change it did not make.
 So the Go pair `cd`s into each declared directory, and golangci-lint must start beside the go.mod it
 loads anyway. The tekwizely hooks walk every go.mod themselves and stay one copy.
 
+**go-test-repo-mod tests only the packages that the staged files reach.** On 2026-12-30, fleet's
+commits ran `go test -short ./...` over every package at a p90 of 433 s, over 277 commits, and many
+outlasted a headless worker's 600 s tool limit. The hook runs `tools/go-test-affected-packages`,
+which the precommit die writes into each repo declaring a Go component, as `HookScripts` lists it.
+pre-commit passes the staged files after the `--` in the hook's args. It names no deleted file, so
+the script adds the index's staged deletions. One `go list -e -test` per module gives each
+package's directory, its embedded files, and each test binary's dependencies. A package is tested
+where its test binary links a package holding a staged non-test `.go` file, or a cgo or assembly
+source. It is also tested where it holds a staged `_test.go` file, or a staged file under its
+`testdata`. Any other file tests nothing, a doc beside a package's code included. fleet's root
+package links 511 of its 533 packages into its test binary, per the docs page on large Go
+packages' compile memory, and a commit touching only fleet's CLAUDE.md skipped the hook before.
+
+The module is tested whole, as the hook did before, on a staged go.mod, go.sum or go.work, an
+embedded file, a testdata file outside every package, or a `.go` file in no package. A deleted
+non-Go file below a package that embeds files does the same, because one of its patterns may have
+matched it. So does a `go list` that cannot load a package, an index git cannot read, or a call
+with no `--`. The script's usage lists each case. A test that reads a file by path outside its
+`testdata` is not reached, and CI's go job still runs it in `go test ./...`.
+
+The hook sets `files: ""`, because an embedded file can be of any type, where tekwizely's manifest
+selects only `.go` and `go.mod`. It sets `require_serial`, because pre-commit otherwise splits the
+files across parallel runs, and each would list the module again. `forge lint` passes every file,
+go.mod among them, so it tests the whole module.
+`TestTheGoTestHookTestsThePackagesTheStagedFilesReach` runs the script on a scratch module.
+
 **go-test-repo-mod runs `go test` without each variable that a repo lists in
 `.go-test-unset-variables`.** Go keys a cached test result on the go command's value of every
 variable a test reads. So a run id or a session id that the environment sets anew makes every
-package that reads it run again, though nothing in it changed. The entry already drops git's exec
-path from the head of `PATH` and the caller's trace context, which every repo meets. Other such
+package that reads it run again, though nothing in it changed. The script already drops what every
+repo meets: git's exec path from the head of `PATH`, the caller's trace context, and the author
+and committer dates. git exports the date of the commit it is making to every hook. Other such
 variables belong to the environment a repo is worked in, so the repo names them in that file at
-its root, one per line, each with a comment after the name. The entry takes each line's leading
-name and unsets it, and a repo without the file runs as before. The block names only the file, so
+its root, one per line, each with a comment after the name. The script takes each line's leading
+name and unsets it, and a repo without the file runs as before. The script names only the file, so
 a universal tool's hook names nothing of the fleet's. `TestNoBlockNamesAFleetVariable` refuses a
 block that names a `FLEET_` variable.
-`TestTheGoTestHookRunsWithoutTheListedVariablesAndKeepsItsResult` runs the entry twice on a scratch
+`TestTheGoTestHookRunsWithoutTheListedVariablesAndKeepsItsResult` runs the hook twice on a scratch
 module and requires `(cached)`. *Rejected:* a registry key rendered into the entry. Each change to the list would then take a registry edit and a regeneration, away from the
 repo's own tests of what its code reads.
 

@@ -629,6 +629,7 @@ func Generate(
 			"{{compose_projects}}", composeArgs,
 			"{{compose_project_files}}", composeFiles,
 			"{{openapi_breaking_script}}", OpenAPIBreakingScript,
+			"{{go_test_affected_packages_script}}", GoTestAffectedPackagesScript,
 			"{{openapi_specs}}", openAPIArgs,
 		).Replace(renderForDirs(b, dirs[categoryMap[b.Name]], clis))
 		content := manifest.ApplyPreCommitPins(StripHooksFromBlock(rendered, customIDs))
@@ -732,6 +733,10 @@ const openAPICategory = "openapi"
 // OpenAPIBreakingScript is where the precommit die writes the script the
 // openapi-breaking hook runs, relative to the repo's root.
 const OpenAPIBreakingScript = "tools/openapi-breaking"
+
+// GoTestAffectedPackagesScript is where the precommit die writes the script the
+// go-test-repo-mod hook runs, relative to the repo's root.
+const GoTestAffectedPackagesScript = "tools/go-test-affected-packages"
 
 // openAPISpecs renders the declared OpenAPI documents as the openapi-breaking
 // hook's args: a --spec for each, with its --release-tags and
