@@ -34,7 +34,12 @@
         # case that forced it is a security scanner's output captured as a test
         # fixture, where the finding sits in a vendor's advisory URL and no edit
         # is available to whoever hits it.
-        args: ['-H', '--builtin', 'clear,rare', '--uri-ignore-words-list=*']
+        #
+        # A declared stack adds `--ignore-words-list` with each keyword of its
+        # language that codespell corrects, such as Swift's `inout`, which it
+        # reads as a typo of `input`. Given on the command line, the list adds
+        # to the repo's own `ignore-words-list` rather than replacing it.
+        args: {{codespell_args}}
         # The second alternation is sops output. Ciphertext is base64, so it
         # produces the same false hits a lock file's hashes do. The plain
         # `secrets.yaml` name is covered alongside the *.enc.env convention.

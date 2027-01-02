@@ -1,0 +1,4 @@
+[codespell]
+# inout is Swift's keyword, which the codespell block keeps every Swift repo's
+# hook off. The block, the generator and its test spell it.
+ignore-words-list = inout

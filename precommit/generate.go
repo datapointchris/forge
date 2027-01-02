@@ -631,6 +631,7 @@ func Generate(
 			"{{openapi_breaking_script}}", OpenAPIBreakingScript,
 			"{{go_test_affected_packages_script}}", GoTestAffectedPackagesScript,
 			"{{openapi_specs}}", openAPIArgs,
+			"{{codespell_args}}", codespellArgs(declared),
 		).Replace(renderForDirs(b, dirs[categoryMap[b.Name]], clis))
 		content := manifest.ApplyPreCommitPins(StripHooksFromBlock(rendered, customIDs))
 		content = dropEmptyRepoEntries(content)
@@ -771,6 +772,43 @@ func openAPISpecs(declared *config.Toolchain) (string, error) {
 		}
 	}
 	return "[" + strings.Join(words, ", ") + "]", nil
+}
+
+// codespellBaseArgs are the codespell hook's args in every repo. The codespell
+// block's comments say why each one is there.
+var codespellBaseArgs = []string{"-H", "--builtin", "clear,rare", "--uri-ignore-words-list=*"}
+
+// keywordsCodespellCorrects names, for a stack, each keyword of its language
+// that codespell's dictionaries correct. Swift's `inout` reads as a typo of
+// `input`, so every Swift file that passes a parameter by reference would fail
+// the hook.
+var keywordsCodespellCorrects = map[string][]string{
+	config.StackSwift: {"inout"},
+}
+
+// codespellArgs renders the codespell hook's args, ignoring the keywords of
+// each declared stack. Given on the command line, `--ignore-words-list` adds to
+// the list a repo keeps in `.codespellrc` or `pyproject.toml`, as codespell
+// 2.4.1 read both on 2026-12-28, so no repo loses a word of its own. Each arg
+// is single-quoted, so a repo declaring no such stack keeps its line as it is.
+func codespellArgs(declared *config.Toolchain) string {
+	var words []string
+	for _, component := range declared.Components {
+		for _, word := range keywordsCodespellCorrects[component.Stack] {
+			if !slices.Contains(words, word) {
+				words = append(words, word)
+			}
+		}
+	}
+	args := slices.Clone(codespellBaseArgs)
+	if len(words) > 0 {
+		args = append(args, "--ignore-words-list="+strings.Join(words, ","))
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = "'" + arg + "'"
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
 // GetExistingHookIDs extracts all hook IDs from an existing config.

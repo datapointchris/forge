@@ -800,6 +800,30 @@ func TestIntegration_SQLBlockFollowsTheDeclaredDialect(t *testing.T) {
 	}
 }
 
+// A declared Swift component keeps codespell off `inout`, Swift's keyword, and a
+// repo declaring no Swift keeps the args every repo has.
+func TestIntegration_CodespellIgnoresTheDeclaredStacksKeywords(t *testing.T) {
+	blocks := realBlocks(t)
+	base := "args: ['-H', '--builtin', 'clear,rare', '--uri-ignore-words-list=*'"
+
+	swift, err := Generate(blocks, testToolchain(t), at("python", ".", "swift", "ios", "swift", "ios/Kit"), nil,
+		Observed{Versioning: Versioned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(swift, base+", '--ignore-words-list=inout']") {
+		t.Errorf("a swift component should add inout to codespell's ignored words once:\n%s", swift)
+	}
+
+	python, err := Generate(blocks, testToolchain(t), detected("python"), nil, Observed{Versioning: Versioned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(python, base+"]") {
+		t.Errorf("a repo with no swift component should keep codespell's base args:\n%s", python)
+	}
+}
+
 // The strict build goes only where a mkdocs component is declared, and builds
 // the site from that component's directory.
 func TestIntegration_MkDocsBuildFollowsTheDeclaredComponent(t *testing.T) {
