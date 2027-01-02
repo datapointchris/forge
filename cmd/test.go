@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/datapointchris/goclikit"
 	"github.com/spf13/cobra"
 
+	"github.com/datapointchris/forge/reconcile"
 	"github.com/datapointchris/forge/suites"
 )
 
@@ -54,7 +56,7 @@ var (
 
 func init() {
 	testCmd.Flags().BoolVar(&testJSON, "json", false, "output as JSON to stdout")
-	testCmd.Flags().BoolVar(&testFailedOnly, "failed", false, "Print captured output for failures only, rather than nothing")
+	testCmd.Flags().BoolVar(&testFailedOnly, "failed", false, "print the output of each failing suite")
 	testCmd.Flags().IntVarP(&testJobs, "jobs", "j", 0, "Repos to test at once; 0 is half the CPUs")
 	addRegistryFlag(testCmd)
 	addCheckoutFlag(testCmd)
@@ -141,6 +143,19 @@ func writeResults(cmd *cobra.Command, results []suites.Result, elapsed float64) 
 		counts[suites.Passed], counts[suites.Failed], counts[suites.Unknown], counts[suites.NoSuite], elapsed, seconds)
 
 	if !testFailedOnly {
+		// Only a suite that printed something has output for --failed to show.
+		var suitesWithOutput int
+		var failing []string
+		for _, result := range results {
+			if result.Outcome == suites.Failed && result.Output != "" {
+				suitesWithOutput++
+				failing = append(failing, result.Repo)
+			}
+		}
+		if suitesWithOutput > 0 {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s failed: %s prints their output\n",
+				reconcile.Plural(suitesWithOutput, "suite", "suites"), rerunFailed(slices.Compact(failing)))
+		}
 		return
 	}
 	for _, result := range results {
@@ -149,4 +164,17 @@ func writeResults(cmd *cobra.Command, results []suites.Result, elapsed float64) 
 		}
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\n─── %s %s ───\n%s\n", result.Repo, result.Dir, result.Output)
 	}
+}
+
+// rerunFailed is the command that runs the named repos' suites again with
+// --failed, under this run's registry and checkouts.
+func rerunFailed(names []string) string {
+	parts := append([]string{"forge", "test"}, names...)
+	if cfgPath != "" {
+		parts = append(parts, "-c", cfgPath)
+	}
+	for _, path := range checkoutPaths {
+		parts = append(parts, "--"+checkoutFlag, path)
+	}
+	return strings.Join(append(parts, "--failed"), " ")
 }

@@ -48,7 +48,17 @@ Exit codes: 0 converged, 1 changes pending (plan only), 3 something is wrong.`,
 		selected, err := selectRepos("directories", cfg.MaintainedDirectories, names)
 		return selected, registry, err
 	},
-	only: directoriesOnly,
+	only:  directoriesOnly,
+	scope: directoriesScope,
+}
+
+// directoriesScope says where an empty selection was looked for. Every declared
+// directory is selected, so a list that names some needs no explanation.
+func directoriesScope(_ []config.Repo, selected int) []string {
+	if selected > 0 {
+		return nil
+	}
+	return []string{"0 directories: forge's config declares none. `forge config show` names the file."}
 }
 
 func init() {

@@ -153,6 +153,9 @@ is in registry order, and a long command in one repo still prints as it goes.
 
 `repos exec` requires a `.git/` and skips anything without one. The reconcile verbs do not:
 `Target.Versioned()` reads the filesystem, and the dies needing a remote report themselves not-applicable.
+A target whose path does not exist is a repo not cloned on this machine. `reconcile.Assess` refuses
+it before any die observes it. Measured anyway, every file would read as missing, and `apply` would
+create the directory and write into it. So each verb exits 3 there and writes nothing.
 
 ## Dies
 

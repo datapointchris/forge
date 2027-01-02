@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/datapointchris/goclikit"
+	"github.com/datapointchris/goselfupdate/autoupdate"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -164,6 +166,36 @@ func TestARegistryThatWillNotLoadExits3OnEveryCommandThatOpensIt(t *testing.T) {
 	} {
 		if code := exitCode(io.Discard, runLine(t, append(line, "-c", missing)...)); code != 3 {
 			t.Errorf("forge %s with no registry exits %d, want 3", strings.Join(line, " "), code)
+		}
+	}
+}
+
+// A script runs jq '.[]' over a list read, and jq fails on null where the
+// command exited 0, so an empty set is an empty array.
+func TestAnEmptyListUnderJSONIsAnEmptyArray(t *testing.T) {
+	registry := filepath.Join(t.TempDir(), "repos.json")
+	if err := os.WriteFile(registry, []byte(`{"owner": "me", "repos": []}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Cleanup(func() { cfgPath, repos.asJSON, directories.asJSON = "", false, false })
+
+	for _, noun := range []string{"repos", "directories"} {
+		var out bytes.Buffer
+		original := os.Args
+		os.Args = []string{"forge", noun, "list", "--json", "-c", registry}
+		rootCmd.SetOut(&out)
+		rootCmd.SetErr(io.Discard)
+		err := run(autoupdate.Config{Suppress: true})
+		os.Args = original
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+		if err != nil {
+			t.Fatalf("forge %s list --json: %v", noun, err)
+		}
+		var rows []config.Repo
+		if err := json.Unmarshal(out.Bytes(), &rows); err != nil || rows == nil || len(rows) != 0 {
+			t.Errorf("forge %s list --json decoded to %#v (err %v), want an empty array", noun, rows, err)
 		}
 	}
 }

@@ -2,7 +2,10 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 	"sync"
 )
@@ -49,6 +52,14 @@ func Assess(ctx context.Context, t Target, d Die) (m Measurement) {
 			m.Refusal = fmt.Sprintf("the die panicked: %v", r)
 		}
 	}()
+
+	// A target whose path is absent is a repo not cloned here. Measured anyway,
+	// every file reads as missing, and apply would create the directory and
+	// write into it, so it is refused before any die looks.
+	if _, err := os.Stat(t.Repo.Path); errors.Is(err, fs.ErrNotExist) {
+		m.Refusal = fmt.Sprintf("no checkout at %s; clone it, then rerun", t.Repo.Path)
+		return m
+	}
 
 	observed, err := d.Observe(ctx, t)
 	if err != nil {
