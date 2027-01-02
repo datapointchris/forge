@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 )
 
 func repoNamed(name string) config.Repo {
-	return config.Repo{Name: name, Path: "/tmp/" + name}
+	return config.Repo{Name: name, Path: os.TempDir()}
 }
 
 type fakeObservation struct{ summary string }
@@ -72,6 +73,25 @@ func TestAssessCarriesChangesAndSummary(t *testing.T) {
 	}
 	if m.Summary != "nothing to do" {
 		t.Errorf("summary = %q, want the observation's", m.Summary)
+	}
+}
+
+// A registry repo that is not cloned here would otherwise read as every file
+// missing, and apply would create the directory and report success.
+func TestATargetWithNoCheckoutIsAnIssueAndNothingIsWritten(t *testing.T) {
+	ctx := t.Context()
+	die := &fakeDie{name: "gitignore", changes: []Change{{Item: ".gitignore", Verdict: Missing, Repair: Automatic}}}
+	absent := config.Repo{Name: "notcloned", Path: t.TempDir() + "/notcloned"}
+
+	m := Assess(ctx, Target{Repo: absent}, die)
+
+	for _, lens := range []Lens{LensCheck, LensPlan} {
+		if got := m.Fold(lens).Status; got != Issue {
+			t.Errorf("status under %v = %q, want %q", lens, got, Issue)
+		}
+	}
+	if outcomes := Apply(ctx, m); len(outcomes) != 0 || len(die.performed) != 0 {
+		t.Errorf("apply performed %v, want nothing", die.performed)
 	}
 }
 
